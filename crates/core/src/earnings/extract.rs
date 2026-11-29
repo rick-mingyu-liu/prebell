@@ -568,20 +568,12 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
     if !label.chars().any(char::is_alphabetic) {
         return Err("the quote must start with the row label, not mid-row".into());
     }
-    let group = match unit {
-        Unit::UsdPerShare => {
-            let lines = Lines::new(text);
-            Table::find(&lines, &quote).and_then(|t| t.group().map(str::to_string))
-        }
-        _ => None,
-    };
-    names_metric(
-        metric,
-        label,
-        &amount,
-        &quote[at + amount.len()..],
-        group.as_deref(),
-    )?;
+    // A per-share quote's table, read once for its group, its stub and its
+    // columns.
+    let lines = (unit == Unit::UsdPerShare).then(|| Lines::new(text));
+    let table = lines.as_ref().and_then(|l| Table::find(l, &quote));
+    let group = table.as_ref().and_then(Table::group);
+    names_metric(metric, label, &amount, &quote[at + amount.len()..], group)?;
     // Read the number in place, so a size word after it ("102.5 billion")
     // counts even when the amount omits it.
     let n = extract_numbers(&quote[at..], Lang::En)
@@ -598,6 +590,9 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
     let scale = scale_of(&raw.scale).ok_or_else(|| format!("unknown scale {:?}", raw.scale))?;
     // A per-share row's table scale, for its other cells (`Figure`).
     let mut table_scale = None;
+    // A bare per-share row's stub names a loss ("Loss per share"): a loss
+    // word for the sign rules below, as if the row said it.
+    let mut stub_loss = false;
     let scale = match unit {
         Unit::Usd if n.multiplier == 1.0 => {
             // A bare table number: only a scale the document itself states,
@@ -644,9 +639,16 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
                 || lower.contains("per share")
                 || lower.contains("per diluted share")
                 || lower.contains("eps"))
-                && !under_per_share_stub(text, &quote)
             {
-                return Err("per-share quote names neither $ nor per share".into());
+                // Only GAAP EPS, and only a bare diluted row its table's
+                // stub names (Deere's "Diluted 3.89 ..." under "Per Share
+                // Data"): `Table::per_share_stub`.
+                let stub = table
+                    .as_ref()
+                    .filter(|_| metric == Metric::EpsGaap && eps_row(&quote) == Some(true))
+                    .and_then(|t| t.per_share_stub(&quote))
+                    .ok_or("per-share quote names neither $ nor per share")?;
+                stub_loss = loss_before(stub, stub.len());
             }
             // Next to another per-share figure with no words between
             // ("Diluted EPS $7.08 $6.45 ..."), the amount is one column of a
@@ -665,8 +667,6 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
                         .is_some_and(|&(s, _)| no_words(at + amount.len(), s)),
                     _ => no_words(cells[col - 1].1, at),
                 };
-                let lines = Lines::new(text);
-                let table = Table::find(&lines, &quote);
                 if in_row && !current_column(table.as_ref(), &quote, &cells, col) {
                     return Err(CURRENT_COLUMN.into());
                 }
@@ -694,7 +694,7 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
         && (amount.ends_with(')') || after.starts_with(')'));
     let minus =
         n.signed && n.value < 0.0 || quote[..at].ends_with('-') || quote[..at].ends_with('−');
-    let loss = loss_before(&quote, at);
+    let loss = loss_before(&quote, at) || stub_loss;
     if loss && !raw.negative && !parenthesised && !minus {
         return Err("the quote calls this a loss but the figure is not negative".into());
     }
@@ -715,66 +715,54 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
     })
 }
 
-/// Whether `quote`, a row of bare per-share figures ("Diluted 3.89 3.93
-/// 17.95 18.50"), is governed by a per-share stub in its table (Deere's
-/// "Per Share Data" over "Basic $3.90 ..." and then it): see
-/// `Table::per_share_stub`.
-fn under_per_share_stub(text: &str, quote: &str) -> bool {
-    let lines = Lines::new(text);
-    Table::find(&lines, quote).is_some_and(|t| t.per_share_stub().is_some())
-}
-
-/// Rows of the same per-share block a stub may stand above the quoted row
-/// by: Deere's "Basic" row sits between "Per Share Data" and "Diluted".
-const PER_SHARE_ROWS: usize = 4;
-
-/// A row of per-share figures: a label of words, then only per-share cells
-/// (amounts with two decimals under 1,000, "$" or parentheses allowed, or
-/// a dash). A label naming shares, an average or an outstanding count is a
-/// share-count row ("Diluted shares 270.62"), and one with a digit (a
-/// footnote, a year) is not read.
-fn per_share_row(s: &str) -> bool {
+/// A line that is a row of EPS figures, as Deere prints them: an EPS label,
+/// then only per-share cells (amounts with two decimals under 1,000, "$"
+/// or parentheses allowed), at least one of them a figure. The whole label
+/// is "Basic", "Diluted" or "Basic and diluted", optionally with
+/// "earnings", "net income", "net earnings" or "net loss" (and "(loss)"),
+/// "(in dollars)" and a colon; `Some(true)` when it says diluted. No other
+/// label is read: not a share count ("Diluted shares 270.62"), a ratio or
+/// a change ("Diluted payout ratio"), a class of stock ("Diluted Class
+/// B"), continuing operations, a footnote marker or a year; nor a row with
+/// a dash for a figure.
+fn eps_row(s: &str) -> Option<bool> {
     static CELL: OnceLock<Regex> = OnceLock::new();
+    static LABEL: OnceLock<Regex> = OnceLock::new();
     let cell = CELL.get_or_init(|| {
-        Regex::new(r"^(?:\$?\(?\$?-?\d{1,3}\.\d{2}\)?|[—–-]|\$)$").expect("valid built-in regex")
+        Regex::new(r"^(?:\$?\(?\$?-?\d{1,3}\.\d{2}\)?|\$)$").expect("valid built-in regex")
+    });
+    let label = LABEL.get_or_init(|| {
+        Regex::new(
+            r"(?i)^(?:basic|((?:basic\s+and\s+)?diluted))(?:\s+(?:earnings|net\s+(?:income|earnings|loss))(?:\s*\(loss\))?)?(?:\s*\(in\s+dollars\))?\s*:?$",
+        )
+        .expect("valid built-in regex")
     });
     let tokens: Vec<&str> = s.split_whitespace().collect();
-    let Some(first) = tokens.iter().position(|t| cell.is_match(t)) else {
-        return false;
-    };
-    let (label, cells) = (tokens[..first].join(" "), &tokens[first..]);
-    !label.is_empty()
-        && !label.contains(|c: char| c.is_ascii_digit())
-        && !["share", "shares", "average", "weighted", "outstanding"]
-            .iter()
-            .any(|w| has_word(&label, w))
-        && cells.iter().all(|t| cell.is_match(t))
-        && cells.iter().any(|t| t.contains('.'))
+    let first = tokens.iter().position(|t| cell.is_match(t))?;
+    let cells = &tokens[first..];
+    let diluted = label.captures(&tokens[..first].join(" "))?.get(1).is_some();
+    (cells.iter().all(|t| cell.is_match(t)) && cells.iter().any(|&t| t != "$")).then_some(diluted)
 }
 
-/// A stub line naming earnings per share ("Per Share Data", "Net income
-/// per share:", "Earnings per common share"), not another per-share
-/// measure (dividends, book value, cash flow, FFO, distributions).
-fn names_per_share(s: &str) -> bool {
-    let any = |ws: &[&str]| ws.iter().any(|w| has_word(s, w));
-    label_only(s)
-        && any(&[
-            "per share",
-            "per common share",
-            "per diluted share",
-            "earnings per",
-            "eps",
-        ])
-        && !any(&[
-            "dividend",
-            "dividends",
-            "book value",
-            "cash",
-            "ffo",
-            "funds",
-            "distribution",
-            "distributions",
-        ])
+/// A stub line naming GAAP earnings per share, the whole line: "Per share
+/// data", "Per (common) share", "EPS", or "(Net) earnings, income or loss
+/// per (common) share" ("Net income (loss) per share" too), optionally
+/// with "data", a footnote marker, "(continued)" and a colon. An allowlist,
+/// not a list of words to refuse: a stub that is about share counts
+/// ("Shares used in computing earnings per share"), another measure
+/// (dividends, book value, net asset value, per ADS) or another basis
+/// (adjusted, non-GAAP, core, operating, discontinued operations,
+/// "excluding ...") says more than these, and a scale heading ("except per
+/// share amounts)") is not one.
+fn eps_stub(s: &str) -> bool {
+    static STUB: OnceLock<Regex> = OnceLock::new();
+    STUB.get_or_init(|| {
+        Regex::new(
+            r"(?i)^(?:per\s+(?:common\s+)?share|eps|(?:net\s+)?(?:earnings|income|loss|earnings\s*\(loss\)|income\s*\(loss\)|\(loss\)\s*income)\s+per\s+(?:common\s+)?share)(?:\s+data)?(?:\s*\((?:\w{1,2}|continued)\)|\s*[*†‡])?\s*:?$",
+        )
+        .expect("valid built-in regex")
+    })
+    .is_match(s)
 }
 
 /// The nearest scale heading in `before`: where it starts and its scale.
@@ -1114,35 +1102,29 @@ impl<'a> Table<'a> {
 }
 
 impl<'a> Table<'a> {
-    /// For a quote that starts its line, whose whole line is a row of
-    /// per-share figures (`per_share_row`) and whose label says "diluted"
-    /// (so a "Net income 412.50" row of dollars is never read as EPS by
-    /// its place under the stub): the stub heading its block,
-    /// when it names earnings per share (`names_per_share`). Walking up,
-    /// only rows of the same kind may stand between (at most
-    /// `PER_SHARE_ROWS`); the first other line ends the walk, so a row
-    /// under a stub that has ended ("Average Shares Outstanding" after
-    /// "Per Share Data") is not under it, and the stub must be below the
-    /// table's scale heading.
-    fn per_share_stub(&self) -> Option<&'a str> {
+    /// For `quote`, a bare diluted row (`eps_row`) that is its whole line:
+    /// it starts the line and ends it, so it neither runs onto the rows
+    /// after it nor leaves out the columns after its first. The stub
+    /// heading it, when that names earnings per share (`eps_stub`): the
+    /// line right above the row, or the one above a single basic row
+    /// (Deere's "Basic $3.90 ..." between "Per Share Data" and "Diluted").
+    /// Any other line between ends the block: a second diluted row, a row
+    /// of another kind, another heading ("Average Shares Outstanding"). The
+    /// stub must be below the table's scale heading.
+    fn per_share_stub(&self, quote: &str) -> Option<&'a str> {
         let l = self.lines;
         let (top, at) = (l.line_of(self.heading_at), l.line_of(self.quote_at));
-        let row = l.line(at, l.doc.len());
-        let label = &row[..row
-            .find(|c: char| c.is_ascii_digit() || c == '$')
-            .unwrap_or(0)];
-        if l.starts[at] != self.quote_at || !per_share_row(row) || !has_word(label, "diluted") {
+        let end = l.starts.get(at + 1).map_or(l.doc.len(), |&e| e - 1);
+        if l.starts[at] != self.quote_at || self.quote_at + quote.len() != end {
             return None;
         }
-        let mut i = at;
-        for _ in 0..=PER_SHARE_ROWS {
-            i = i.checked_sub(1).filter(|&i| i > top)?;
-            let line = l.line(i, self.quote_at);
-            if !per_share_row(line) {
-                return names_per_share(line).then_some(line);
-            }
+        let above = |i: usize| i.checked_sub(1).filter(|&i| i > top);
+        let mut i = above(at)?;
+        if eps_row(l.line(i, self.quote_at)) == Some(false) {
+            i = above(i)?;
         }
-        None
+        let stub = l.line(i, self.quote_at);
+        eps_stub(stub).then_some(stub)
     }
 
     /// The label line right above a quote that starts its line, below the
@@ -4621,11 +4603,11 @@ mod tests {
 
     /// The stub rule keeps refusing what the "$ nor per share" check is
     /// for: a share-count row, a row under a stub that has ended, a stub
-    /// in another table, one too far up, a stub naming dividends, and a
-    /// row that is not all per-share cells.
+    /// in another table, a block with more than one basic row or another
+    /// row between, a stub naming dividends, and a row that is not all
+    /// per-share cells.
     #[test]
     fn bare_per_share_rows_need_a_governing_per_share_stub() {
-        const NEITHER: &str = "per-share quote names neither $ nor per share";
         let deere = include_str!("testdata/de_2026q4_ex99_excerpt.txt");
         let err = |text: &str, amount: &str, q: &str| {
             verify_figure(text, Metric::EpsGaap, &raw(amount, "units", false, q)).unwrap_err()
@@ -4655,16 +4637,37 @@ mod tests {
             err(&other, "3.89", "Diluted 3.89 3.93 17.95 18.50"),
             NEITHER
         );
-        // More than four per-share rows between.
-        let far = t("Per Share Data\nBasic $3.90 $3.94 $18.00 $18.55\nBasic, continuing $3.80 $3.84 $17.00 $17.10\nBasic, discontinued $0.10 $0.10 $1.00 $1.45\nOther basic $0.01 $0.01 $0.01 $0.01\nOther $0.02 $0.02 $0.02 $0.02\nDiluted 3.89 3.93 17.95 18.50");
-        assert_eq!(err(&far, "3.89", "Diluted 3.89 3.93 17.95 18.50"), NEITHER);
-        let near = t("Per Share Data\nBasic $3.90 $3.94 $18.00 $18.55\nBasic, continuing $3.80 $3.84 $17.00 $17.10\nBasic, discontinued $0.10 $0.10 $1.00 $1.45\nOther basic $0.01 $0.01 $0.01 $0.01\nDiluted 3.89 3.93 17.95 18.50");
-        let f = verify_figure(
-            &near,
-            Metric::EpsGaap,
-            &raw("3.89", "units", false, "Diluted 3.89 3.93 17.95 18.50"),
-        );
-        assert_eq!(f.unwrap().value, 3.89);
+        // Only one basic row may stand between, and nothing else: a second
+        // basic row, a row of a class, of continuing or discontinued
+        // operations, of another basis, or of dividends ends the block.
+        let q = "Diluted 3.89 3.93 17.95 18.50";
+        for between in [
+            "Basic $3.90 $3.94 $18.00 $18.55\nBasic $3.90 $3.94 $18.00 $18.55",
+            "Class A basic $3.90 $3.94 $18.00 $18.55",
+            "Basic, continuing operations $3.80 $3.84 $17.00 $17.10",
+            "Basic, discontinued operations $0.10 $0.10 $1.00 $1.45",
+            "Adjusted basic $3.95 $3.99 $18.10 $18.60",
+            "Dividends declared 1.62 1.62 6.48 6.48",
+            "Basic $3.90 — $18.00 —",
+        ] {
+            let d = t(&format!("Per Share Data\n{between}\n{q}"));
+            assert_eq!(err(&d, "3.89", q), NEITHER, "{between}");
+        }
+        // A basic row with no figure is no row.
+        let q = "Diluted earnings 3.89 3.93 17.95 18.50";
+        let d = t(&format!("Per Share Data\nBasic $ $ $ $\n{q}"));
+        assert_eq!(err(&d, "3.89", q), NEITHER);
+        let q = "Diluted 3.89 3.93 17.95 18.50";
+        for between in [
+            "Basic $3.90 $3.94 $18.00 $18.55",
+            "Basic 3.90 3.94 18.00 18.55",
+            "Basic: $ 3.90 $ 3.94 $ 18.00 $ 18.55",
+            "Basic earnings (in dollars) $(3.90) $3.94 $18.00 $18.55",
+        ] {
+            let d = t(&format!("Per Share Data\n{between}\n{q}"));
+            let f = verify_figure(&d, Metric::EpsGaap, &raw("3.89", "units", false, q));
+            assert_eq!(f.unwrap().value, 3.89, "{between}");
+        }
         // A stub naming another per-share measure.
         for stub in [
             "Dividends per share",
@@ -4731,6 +4734,329 @@ mod tests {
                 &raw("3.89", "units", false, "Diluted 3.89 3.93 17.95 18.50"),
             );
             assert_eq!(f.unwrap().value, 3.89, "{stub}");
+        }
+    }
+
+    const NEITHER: &str = "per-share quote names neither $ nor per share";
+    const STUB_HEAD: &str =
+        "(In millions, except per share amounts)\nThree Months Ended Years Ended\n2026 2025 2026 2025\n";
+
+    /// `verify_figure` for GAAP EPS on a table under `STUB_HEAD`.
+    fn stub_eps(body: &str, amount: &str, negative: bool, q: &str) -> Result<Figure, String> {
+        let text = format!("{STUB_HEAD}{body}");
+        verify_figure(&text, Metric::EpsGaap, &raw(amount, "units", negative, q))
+    }
+
+    /// Only an earnings-per-share heading is a stub. One that is about the
+    /// share counts though it says "per share", the second line of a
+    /// wrapped scale heading, and one naming another measure or basis
+    /// (adjusted, non-GAAP, core, operating, discontinued operations, per
+    /// ADS, ...) governs nothing; the same rows under "Per Share Data" do
+    /// verify.
+    #[test]
+    fn a_bare_row_s_stub_must_name_gaap_earnings_per_share() {
+        let counts = "Basic 269.60 270.30 270.00 270.90\nDiluted 270.62 271.10 270.80 271.70";
+        let q = "Diluted 270.62 271.10 270.80 271.70";
+        let eps = "Basic $3.90 $3.94 $18.00 $18.55\nDiluted 3.89 3.93 17.95 18.50";
+        for stub in [
+            "Shares used in computing earnings per share",
+            "Weighted average shares used in per share calculations",
+            "Average shares outstanding used in computing per share amounts",
+            "Shares used in per share computation:",
+            "Weighted-average common shares used to compute earnings per share",
+            "Denominator for earnings per share",
+            "Shares used in per share calculation",
+            "Number of shares used in per share computations",
+        ] {
+            let direct = format!("{stub}\n{counts}");
+            assert_eq!(
+                stub_eps(&direct, "270.62", false, q).unwrap_err(),
+                NEITHER,
+                "{stub}"
+            );
+            let below = format!("Earnings per share\n{eps}\n{stub}\n{counts}");
+            assert_eq!(
+                stub_eps(&below, "270.62", false, q).unwrap_err(),
+                NEITHER,
+                "{stub}"
+            );
+        }
+        // Share counts right under an EPS block, with no heading between:
+        // the walk meets the block's diluted row first.
+        let run_on = format!("Earnings per share\n{eps}\n{counts}");
+        assert_eq!(stub_eps(&run_on, "270.62", false, q).unwrap_err(), NEITHER);
+        // A row naming shares is no per-share row: the walk stops at it.
+        for between in [
+            "Weighted average basic shares 269.60 270.30 270.00 270.90",
+            "Basic shares 269.60 270.30 270.00 270.90",
+            "Average basic 269.60 270.30 270.00 270.90",
+            "Basic outstanding 269.60 270.30 270.00 270.90",
+        ] {
+            let body = format!("Earnings per share\n{between}\n{q}");
+            assert_eq!(
+                stub_eps(&body, "270.62", false, q).unwrap_err(),
+                NEITHER,
+                "{between}"
+            );
+        }
+        // A wrapped scale heading's second line is no stub.
+        let wrapped = |rows: &str| {
+            format!("(In millions of dollars and shares\nexcept per share amounts)\n{rows}")
+        };
+        for (rows, amount, q) in [
+            (
+                "Basic 269.60 270.30\nDiluted 270.62 271.10",
+                "270.62",
+                "Diluted 270.62 271.10",
+            ),
+            (
+                "Diluted 3.89 3.93 17.95 18.50",
+                "3.89",
+                "Diluted 3.89 3.93 17.95 18.50",
+            ),
+        ] {
+            let r = verify_figure(
+                &wrapped(rows),
+                Metric::EpsGaap,
+                &raw(amount, "units", false, q),
+            );
+            assert_eq!(r.unwrap_err(), NEITHER, "{rows}");
+        }
+        let q = "Diluted 2.10 1.95 8.40 7.80";
+        let block = |stub: &str| format!("{stub}\nBasic $2.12 $1.97 $8.45 $7.85\n{q}");
+        for stub in [
+            "Adjusted earnings per share",
+            "Non-GAAP earnings per share",
+            "Adjusted EPS",
+            "Core earnings per share",
+            "Operating earnings per share",
+            "Distributable earnings per share",
+            "Pro forma earnings per share",
+            "Earnings per share excluding special items",
+            "Net income per share from discontinued operations",
+            "Discontinued operations per share",
+            "Comprehensive income per share",
+            "Net asset value per share",
+            "Earnings per ADS",
+            "Earnings and dividends per share",
+            "Earnings per share - basic",
+            "Basic earnings per share",
+            "Dividends per share",
+            "Book value per share",
+            "Tangible book value per share",
+        ] {
+            assert_eq!(
+                stub_eps(&block(stub), "2.10", false, q).unwrap_err(),
+                NEITHER,
+                "{stub}"
+            );
+        }
+        for stub in [
+            "Per Share Data",
+            "Per share data:",
+            "Per share",
+            "Per common share",
+            "EPS",
+            "EPS:",
+            "Earnings per share",
+            "Earnings per share (1)",
+            "Earnings per common share",
+            "Net earnings per share",
+            "Net income per share:",
+            "Net income per common share data",
+            "Per Share Data (continued)",
+        ] {
+            let f = stub_eps(&block(stub), "2.10", false, q).unwrap();
+            assert_eq!(f.value, 2.10, "{stub}");
+        }
+    }
+
+    /// The stub rule is for GAAP EPS only: Deere's bare diluted row is no
+    /// non-GAAP EPS, through `verify_figure` and `from_reply`.
+    #[test]
+    fn a_bare_row_under_a_stub_is_gaap_eps_only() {
+        let deere = include_str!("testdata/de_2026q4_ex99_excerpt.txt");
+        let q = "Diluted 3.89 3.93 17.95 18.50";
+        let r = verify_figure(deere, Metric::EpsNonGaap, &raw("3.89", "units", false, q));
+        assert_eq!(r.unwrap_err(), NEITHER);
+        let v = json!({"metrics": {
+            "eps_gaap_diluted": {"amount": "3.89", "scale": "units", "negative": false, "quote": q},
+            "eps_non_gaap_diluted": {"amount": "3.89", "scale": "units", "negative": false, "quote": q}
+        }});
+        let e = from_reply(deere, &v);
+        assert_eq!(e.metrics.value(Metric::EpsGaap).unwrap().value, 3.89);
+        assert!(e.metrics.value(Metric::EpsNonGaap).is_none());
+    }
+
+    /// The quoted row's whole label is a diluted EPS label: "Diluted",
+    /// "Basic and diluted", "Diluted earnings", "Diluted net income",
+    /// "(in dollars)", a colon. A ratio, a change, a class of stock,
+    /// continuing operations, a share count, a footnote marker, a year or
+    /// a dash for a figure is not read by its place under the stub, and
+    /// neither is a second diluted row below the first.
+    #[test]
+    fn a_bare_row_s_label_must_be_diluted_eps() {
+        let stub = "Per Share Data\nBasic $3.90 $3.94 $18.00 $18.55\n";
+        let cells = "3.89 3.93 17.95 18.50";
+        for label in [
+            "Diluted",
+            "Diluted:",
+            "Basic and diluted",
+            "Diluted earnings",
+            "Diluted net income",
+            "Diluted (in dollars)",
+        ] {
+            let q = format!("{label} {cells}");
+            let f = stub_eps(&format!("{stub}{q}"), "3.89", false, &q).unwrap();
+            assert_eq!(f.value, 3.89, "{label}");
+        }
+        for label in [
+            "Diluted payout ratio",
+            "Diluted change",
+            "Diluted Class B",
+            "Diluted — Class A",
+            "Diluted, continuing operations",
+            "Diluted as adjusted",
+            "Diluted (1)",
+            "Diluted 2026",
+            "Diluted shares",
+            "Diluted weighted average",
+        ] {
+            let q = format!("{label} {cells}");
+            let r = stub_eps(&format!("{stub}{q}"), "3.89", false, &q);
+            assert_eq!(r.unwrap_err(), NEITHER, "{label}");
+        }
+        // A dash for a figure: the cells after it are no longer the
+        // periods the year header names.
+        for (q, amount) in [
+            ("Diluted — 3.93 17.95 18.50", "3.93"),
+            ("Diluted - 3.93 17.95 18.50", "3.93"),
+            ("Diluted 3.89 — 17.95 18.50", "3.89"),
+        ] {
+            let r = stub_eps(&format!("{stub}{q}"), amount, false, q);
+            assert_eq!(r.unwrap_err(), NEITHER, "{q}");
+        }
+        let r = stub_eps(
+            "Earnings per share\nDiluted payout ratio 0.42 0.41 0.36 0.35",
+            "0.42",
+            false,
+            "Diluted payout ratio 0.42 0.41 0.36 0.35",
+        );
+        assert_eq!(r.unwrap_err(), NEITHER);
+        // A second diluted row (a restated line) is not under the stub.
+        let second = format!("{stub}Diluted {cells}\nDiluted 3.10 3.20 15.00 16.00");
+        let r = stub_eps(&second, "3.10", false, "Diluted 3.10 3.20 15.00 16.00");
+        assert_eq!(r.unwrap_err(), NEITHER);
+        // Nor when the first diluted row sits right under the stub.
+        let second = format!("Per Share Data\nDiluted {cells}\nDiluted 3.10 3.20 15.00 16.00");
+        let r = stub_eps(&second, "3.10", false, "Diluted 3.10 3.20 15.00 16.00");
+        assert_eq!(r.unwrap_err(), NEITHER);
+    }
+
+    /// The quote is its row's whole line: one that runs onto the rows
+    /// after it, or stops before the row ends, is not read by the stub.
+    #[test]
+    fn a_bare_row_quote_is_its_whole_line() {
+        let block =
+            "Per Share Data\nBasic $3.90 $3.94 $18.00 $18.55\nDiluted 3.89 3.93 17.95 18.50\n";
+        const DIVIDEND: &str = "a dividend per share is not earnings per share";
+        for (next, amount, refused) in [
+            (
+                "Effective tax rate 24.60 24.86 24.76 20.12",
+                "24.60",
+                NEITHER,
+            ),
+            (
+                "Weighted average diluted shares 270.6 271.1 270.8 271.7",
+                "270.6",
+                NEITHER,
+            ),
+            ("1.10 1.20 1.30 1.40", "1.10", NEITHER),
+            ("Dividends declared 1.62 1.62 6.48 6.48", "1.62", DIVIDEND),
+        ] {
+            let q = format!("Diluted 3.89 3.93 17.95 18.50 {next}");
+            let text = format!("{block}{next}");
+            let r = stub_eps(&text, amount, false, &q);
+            assert_eq!(r.unwrap_err(), refused, "{next}");
+            // Nor is its own figure read off a quote that runs on.
+            let r = stub_eps(&text, "3.89", false, &q);
+            assert_eq!(r.unwrap_err(), refused, "{next}");
+        }
+        let r = stub_eps(block, "3.89", false, "Diluted 3.89 3.93 17.95");
+        assert_eq!(r.unwrap_err(), NEITHER);
+        assert_eq!(
+            stub_eps(block, "3.89", false, "Diluted 3.89 3.93 17.95 18.50")
+                .unwrap()
+                .value,
+            3.89
+        );
+    }
+
+    /// The guards of the walk: a quote that does not start its line, a
+    /// row with a digit in its label between the stub and the quoted row,
+    /// and the table's own scale heading or a stub above it never govern.
+    /// (The heading's own line can never be a stub: `eps_stub` admits no
+    /// unit word.)
+    #[test]
+    fn a_bare_row_s_walk_stays_in_its_block() {
+        // Mid-line: "diluted ..." inside "Basic and diluted ...".
+        let body = "Per Share Data\nBasic and diluted 3.89 3.93 17.95 18.50";
+        let r = stub_eps(body, "3.89", false, "diluted 3.89 3.93 17.95 18.50");
+        assert_eq!(r.unwrap_err(), NEITHER);
+        let f = stub_eps(
+            body,
+            "3.89",
+            false,
+            "Basic and diluted 3.89 3.93 17.95 18.50",
+        );
+        assert_eq!(f.unwrap().value, 3.89);
+        // A footnoted row between ends the walk.
+        let q = "Diluted 3.89 3.93 17.95 18.50";
+        let marked = format!("Per Share Data\nBasic (1) $3.90 $3.94 $18.00 $18.55\n{q}");
+        assert_eq!(stub_eps(&marked, "3.89", false, q).unwrap_err(), NEITHER);
+        let year = format!("Per Share Data\nFiscal 2026 basic $3.90 $3.94 $18.00 $18.55\n{q}");
+        assert_eq!(stub_eps(&year, "3.89", false, q).unwrap_err(), NEITHER);
+        // The scale heading itself, and a stub above it.
+        for text in [
+            format!("(In millions, except per share amounts)\n{q}"),
+            format!("Per Share Data (In millions, except per share amounts)\n{q}"),
+            format!("Per Share Data\n(In millions) Basic $3.90 $3.94 $18.00 $18.55\n{q}"),
+        ] {
+            let r = verify_figure(&text, Metric::EpsGaap, &raw("3.89", "units", false, q));
+            assert_eq!(r.unwrap_err(), NEITHER, "{text}");
+        }
+    }
+
+    /// A loss stub ("Loss per share", "Net loss per share") is a loss word
+    /// for the sign rules, as on the row itself: parentheses read
+    /// negative, and a bare figure needs `negative`. "Net income (loss)
+    /// per share" says nothing of the sign: the cells do.
+    #[test]
+    fn a_loss_stub_signs_its_bare_rows() {
+        let parens = "Diluted (0.50) (0.40) (1.10) (0.90)";
+        let bare = "Diluted 0.50 0.40 1.10 0.90";
+        for stub in ["Loss per share", "Net loss per share:"] {
+            let body = format!("{stub}\nBasic $(0.51) $(0.41) $(1.11) $(0.91)\n{parens}");
+            for negative in [false, true] {
+                let f = stub_eps(&body, "(0.50)", negative, parens).unwrap();
+                assert_eq!(f.value, -0.50, "{stub}");
+            }
+            let body = format!("{stub}\nBasic $0.51 $0.41 $1.11 $0.91\n{bare}");
+            assert_eq!(
+                stub_eps(&body, "0.50", false, bare).unwrap_err(),
+                "the quote calls this a loss but the figure is not negative"
+            );
+            assert_eq!(stub_eps(&body, "0.50", true, bare).unwrap().value, -0.50);
+        }
+        let mixed = "Diluted 0.50 (0.40) 1.10 (0.90)";
+        for stub in ["Net income (loss) per share", "Net (loss) income per share"] {
+            let body = format!("{stub}\nBasic $0.51 $(0.41) $1.11 $(0.91)\n{mixed}");
+            assert_eq!(stub_eps(&body, "0.50", false, mixed).unwrap().value, 0.50);
+            let body = format!("{stub}\nBasic $(0.51) $(0.41) $(1.11) $(0.91)\n{parens}");
+            assert_eq!(
+                stub_eps(&body, "(0.50)", true, parens).unwrap().value,
+                -0.50
+            );
         }
     }
 
