@@ -593,6 +593,9 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
     // A bare per-share row's stub names a loss ("Loss per share"): a loss
     // word for the sign rules below, as if the row said it.
     let mut stub_loss = false;
+    // A bare per-share row read through its stub (`Table::per_share_stub`),
+    // whose figure must be stated elsewhere too (`Table::corroborated`).
+    let mut bare = false;
     let scale = match unit {
         Unit::Usd if n.multiplier == 1.0 => {
             // A bare table number: only a scale the document itself states,
@@ -648,6 +651,7 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
                     .filter(|_| metric == Metric::EpsGaap && eps_row(&quote) == Some(true))
                     .and_then(|t| t.per_share_stub(&quote))
                     .ok_or("per-share quote names neither $ nor per share")?;
+                bare = true;
                 stub_loss = loss_before(stub, stub.len());
                 // Under a loss stub, a row that signs some of its figures
                 // ("Diluted 0.50 (0.40) ...") marks its losses itself: its
@@ -722,8 +726,18 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
         );
     }
     let magnitude = n.value.abs() * scale;
+    let value = if evidence { -magnitude } else { magnitude };
+    // A bare row adds a line to quote, never a figure: the same figure must
+    // be stated where the "$" path already accepts it.
+    if bare && !table.as_ref().is_some_and(|t| t.corroborated(text, value)) {
+        let sign = if value < 0.0 { "-" } else { "" };
+        return Err(format!(
+            "bare per-share row: no other line states {sign}${:.2} per share",
+            value.abs()
+        ));
+    }
     Ok(Figure {
-        value: if evidence { -magnitude } else { magnitude },
+        value,
         unit,
         amount,
         scale,
@@ -731,6 +745,12 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
         table_scale,
     })
 }
+
+/// Places in the exhibit where a bare row's figure is written with "$"
+/// that `Table::corroborated` reads, in document order, outside the row's
+/// own table; any after these are not read, and the row is refused unless
+/// one of these confirms it.
+const CORROBORATING_PLACES: usize = 8;
 
 /// A line that is a row of EPS figures, as Deere prints them: an EPS label,
 /// then only per-share cells. A cell is an amount with two decimals under
@@ -1157,6 +1177,68 @@ impl<'a> Table<'a> {
             line.contains(|c: char| c.is_ascii_digit()) && !non_gaap_wording(line)
         });
         (headed && eps_stub(stub)).then_some(stub)
+    }
+
+    /// Whether `value`, a bare row's figure, is also stated with "$"
+    /// ("$3.89", "$(0.50)", "$-0.50") outside the row's own table (where
+    /// another scale heading, or none, is the nearest above), on a line the
+    /// "$" path accepts as GAAP diluted EPS of the same value and sign
+    /// ("... or $3.89 per share, ..."). Each place is quoted as a model
+    /// would quote it: first its sentence, then its whole line (a table
+    /// row is its line), and run through `verify_figure` and the non-GAAP
+    /// wording check `from_reply` makes. At most `CORROBORATING_PLACES`.
+    fn corroborated(&self, text: &str, value: f64) -> bool {
+        let l = self.lines;
+        let doc = l.doc.as_str();
+        let digits = format!("{:.2}", value.abs());
+        let places = doc.match_indices(&digits).filter_map(|(i, _)| {
+            let end = i + digits.len();
+            let before = &doc[..i];
+            let open = before.strip_suffix(['(', '-']).unwrap_or(before);
+            let start = open.strip_suffix('$')?.len();
+            let mut after = doc[end..].chars();
+            let glued = match after.next() {
+                Some('.') | Some(',') => after.next().is_some_and(|c| c.is_ascii_digit()),
+                Some(c) => c.is_ascii_digit(),
+                None => false,
+            };
+            let close = before.ends_with('(') && doc[end..].starts_with(')');
+            (!glued).then_some((start, if close { end + 1 } else { end }))
+        });
+        let other_table = |at: usize| {
+            scale_heading(&doc[..at], &l.starts).map(|(h, _)| h) != Some(self.heading_at)
+        };
+        places
+            .filter(|&(at, _)| other_table(at))
+            .take(CORROBORATING_PLACES)
+            .any(|(at, end)| {
+                let i = l.line_of(at);
+                let (from, line) = (l.starts[i], l.line(i, doc.len()));
+                // The sentence: from after the last ". " before the amount
+                // to the next ". " after it, or the line's ends.
+                let lead = &line[..at - from];
+                let s = lead.rfind(". ").map_or(0, |d| d + 2);
+                let e = line[end - from..]
+                    .find(". ")
+                    .map_or(line.len(), |d| end - from + d + 1);
+                let amount = &doc[at..end];
+                let states = |quote: &str| {
+                    !non_gaap_wording(quote)
+                        && verify_figure(
+                            text,
+                            Metric::EpsGaap,
+                            &RawFigure {
+                                amount: amount.into(),
+                                scale: "units".into(),
+                                negative: value < 0.0,
+                                quote: quote.into(),
+                            },
+                        )
+                        .is_ok_and(|f| f.value == value)
+                };
+                let sentence = &line[s..e];
+                states(sentence) || sentence != line && states(line)
+            })
     }
 
     /// The label line right above a quote that starts its line, below the
@@ -4650,7 +4732,8 @@ mod tests {
             NEITHER
         );
         let head = "(In millions, except per share amounts)\nThree Months Ended Years Ended\n2026 2025 2026 2025\n";
-        let t = |body: &str| format!("{head}{body}");
+        // Prose stating 3.89, so the accepted layouts below are corroborated.
+        let t = |body: &str| format!("{}{head}{body}", states("3.89"));
         // Share counts written with two decimals: the stub has ended.
         let counts = t("Per Share Data\nBasic $3.90 $3.94 $18.00 $18.55\nAverage Shares Outstanding\nBasic 269.60 270.30 270.00 270.90\nDiluted 270.62 271.10 270.80 271.70");
         assert_eq!(
@@ -4780,9 +4863,19 @@ mod tests {
     const STUB_HEAD: &str =
         "(In millions, except per share amounts)\nThree Months Ended Years Ended\n2026 2025 2026 2025\n";
 
-    /// `verify_figure` for GAAP EPS on a table under `STUB_HEAD`.
+    /// Lines of prose ahead of the tables that state `amount` per share as a
+    /// profit and as a loss, so a bare row of that figure is corroborated
+    /// (`Table::corroborated`) whatever its sign, and a test of the layout
+    /// rules tests only them.
+    fn states(amount: &str) -> String {
+        let d = amount.trim_matches(|c: char| !c.is_ascii_digit());
+        format!("The company reported diluted earnings of ${d} per share for the quarter.\nThe company reported a net loss of ${d} per share for the quarter.\n")
+    }
+
+    /// `verify_figure` for GAAP EPS on a table under `STUB_HEAD`, after
+    /// prose that states the amount (`states`).
     fn stub_eps(body: &str, amount: &str, negative: bool, q: &str) -> Result<Figure, String> {
-        let text = format!("{STUB_HEAD}{body}");
+        let text = format!("{}{STUB_HEAD}{body}", states(amount));
         verify_figure(&text, Metric::EpsGaap, &raw(amount, "units", negative, q))
     }
 
@@ -5209,6 +5302,188 @@ mod tests {
         assert_eq!(stub_eps(&body, "2.10", false, q).unwrap().value, 2.10);
         let body = format!("Per Share Data\n{eps}");
         assert_eq!(stub_eps(&body, "2.10", false, q).unwrap().value, 2.10);
+    }
+
+    /// The refusal for a bare row whose figure no other line states.
+    fn no_line(amount: &str) -> String {
+        format!("bare per-share row: no other line states ${amount} per share")
+    }
+
+    /// A bare row adds a line to quote, never a figure: it verifies only when
+    /// another line of the exhibit, outside its table, states the same
+    /// figure where the "$" path accepts it as GAAP diluted EPS. Deere's
+    /// opening sentence does ("... or $3.89 per share ..."); without it the
+    /// row is refused, and so is a share count, which no line states as
+    /// "$270.62 per share", under any stub or layout of rounds 1 to 3.
+    #[test]
+    fn a_bare_row_needs_another_line_that_states_its_figure() {
+        let deere = include_str!("testdata/de_2026q4_ex99_excerpt.txt");
+        let q = "Diluted 3.89 3.93 17.95 18.50";
+        let gaap = |text: &str, amount: &str, negative: bool, q: &str| {
+            verify_figure(text, Metric::EpsGaap, &raw(amount, "units", negative, q))
+        };
+        assert_eq!(gaap(deere, "3.89", false, q).unwrap().value, 3.89);
+        // Without the sentence: the summary table's "Fully diluted EPS
+        // $3.89 ..." fails the "$" path's column rule, so nothing states it.
+        let cut: String = deere
+            .lines()
+            .filter(|l| !l.contains("or $3.89 per share"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert_eq!(gaap(&cut, "3.89", false, q).unwrap_err(), no_line("3.89"));
+        let v = json!({"metrics": {"eps_gaap_diluted": {"amount": "3.89", "scale": "units", "negative": false, "quote": q}}});
+        let Field::Missing { reason } = from_reply(&cut, &v).metrics.eps_gaap else {
+            panic!("verified without a corroborating line");
+        };
+        assert!(reason.contains(&no_line("3.89")), "{reason}");
+
+        // Share counts under every stub and layout the reviews tried, with
+        // no line stating "$270.62".
+        let counts = "Basic 269.60 270.30 270.00 270.90\nDiluted 270.62 271.10 270.80 271.70";
+        let cq = "Diluted 270.62 271.10 270.80 271.70";
+        let years = "Three Months Ended Years Ended\n2026 2025 2026 2025\n";
+        let head = format!("(In millions, except per share amounts)\n{years}");
+        for above in [
+            "Per Share Data",
+            "Per share",
+            "EPS",
+            "Earnings per share",
+            "Net income per share:",
+            "Shares used in computing earnings per share",
+            "Weighted average shares used in per share calculations",
+            "Denominator for earnings per share",
+            "Weighted-average shares used in computing\nnet income per share:",
+            "Weighted-average shares used in computing (1)\nnet income per share:",
+            "Weighted-average shares used in computing fiscal 2026\nnet income per share:",
+            "Shares used in computing net income (in 000s, note 2)\nper share:",
+            "Three months ended March 31, 2026, except\nper share data",
+            "(1) Restated for the 2025 stock split.\nPer share data",
+            "September 30, 2026\nper share",
+            "12\nPer share data",
+            "Weighted average shares outstanding 270.6 271.1 270.8 271.7\nper share",
+            "Net income $1,051 $1,065 $4,860 $5,027\nPer Share Data",
+        ] {
+            for rows in [counts, cq] {
+                let text = format!("{head}{above}\n{rows}");
+                let e = gaap(&text, "270.62", false, cq).unwrap_err();
+                assert!(e == NEITHER || e == no_line("270.62"), "{above}: {e}");
+            }
+        }
+        for heading in [
+            "Dollars and shares in millions, except\nper share data",
+            "Dollars and shares in millions, except\n2026 2025\nper share data",
+            "(In millions\nof dollars and shares, fiscal 2026, except\nper share data",
+        ] {
+            let text = format!("{heading}\n{counts}");
+            let e = gaap(&text, "270.62", false, cq).unwrap_err();
+            assert!(e == NEITHER || e == no_line("270.62"), "{heading}: {e}");
+        }
+        // The layout that passes every other rule is refused for want of a
+        // line, and verifies with one.
+        let block =
+            format!("{head}Net income $1,051 $1,065 $4,860 $5,027\nPer Share Data\n{counts}");
+        assert_eq!(
+            gaap(&block, "270.62", false, cq).unwrap_err(),
+            no_line("270.62")
+        );
+
+        // Corroboration is GAAP diluted EPS through the "$" path: a non-GAAP
+        // sentence, a dividend, or digits inside a longer figure state
+        // nothing.
+        let q = "Diluted 2.10 1.95 8.40 7.80";
+        let table = format!("{head}Net income $1,051 $1,065 $4,860 $5,027\nPer Share Data\nBasic $2.12 $1.97 $8.45 $7.85\n{q}");
+        for prose in [
+            "Adjusted EPS of $2.10 rose 8% from the prior year.",
+            "Non-GAAP diluted earnings per share were $2.10 for the quarter.",
+            "Diluted earnings per share excluding special items were $2.10 for the quarter.",
+            "The board declared a quarterly dividend of $2.10 per share.",
+            "Diluted earnings per share were $12.10 for the quarter.",
+            "Diluted earnings per share were $2.105 for the quarter.",
+            "Diluted earnings per share were 2.10 for the quarter, up 8%.",
+        ] {
+            let text = format!("{prose}\n{table}");
+            assert_eq!(
+                gaap(&text, "2.10", false, q).unwrap_err(),
+                no_line("2.10"),
+                "{prose}"
+            );
+        }
+        for prose in [
+            "Diluted earnings per share were $2.10 for the quarter.",
+            "Net income was $1.051 billion, or $2.10 per diluted share, for the quarter.",
+        ] {
+            let text = format!("{prose}\n{table}");
+            assert_eq!(
+                gaap(&text, "2.10", false, q).unwrap().value,
+                2.10,
+                "{prose}"
+            );
+        }
+        // A place is quoted as its sentence, then as its whole line: the
+        // sentence when another sentence of the line has non-GAAP wording,
+        // the line when a "U.S. " cuts the sentence short.
+        let text = format!("Diluted earnings per share were $2.10 for the quarter. Adjusted EPS was $2.40.\n{table}");
+        assert_eq!(gaap(&text, "2.10", false, q).unwrap().value, 2.10);
+        let text = format!("(In millions, except per share amounts)\n2026 2025\nDiluted EPS (U.S. GAAP) $2.10 $1.95\n{table}");
+        assert_eq!(gaap(&text, "2.10", false, q).unwrap().value, 2.10);
+        // A "$" row of another table states it, under that table's own
+        // column rule; the same row inside the bare row's own table does not.
+        let other = format!(
+            "(In millions, except per share amounts)\n2026 2025\nDiluted EPS $2.10 $1.95\n{table}"
+        );
+        assert_eq!(gaap(&other, "2.10", false, q).unwrap().value, 2.10);
+        let own = format!("{table}\nDiluted EPS $2.10 $1.95 $8.40 $7.80");
+        assert_eq!(gaap(&own, "2.10", false, q).unwrap_err(), no_line("2.10"));
+        let prior = format!(
+            "(In millions, except per share amounts)\n2026 2025\nDiluted EPS $3.00 $2.10\n{table}"
+        );
+        assert_eq!(gaap(&prior, "2.10", false, q).unwrap_err(), no_line("2.10"));
+        // Nor does a "$" row under a non-GAAP group of another table.
+        let grouped = format!("(In millions, except per share amounts)\n{years}Non-GAAP earnings per share:\nDiluted $2.10 $1.95 $8.40 $7.80\n{table}");
+        assert_eq!(
+            gaap(&grouped, "2.10", false, q).unwrap_err(),
+            no_line("2.10")
+        );
+        // A prior period's figure in prose: the "$" path reads "$2.10 per
+        // share" in this sentence as diluted EPS (main's behaviour), so the
+        // row verifies. The row's own figure is still its current column;
+        // the sentence only confirms the digits.
+        let text = format!("Diluted earnings per share were $2.25, compared with $2.10 per share a year ago.\n{table}");
+        assert_eq!(gaap(&text, "2.10", false, q).unwrap().value, 2.10);
+
+        // The sign must agree: a profit sentence does not confirm a loss
+        // row, nor a loss sentence a profit row.
+        let loss_table = format!("{head}Net loss $(120) $(98) $(410) $(350)\nLoss per share\nBasic $0.51 $0.41 $1.11 $0.91\nDiluted 0.50 0.40 1.10 0.90");
+        let lq = "Diluted 0.50 0.40 1.10 0.90";
+        let text = format!("Diluted earnings per share were $0.50 for the quarter.\n{loss_table}");
+        assert_eq!(
+            gaap(&text, "0.50", true, lq).unwrap_err(),
+            "bare per-share row: no other line states -$0.50 per share"
+        );
+        let text = format!(
+            "The company reported a net loss of $0.50 per share for the quarter.\n{loss_table}"
+        );
+        assert_eq!(gaap(&text, "0.50", true, lq).unwrap().value, -0.50);
+        let text =
+            format!("The company reported a net loss of $2.10 per share for the quarter.\n{table}");
+        assert_eq!(gaap(&text, "2.10", false, q).unwrap_err(), no_line("2.10"));
+        let text = format!("(In millions, except per share amounts)\n2026 2025\nDiluted EPS $(2.10) $1.95\n{table}");
+        assert_eq!(gaap(&text, "2.10", false, q).unwrap_err(), no_line("2.10"));
+
+        // At most eight places outside the table are read, in order.
+        let good = "Diluted earnings per share were $2.10 for the quarter.";
+        let dividend = "The board declared a quarterly dividend of $2.10 per share.";
+        for (n, verifies) in [(7, true), (8, false)] {
+            let text = format!("{}{good}\n{table}", format!("{dividend}\n").repeat(n));
+            assert_eq!(gaap(&text, "2.10", false, q).is_ok(), verifies, "{n}");
+        }
+        // A figure glued to more digits ("$2.105") is no place, and takes
+        // none of the eight.
+        let text = format!(
+            "{}Diluted EPS was $2.105 for the quarter.\n{good}\n{table}",
+            format!("{dividend}\n").repeat(7)
+        );
+        assert_eq!(gaap(&text, "2.10", false, q).unwrap().value, 2.10);
     }
 
     /// A loss stub ("Loss per share", "Net loss per share") is a loss word
