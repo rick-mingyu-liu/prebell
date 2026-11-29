@@ -7,3 +7,5 @@
 # item is kept only when its quote names the company by `name` or an alias (docs/decisions.md).
 # slug	cik	name	name_zh	aliases	notes
 anthropic	2130357	Anthropic	-	-	S-1 filed 2026-10-26; S-1/A with a price range 2026-11-10
+nscale	2110365	Nscale	-	-	S-1 filed 2026-09-18; S-1/A 2026-11-12, no price range yet; plans NYSE: NSCL
+american-barrick-gold	2162540	American Barrick Gold	-	American Barrick	S-1 filed 2026-11-10, no price range yet; Barrick Mining's North American gold unit; plans NYSE: ABGC

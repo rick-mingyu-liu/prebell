@@ -958,7 +958,7 @@ mod tests {
         assert_eq!(m.sessions.borrow().len(), 4 + universe().len());
     }
 
-    /// The tracked IPO (`anthropic`, the only row of `ipo-watch.tsv`),
+    /// The tracked IPO (`anthropic`, the first row of `ipo-watch.tsv`),
     /// priced at $75.00 on 2026-10-28, with `symbol` from its cover.
     fn priced_ipo(symbol: &str) -> crate::ipo::store::MemIpoStore {
         use crate::ipo::store::{FactRow, FilingRow, MemIpoStore, WatchRow};
