@@ -315,6 +315,22 @@ mod tests {
             ("anthropic", 2130357, "Anthropic", None)
         );
         assert!(a.aliases.is_empty());
+        // Added 2026-11-29 (docs/decisions.md); CIKs as EDGAR lists them.
+        let rest: Vec<_> = list[1..]
+            .iter()
+            .map(|t| (t.slug.as_str(), t.cik, t.names().collect::<Vec<_>>()))
+            .collect();
+        assert_eq!(
+            rest,
+            [
+                ("nscale", 2110365, vec!["Nscale"]),
+                (
+                    "american-barrick-gold",
+                    2162540,
+                    vec!["American Barrick Gold", "American Barrick"]
+                ),
+            ]
+        );
     }
 
     #[test]
