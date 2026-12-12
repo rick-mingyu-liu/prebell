@@ -614,6 +614,44 @@ From the repository root: `tools/insight-trial/fetch-shadow.sh <first shadow day
 
 Set `INSIGHTS_MODE = "off"` (or delete the line) and deploy. Messages already queued then return without reading anything; stored records stay in R2.
 
+## Rick's watchlist
+
+`/en/watchlist` and `/zh/watchlist`: the companies in `crates/core/data/tracked.tsv` (NVDA, TSLA, META, SPCX), every SEC filing of theirs that matters, the SEC deadline of each quarterly and annual report, and their earnings dates. Written by code; no model, no search. Unlisted (Rick, 2026-12-11): `noindex`, not in the sitemap, no link from any other page. Design and data contract: `docs/superpowers/specs/2026-12-11-watchlist-contract.md`.
+
+### What runs, and when
+
+- No new cron. While `TRACK_ENABLED` is `"true"`, an earnings poll inside the earnings window queues one `track:check` message (on `prebell-earnings`, so EDGAR is never read by it and a poll at once) when the company checked longest ago was checked 15 or more minutes ago. One message checks one company: with four, each is read about every 20 minutes.
+- A check is one EDGAR request (the company's submissions JSON, about 160 KB for Nvidia) and one more when a late-filing notice (`NT 10-Q`, `NT 10-K`) is waiting to be read; about 5 D1 queries. Natively the JSON parses in 0.3 ms and a notice reads in 0.5 ms; **on Workers the CPU is not measured yet**: after the first deploy, watch `pnpm exec wrangler tail` for `job=track:check` lines ending in an exceeded-CPU error. If they appear, turn the switch off and tell the lead.
+- It stores the filings of the last 400 days whose forms are kept (10-K, 10-Q, their amendments, NT notices, 8-K, proxy and registration statements; not Forms 3/4/144), reads a late notice by code (period, the Part II box, Part IV (3), and Part III word for word up to 6,000 characters), and recomputes the company's deadline rows (`tracked_deadlines`).
+- Deadlines are the SEC's rule, never the company's announcement: Form 10-Q 40 days after the quarter (45 for a non-accelerated filer), Form 10-K 60 / 75 / 90 days, moved to the next business day; a notice with its Part II box checked adds 5 calendar days (10-Q) or 15 (10-K). The size class comes from EDGAR's `category` at each check.
+
+### The switch
+
+`TRACK_ENABLED` in `crates/generator/wrangler.toml`; only exactly `"true"` is on. Off: no check is queued and EDGAR is not read for it; the page keeps showing what is stored. Before migration `0010_tracked.sql` is applied the check logs `track: tables missing (apply migration 0010); skipped` and does nothing, and the page shows the companies with their earnings dates and no filings.
+
+### Adding or changing a company
+
+Edit `crates/core/data/tracked.tsv` (at most 12 rows; the ticker must be on the earnings watchlist) and the same list in `apps/web/src/lib/tracked.ts` (`TRACKED_TICKERS`; a web test compares the two). `fiscal` is `month-end:<MM>` or `last-sunday:<MM>` (a 52/53-week year ending on the last Sunday of that month, as Nvidia's). Then run the core tests: add the company's past 10-Q and 10-K periods to `crates/core/tests/fixtures/edgar_track_report_history.tsv` so the fiscal rule is checked against what it really filed. Deploy the generator and the site.
+
+### Alerts
+
+- `sec-throttled` (error, once a day, shared with the earnings poll): EDGAR answered 403 or 429.
+- `track-notice-failed:<ticker>` (error): a late notice's document could not be fetched in 3 checks. The filing still shows, without its period or reason. To retry: `update tracked_filings set read_state = 'pending', attempts = 0 where accession = '<accession>'`.
+- `track-notice-unread:<accession>` (warn, once): the notice was fetched but is not in a shape the reader knows. Same display. The reader's fixtures are five real notices (`crates/core/tests/fixtures/edgar_track_nt10q_*.htm`); add the new one and extend `track/notice.rs`.
+- `track-fiscal:<ticker>` (warn, once a day): a filed report's period is not one the company's `fiscal` rule gives. No upcoming deadline is shown for that company until `tracked.tsv` is fixed.
+- `config:track` (error, once a day): the check failed on configuration or D1.
+
+### Deploy
+
+Migration first (`cd crates/generator && pnpm exec wrangler d1 migrations apply prebell --remote`; it only adds three tables), then the generator, then the site. Within about 20 minutes of the first poll in the earnings window each company has its filings; Nvidia's late notice is read on a later check of Nvidia if the first one fails.
+
+### Known limits
+
+- Filings older than 400 days are not stored, and stored ones are never deleted.
+- The check runs only inside the earnings poll's window, so a filing accepted late at night shows the next morning.
+- A notice's Part III names people when the company does. The page shows it only as the company's own words, behind a disclosure, with the link to the filing; PreBell adds no sentence of its own about it.
+- No analysis of what a filing says yet (part 2, behind its own switch).
+
 ## Logos
 
 Company logos (the white tag on earnings-check covers and the company cards on the earnings calendar) and partner logos are static files in `apps/web/public/logos/`, served as Workers static assets. Pages never fetch a logo from a third party. `apps/web/scripts/build-logos.mjs` (`pnpm logos` in `apps/web`) builds every file, the manifest `apps/web/src/lib/logos.generated.ts` (`COMPANY_LOGOS` ticker -> path with a `?v=` content hash, because `/logos/*` is served immutable for a year; `PARTNER_LOGOS` the same for partner marks; `COMPANY_LOGO_SIZES` ticker -> natural CSS size; read through `companyLogo()` and `companyLogoInfo()` in `src/lib/logos.ts`) and `apps/web/public/logos/LICENSES.md`. Never edit those by hand. It covers every row of `watchlist.tsv` (both tiers), so a rerun picks up new rows. Cards are wide, so a horizontal wordmark is preferred. For each ticker the script takes the first of:

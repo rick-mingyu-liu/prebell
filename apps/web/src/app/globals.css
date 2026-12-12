@@ -355,6 +355,21 @@ html:lang(zh-Hans) .filters { font-variant-caps: normal; }
 .date-end { display: flex; align-items: baseline; gap: 0.75rem; font-size: 14px; }
 .date-end .more { margin: 0; }
 
+/* Rick's watchlist (unlisted): ruled rows like the ticker page's dates. A company row leads with its logo at
+   text height; a filing row is its acceptance time, the form in words, then plain-text detail lines. */
+.watch-intro { margin: 0 0 0.5rem; font-size: 14px; }
+.watch-co, .watch-filing { padding: 0.7rem 0; border-top: 1px solid var(--rule); }
+.watch-co:first-child, .watch-filing:first-child { border-top: 0; padding-top: 0.15rem; }
+.watch-co p, .watch-filing p { margin: 0.15rem 0 0; }
+.watch-co-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; }
+.watch-logo { display: block; width: auto; max-width: 80px; height: 20px; object-fit: contain; }
+.watch-co-name { font-weight: 600; }
+.watch-flag { font-size: 14px; font-weight: 600; }
+.watch-form { font-weight: 600; }
+.watch-detail { font-size: 14px; }
+.watch-links { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; }
+.watch-reason { white-space: pre-line; }
+
 /* Calendar: the week as a board of day columns on stone ground, each company a small white card. The page
    keeps to the site's content column, the width of the masthead rule. Colour
    carries nothing alone: the tick on a reported card is the one coloured mark, an unconfirmed card is

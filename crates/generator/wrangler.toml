@@ -119,6 +119,15 @@ IPO_ARTICLES_ENABLED = "true"
 # read and no week message. To turn it off, change this line to "false" (or
 # delete it) and deploy; published posts stay.
 WEEK_POST_ENABLED = "true"
+# Rick's watchlist (docs/runbook.md "Rick's watchlist"): on. Only exactly "true"
+# is on; unset or anything else is off, and off means no track:check message is
+# queued and EDGAR is not read for it; the page keeps showing what is stored.
+# On, an earnings poll queues one check for the tracked company checked longest
+# ago (crates/core/data/tracked.tsv), each company about every 20 minutes: one
+# EDGAR request, one more for a late-filing notice, no model, no search. It
+# needs migration 0010; before that the check logs "tables missing" and does
+# nothing. To turn it off, delete this line and deploy.
+TRACK_ENABLED = "true"
 # Mover insights (docs/runbook.md "Mover insights"): shadow since 2026-11-17, on
 # Rick's go. The first run was capped at 10 model calls to measure CPU time on
 # Workers; on 2026-11-18, with that measurement read, Rick raised the cap to

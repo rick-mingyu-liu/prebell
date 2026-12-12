@@ -2,6 +2,7 @@ import { resolveRobots, resolveSitemap } from "next/dist/build/webpack/loaders/m
 import { describe, expect, it, vi } from "vitest";
 import { cachedSitemap, type EdgeCache, sitemapEntries, sitemapXml } from "../src/lib/sitemap";
 import { memoryD1 } from "./d1";
+import { TRACKED_SEED } from "./trackedseed";
 
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ host: "prebell.site" }) }));
 
@@ -88,6 +89,12 @@ describe("sitemap", () => {
     );
     expect(xml).toContain("<lastmod>2026-11-05T12:37:00Z</lastmod>");
     expect(xml).not.toContain("/t/A<");
+  });
+
+  it("leaves out Rick's watchlist, which is unlisted, even with filings tracked", async () => {
+    const entries = await sitemapEntries(memoryD1(`${seed}\n${TRACKED_SEED}`), origin, true);
+    expect(entries.length).toBeGreaterThan(0);
+    expect(entries.filter((e) => e.url.includes("/watchlist"))).toEqual([]);
   });
 
   it("escapes XML in URLs", () => {

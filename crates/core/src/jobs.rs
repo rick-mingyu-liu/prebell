@@ -145,6 +145,10 @@ pub async fn run_job(
             {
                 Err(config_error(now, "ipo", &e, store).await)
             }
+            // The watchlist too.
+            Err(e) if step == EarningsStep::TrackCheck => {
+                Err(config_error(now, "track", &e, store).await)
+            }
             // One alert per day for every earnings step: they share the config.
             Err(e) => Err(config_error(now, "earnings", &e, store).await),
         },
@@ -474,6 +478,22 @@ mod tests {
         assert_eq!(s.alerts.borrow().len(), 1);
         assert!(s.has_alert("config:ipo:2026-11-11").await.unwrap());
         assert!(!s.has_alert("config:earnings:2026-11-11").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_watchlist_error_alerts_under_its_own_key() {
+        let s = MemStore::default();
+        let r = FakeRunner {
+            content_err: Some("track_state: D1 down".into()),
+            content_calls: RefCell::new(vec![]),
+            earnings_calls: RefCell::new(vec![]),
+        };
+        let now = utc("2026-12-11T15:00:00Z");
+        let line = run_job(now, "track:check", &s, &r).await.unwrap_err();
+        assert!(line.contains("track: config error"), "{line}");
+        assert_eq!(*r.earnings_calls.borrow(), [EarningsStep::TrackCheck]);
+        assert!(s.has_alert("config:track:2026-12-11").await.unwrap());
+        assert!(!s.has_alert("config:earnings:2026-12-11").await.unwrap());
     }
 
     #[tokio::test]

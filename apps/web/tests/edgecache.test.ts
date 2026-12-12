@@ -1,4 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
+
+// next.config.ts starts the OpenNext dev proxy when loaded; these tests only read its header rules.
+vi.mock("@opennextjs/cloudflare", () => ({ initOpenNextCloudflareForDev: () => {} }));
+import { getPathMatch } from "next/dist/shared/lib/router/utils/path-match";
+import nextConfig from "../next.config";
 import { cachedPage, httpsRedirect, pageCacheKey, pageTtl, type PageCache } from "../src/lib/edgecache";
 
 const html = (cc: string, init: ResponseInit = {}) =>
@@ -42,6 +47,13 @@ describe("pageCacheKey", () => {
     expect(pageCacheKey(new Request("https://prebell.site/en", { method: "HEAD" }), "v")?.url).toBe(
       "https://prebell.site/en?v=v",
     );
+  });
+
+  it("keys Rick's watchlist without parameters: it reads none, and gets the default page s-maxage like the calendar", () => {
+    expect(pageCacheKey(new Request("https://prebell.site/en/watchlist?utm_source=x&week=2026-11-09"), "v")?.url).toBe(
+      "https://prebell.site/en/watchlist?v=v",
+    );
+    expect(pageCacheKey(new Request("https://prebell.site/zh/watchlist"), "v")?.url).toBe("https://prebell.site/zh/watchlist?v=v");
   });
 
   it("a new version is a new key, so a deploy never serves the old build's HTML", () => {
@@ -194,5 +206,23 @@ describe("httpsRedirect", () => {
     expect(
       httpsRedirect(http("http://prebell.site/en", { "cf-visitor": '{"scheme":"https"}' }), "https://prebell.site"),
     ).toBeNull();
+  });
+});
+
+describe("per-route Cache-Control (next.config.ts)", () => {
+  /** The header a path gets: the last matching rule's, as Next applies them. */
+  const cacheControl = async (path: string) => {
+    let value: string | undefined;
+    for (const rule of await nextConfig.headers!()) {
+      if (getPathMatch(rule.source)(path) === false) continue;
+      value = rule.headers.find((h) => h.key === "Cache-Control")?.value ?? value;
+    }
+    return value;
+  };
+
+  it("keeps Rick's watchlist at the edge as briefly as the earnings calendar", async () => {
+    expect(await cacheControl("/en/earnings")).toBe("public, s-maxage=60");
+    for (const path of ["/en/watchlist", "/zh/watchlist"]) expect(await cacheControl(path)).toBe(await cacheControl("/en/earnings"));
+    expect(await cacheControl("/en/p/x")).toBe("public, s-maxage=300");
   });
 });

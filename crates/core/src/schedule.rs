@@ -80,6 +80,11 @@ pub enum EarningsStep {
     /// (`week::job`, written by code). On the serial build queue, so a check
     /// build already in flight finishes first.
     Week,
+    /// `track:check`, queued by a poll while `TRACK_ENABLED` is on and a
+    /// tracked company's check is due: Rick's watchlist reads one company's
+    /// EDGAR filings (`track::check`), on this queue so EDGAR is never read
+    /// by it and a poll at once.
+    TrackCheck,
 }
 
 impl EarningsStep {
@@ -96,6 +101,7 @@ impl EarningsStep {
             EarningsStep::IpoSweep => "ipo:sweep",
             EarningsStep::IpoArticle => "ipo:article",
             EarningsStep::Week => "week",
+            EarningsStep::TrackCheck => "track:check",
         }
     }
 }
@@ -131,6 +137,7 @@ impl JobKind {
             "ipo:sweep" => Some(JobKind::Earnings(EarningsStep::IpoSweep)),
             "ipo:article" => Some(JobKind::Earnings(EarningsStep::IpoArticle)),
             "week" => Some(JobKind::Earnings(EarningsStep::Week)),
+            "track:check" => Some(JobKind::Earnings(EarningsStep::TrackCheck)),
             "cards" => Some(JobKind::Cards),
             "insight" => Some(JobKind::Insight),
             _ => None,
@@ -405,6 +412,7 @@ mod tests {
             EarningsStep::IpoCheck,
             EarningsStep::IpoSweep,
             EarningsStep::IpoArticle,
+            EarningsStep::TrackCheck,
         ] {
             assert_eq!(JobKind::parse(step.job()), Some(JobKind::Earnings(step)));
             let queue = match step {

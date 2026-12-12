@@ -7,6 +7,7 @@ mod http;
 mod insight_store;
 mod ipo_store;
 mod store;
+mod track_store;
 mod week_store;
 
 use async_trait::async_trait;
@@ -32,6 +33,7 @@ use prebell_core::recap;
 use prebell_core::run::{tick_with_watch, update, Hooks, TickOutcome};
 use prebell_core::schedule::{jobs_for_cron, queue_for, ContentJob, EarningsStep, JOBS};
 use prebell_core::tavily::Tavily;
+use prebell_core::track;
 use prebell_core::week;
 use prebell_core::yahoo::Yahoo;
 use prebell_core::yahoo_calendar::YahooCalendar;
@@ -314,6 +316,12 @@ impl JobRunner for Runner<'_> {
                     Ok(step) => o.follow_ups.extend(step),
                     Err(e) => console_warn!("week: {e}"),
                 }
+                // Rick's watchlist only while TRACK_ENABLED is exactly "true"
+                // (off: nothing is read or queued).
+                match track::follow_up(text(env, "TRACK_ENABLED").as_deref(), store, t).await {
+                    Ok(step) => o.follow_ups.extend(step),
+                    Err(e) => console_warn!("track: {e}"),
+                }
                 for next in &o.follow_ups {
                     // Builds go to their own queue, the calendar to this one.
                     let sent = match env.queue(queue_for(next.job())) {
@@ -489,6 +497,43 @@ impl JobRunner for Runner<'_> {
                         "ipo: tables missing (apply migration 0009); skipped".into(),
                         false,
                     )),
+                    Err(e) => Err(e),
+                }
+            }
+            EarningsStep::TrackCheck => {
+                if !track::enabled(text(env, "TRACK_ENABLED").as_deref()) {
+                    return Ok((
+                        "disabled (TRACK_ENABLED is not true); skipped".into(),
+                        false,
+                    ));
+                }
+                // A config error marks every company first, so polls do not
+                // queue the check again every 5 minutes.
+                let edgar = match self.edgar() {
+                    Ok(e) => e,
+                    Err(e) => {
+                        track::check::mark_all_checked(store, track::tracked(), t).await?;
+                        return Err(e);
+                    }
+                };
+                // Written by code: no model, no provider config.
+                match track::check::check_tick(t, track::tracked(), store, store, store, &edgar)
+                    .await
+                {
+                    Ok(o) => {
+                        for e in &o.errors {
+                            console_warn!("track check: {e}");
+                        }
+                        Ok((format!("{o:?}"), false))
+                    }
+                    // Before migration 0010: no alert, marked for 15 minutes.
+                    Err(e) if track::missing_table(&e) => {
+                        track::check::mark_all_checked(store, track::tracked(), t).await?;
+                        Ok((
+                            "track: tables missing (apply migration 0010); skipped".into(),
+                            false,
+                        ))
+                    }
                     Err(e) => Err(e),
                 }
             }
