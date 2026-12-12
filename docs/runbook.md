@@ -637,7 +637,7 @@ Edit `crates/core/data/tracked.tsv` (at most 12 rows; the ticker must be on the 
 
 - `sec-throttled` (error, once a day, shared with the earnings poll): EDGAR answered 403 or 429.
 - `track-read-failed:<accession>` (error, once): a late notice's or an 8-K's document could not be fetched in 3 checks, or 3 reads of it began and none finished (EDGAR refusing a request, 403/429, is not counted). The filing still shows, without its period and reason or without its text. To retry: `update tracked_filings set read_state = 'pending', attempts = 0 where accession = '<accession>'`.
-- `track-unread:<accession>` (warn, once): the document was fetched but is not in a shape the reader knows (a notice without the form's parts, an 8-K without an item heading). Same display. The readers' fixtures are five real notices and four real 8-Ks (`crates/core/tests/fixtures/edgar_track_nt10q_*.htm`, `edgar_track_8k_*.htm`); add the new one and extend `track/notice.rs` or `track/body.rs`.
+- `track-unread:<accession>` (warn, once): the document was fetched but is not in a shape the reader knows (a notice without the form's parts, an 8-K whose document has no item heading or no text under one though EDGAR lists an item other than 9.01). Same display. The readers' fixtures are five real notices and four real 8-Ks (`crates/core/tests/fixtures/edgar_track_nt10q_*.htm`, `edgar_track_8k_*.htm`); add the new one and extend `track/notice.rs` or `track/body.rs`.
 - `track-fiscal:<ticker>` (warn, once a day): a filed report's period is not one the company's `fiscal` rule gives. No upcoming deadline is shown for that company until `tracked.tsv` is fixed.
 - `config:track` (error, once a day): the check failed on configuration or D1.
 

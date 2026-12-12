@@ -459,6 +459,7 @@
     "deadlineDueExtended": "{form}, due {date} (extended)",
     "flagExtended": "{form} for the period ended {period} is past its {due} deadline; the company says it will file by {extended}.",
     "flagOverdue": "{form} for the period ended {period} is past its {due} deadline and not on file.",
+    "flagOverdueNotice": "{form} for the period ended {period} is past its {due} deadline and not on file; the company filed a late-filing notice on {date}.",
     "flagNotice": "Filed a late-filing notice ({form}) on {date}.",
     "flagNoticeFiled": "Filed a late-filing notice ({form}) on {date}; the report followed on {filed}.",
     "datesAhead": "Dates ahead",

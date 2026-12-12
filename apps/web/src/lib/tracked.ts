@@ -163,7 +163,12 @@ export type DateAhead =
 
 /** Why a company is flagged: a report past its deadline (extended or overdue), or a recent late-filing notice. */
 export type CompanyFlag =
-  | { kind: "extended" | "overdue"; deadline: TrackedDeadline }
+  | {
+      kind: "extended" | "overdue";
+      deadline: TrackedDeadline;
+      /** Overdue only: when a late-filing notice for the report was filed, if one was. */
+      noticeDate: string | null;
+    }
   | {
       kind: "notice";
       form: string;
@@ -426,7 +431,15 @@ export function companySummaries(
       (f) => f.ticker === ticker && NOTICE_FORMS.includes(f.form) && f.filingDate !== null && f.filingDate >= noticeSince,
     );
     const flag: CompanyFlag | null = late
-      ? { kind: late.state as "overdue" | "extended", deadline: late.d }
+      ? {
+          kind: late.state as "overdue" | "extended",
+          deadline: late.d,
+          noticeDate:
+            (late.state === "overdue" &&
+              late.d.noticeAccession &&
+              filings.find((f) => f.accession === late.d.noticeAccession)?.filingDate) ||
+            null,
+        }
       : notice
         ? {
             kind: "notice",

@@ -220,13 +220,18 @@ pub fn deadlines(
     let mut reports: BTreeMap<(NaiveDate, Report), &FilingRow> = BTreeMap::new();
     // The period of the earliest report stored, in the window or before it.
     let mut first: Option<NaiveDate> = None;
+    // Reports no row can be matched to: an amendment or a transition
+    // report, or a 10-Q or 10-K EDGAR gives no period for.
+    let mut loose: Vec<(&FilingRow, Report, Option<NaiveDate>)> = Vec::new();
     for f in st.filings_of(&t.ticker) {
-        let (Some(report), Some(period)) = (
-            Report::of_form(&f.form),
-            f.period
-                .as_deref()
-                .and_then(|p| p.parse::<NaiveDate>().ok()),
-        ) else {
+        let period = f
+            .period
+            .as_deref()
+            .and_then(|p| p.parse::<NaiveDate>().ok());
+        let (Some(report), Some(period)) = (Report::of_form(&f.form), period) else {
+            if let Some(kind) = Report::family(&f.form) {
+                loose.push((f, kind, period));
+            }
             continue;
         };
         first = Some(first.map_or(period, |p| p.min(period)));
@@ -252,13 +257,30 @@ pub fn deadlines(
             }),
         ..Default::default()
     };
+    // Periods that are not missing though no row matches a report to them:
+    // the period of an amendment or a transition report (as either kind: a
+    // 10-KT can stand where the rule expected a 10-Q), and for a report with
+    // no period, the latest period of its kind that ended before it was filed.
+    let mut covered: Vec<(NaiveDate, Report)> = Vec::new();
+    for (f, kind, period) in loose {
+        match period {
+            Some(p) => covered.extend([(p, Report::Quarterly), (p, Report::Annual)]),
+            None => {
+                let filed = f.filing_date.parse::<NaiveDate>().ok();
+                covered.extend(
+                    rule.iter()
+                        .rfind(|(p, r)| *r == kind && filed.is_some_and(|d| *p < d)),
+                );
+            }
+        }
+    }
     let mut wanted: Vec<(NaiveDate, Report)> = reports.keys().copied().collect();
     // Not only the periods after the latest report: a report still missing
     // when a later one is filed stays, as overdue.
     if let (None, Some(first)) = (&plan.mismatch, first) {
         wanted.extend(
             rule.iter()
-                .filter(|k| k.0 > first && !reports.contains_key(k)),
+                .filter(|k| k.0 > first && !reports.contains_key(k) && !covered.contains(k)),
         );
     }
     for (period, report) in &wanted {
@@ -386,8 +408,10 @@ pub async fn check_tick(
             continue;
         }
         let doc = (!s.primary_doc.is_empty()).then(|| doc_url(t.cik, &s.accession, &s.primary_doc));
-        // Read later: every late-filing notice, and a recent 8-K's text.
-        let wanted = is_notice(&s.form) || (body::is_read(&s.form) && s.filing_date >= text_cutoff);
+        // Read later: every late-filing notice, and the text of a recent
+        // 8-K that has an item other than its exhibit list.
+        let wanted = is_notice(&s.form)
+            || (body::is_read(&s.form) && body::has_text(&s.items) && s.filing_date >= text_cutoff);
         let read_state = match (wanted, &doc) {
             (true, Some(_)) => "pending",
             (true, None) => {
@@ -962,6 +986,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_8k_with_only_its_exhibit_list_is_not_read() {
+        // The newest 8-K, as an amendment that only adds exhibits would be.
+        let newest = eight_k_urls(NVDA, 1045810)[0].clone();
+        let mut json: serde_json::Value = serde_json::from_str(NVDA).unwrap();
+        let recent = &mut json["filings"]["recent"];
+        let i = recent["accessionNumber"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|a| a.as_str() == Some(newest.0.as_str()))
+            .unwrap();
+        recent["items"][i] = "9.01".into();
+        let json = json.to_string();
+        let w = world();
+        let routes = [(NVDA_URL, 200, json.as_str()), (NT_URL, 200, NT_NVDA)];
+        w.run(NOW, &nvda(), &edgar(&routes)).await;
+        let st = w.ts.state.borrow();
+        let f = st.filing(&newest.0).unwrap();
+        assert_eq!((f.items.as_str(), f.read_state.as_str()), ("9.01", "none"));
+        // The others wait their turn, each with an item to read.
+        let pending: Vec<_> = st
+            .filings
+            .iter()
+            .filter(|f| f.read_state == "pending")
+            .collect();
+        assert!(!pending.is_empty());
+        assert!(pending.iter().all(|f| body::has_text(&f.items)));
+    }
+
+    #[tokio::test]
     async fn an_8k_in_an_unknown_shape_is_listed_without_text_and_warned_once() {
         let w = world();
         let newest = eight_k_urls(NVDA, 1045810)[0].clone();
@@ -1507,6 +1561,35 @@ mod tests {
             .deadlines
             .iter()
             .all(|d| d.period_end.as_str() > "2026-07-26" || d.filed_accession.is_some()));
+        // A report on file that no row can be matched to is not missing.
+        // EDGAR gave the Q1 10-Q no period: Q1 is taken as filed, and a
+        // quarter with nothing filed is still overdue.
+        let mut loose = TrackState {
+            filings: vec![
+                filing("k0", "10-K", "2026-01-25", "2026-03-10"),
+                FilingRow {
+                    period: None,
+                    ..filing("q1", "10-Q", "2026-04-26", "2026-05-20")
+                },
+                filing("q3", "10-Q", "2026-10-25", "2026-11-20"),
+            ],
+            ..Default::default()
+        };
+        let unfiled = |st: &TrackState| -> Vec<String> {
+            deadlines(day, utc(NOW), t, Filer::Large, st)
+                .rows
+                .into_iter()
+                .filter(|d| d.filed_accession.is_none() && d.period_end.as_str() < "2026-12-31")
+                .map(|d| format!("{} {}", d.form, d.period_end))
+                .collect()
+        };
+        assert_eq!(unfiled(&loose), vec!["10-Q 2026-07-26"]);
+        // An amendment or a transition report for a period covers it, as
+        // either kind (a 10-KT can stand where the rule expected a 10-Q).
+        loose
+            .filings
+            .push(filing("kt", "10-KT", "2026-07-26", "2026-09-20"));
+        assert_eq!(unfiled(&loose), Vec::<String>::new());
         // A company with no report stored has no rows.
         let empty = TrackState::default();
         assert_eq!(

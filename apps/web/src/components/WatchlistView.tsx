@@ -149,8 +149,13 @@ function Flag({ flag, locale, t }: { flag: CompanyFlag; locale: Locale; t: T }) 
     due: formatDate(d.dueDate, locale),
     extended: d.extendedDue ? formatDate(d.extendedDue, locale) : "",
   };
+  if (flag.kind === "extended") return <p className="watch-flag">{t("watchlist.flagExtended", values)}</p>;
   return (
-    <p className="watch-flag">{t(flag.kind === "extended" ? "watchlist.flagExtended" : "watchlist.flagOverdue", values)}</p>
+    <p className="watch-flag">
+      {flag.noticeDate
+        ? t("watchlist.flagOverdueNotice", { ...values, date: formatDate(flag.noticeDate, locale) })
+        : t("watchlist.flagOverdue", values)}
+    </p>
   );
 }
 

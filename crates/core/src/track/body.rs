@@ -16,11 +16,14 @@ pub const BODY_MAX_CHARS: usize = 6000;
 /// An 8-K filed longer ago than this is listed without its text.
 pub const BODY_DAYS: i64 = 120;
 
-/// What was read: `None` when the document has no item heading.
+/// What was read: `None` when the document has no item heading, or no
+/// item but its exhibit list.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Body {
     pub text: Option<String>,
-    /// The item text ran past `BODY_MAX_CHARS` and was cut at a line end.
+    /// The filing has more than `text`: the item text ran past
+    /// `BODY_MAX_CHARS` and was cut, or a forward-looking statements notice
+    /// (and whatever followed it under that item) was left out.
     pub cut: bool,
 }
 
@@ -33,6 +36,16 @@ pub fn is_read(form: &str) -> bool {
     matches!(form, "8-K" | "8-K/A")
 }
 
+/// True when EDGAR's item list ("5.02,9.01") names an item with text to
+/// read: one other than the exhibit list. A filing with no item listed, or
+/// only Item 9.01 (an amendment that adds financial statements), has none.
+pub fn has_text(items: &str) -> bool {
+    items
+        .split(',')
+        .map(str::trim)
+        .any(|i| !i.is_empty() && i != "9.01")
+}
+
 pub fn read(text: &str) -> Body {
     static ITEM: OnceLock<Regex> = OnceLock::new();
     static EXHIBITS: OnceLock<Regex> = OnceLock::new();
@@ -41,13 +54,15 @@ pub fn read(text: &str) -> Body {
     let item = ITEM.get_or_init(|| re(r"(?i)^Item\s+[1-9]\.[0-9]{2}(?:[\s.:]|$)"));
     let exhibits = EXHIBITS.get_or_init(|| re(r"(?i)^Item\s+9\.01(?:[\s.:]|$)"));
     let end = END.get_or_init(|| {
-        re(r"(?i)^(?:SIGNATURES?\.?$|Pursuant\s+to\s+the\s+requirements\s+of\s+the\s+Securities\s+Exchange\s+Act)")
+        re(r"(?i)^(?:SIGNATURES?[.:]?$|/s/|Pursuant\s+to\s+the\s+requirements\s+of\s+the\s+(?:Securities\s+)?Exchange\s+Act)")
     });
     let mut lines: Vec<&str> = Vec::new();
     let mut started = false;
     // Inside Item 9.01, or after a forward-looking statements heading: left
     // out until the next item heading.
     let mut skipping = false;
+    // A notice was left out: the text is then not all the filing says.
+    let mut left_out = false;
     for line in text.lines().map(str::trim) {
         if line.is_empty() || line.chars().all(|c| c.is_ascii_digit()) {
             continue;
@@ -59,8 +74,9 @@ pub fn read(text: &str) -> Body {
             continue;
         } else if end.is_match(line) {
             break;
-        } else if is_notice_heading(line) {
+        } else if !skipping && is_notice_heading(line) {
             skipping = true;
+            left_out = true;
         }
         if !skipping {
             lines.push(line);
@@ -71,7 +87,10 @@ pub fn read(text: &str) -> Body {
         return Body::default();
     }
     let (text, cut) = clip(lines.into_iter(), BODY_MAX_CHARS);
-    Body { text, cut }
+    Body {
+        text,
+        cut: cut || left_out,
+    }
 }
 
 #[cfg(test)]
@@ -158,6 +177,52 @@ pub(crate) mod tests {
             read("Item 9.01 Financial Statements and Exhibits.\n(d) Exhibits\nSIGNATURES"),
             Body::default()
         );
+    }
+
+    #[test]
+    fn only_an_item_with_text_is_worth_a_read() {
+        assert!(has_text("5.02"));
+        assert!(has_text("2.02,9.01"));
+        assert!(has_text("9.01, 8.01"));
+        assert!(!has_text("9.01"));
+        assert!(!has_text(""));
+        assert!(!has_text(" , "));
+    }
+
+    #[test]
+    fn the_signature_block_is_never_item_text() {
+        for end in [
+            "SIGNATURES:",
+            "Signature.",
+            "Pursuant to the requirements of the Exchange Act, the registrant has duly caused",
+            "/s/ Jane Doe",
+        ] {
+            let b = read(&format!(
+                "Item 8.01 Other Events.\nWe signed a lease.\n{end}\nJane Doe\nChief Financial Officer"
+            ));
+            assert_eq!(
+                (b.text.as_deref(), b.cut),
+                (Some("Item 8.01 Other Events.\nWe signed a lease."), false),
+                "{end}"
+            );
+        }
+    }
+
+    #[test]
+    fn text_left_out_after_a_forward_looking_notice_is_marked() {
+        // What follows the notice under the same item cannot be told from
+        // the notice, so it is left out and the text is marked as not whole.
+        let b = read(
+            "Item 1.01 Entry into a Material Definitive Agreement.\nWe signed.\n\
+             Cautionary Note Regarding Forward-Looking Statements\nBoilerplate.\n\
+             The agreement also provides for a $5 billion term loan.\n\
+             Item 8.01 Other Events.\nMore.\nSIGNATURE",
+        );
+        assert_eq!(
+            b.text.as_deref(),
+            Some("Item 1.01 Entry into a Material Definitive Agreement.\nWe signed.\nItem 8.01 Other Events.\nMore.")
+        );
+        assert!(b.cut);
     }
 
     #[test]

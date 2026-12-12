@@ -221,23 +221,28 @@ fn reason(part3: &str) -> (Option<String>, bool) {
         _ => part3,
     };
     let mut lines: Vec<&str> = Vec::new();
+    // A notice was left out: the reason is then not all of Part III.
+    let mut left_out = false;
     for line in body.lines().map(str::trim) {
         if line.is_empty() || line.chars().all(|c| c.is_ascii_digit()) {
             continue;
         }
         // The boilerplate after such a heading is not the reason.
         if is_notice_heading(line) {
+            left_out = true;
             break;
         }
         lines.push(line);
     }
-    clip(lines.into_iter(), REASON_MAX_CHARS)
+    let (text, cut) = clip(lines.into_iter(), REASON_MAX_CHARS);
+    (text, cut || left_out)
 }
 
 /// A heading such as "Forward-Looking Statements" or "Cautionary Note
 /// Regarding Forward-Looking Statements": a short line that opens with a
 /// heading word. A sentence or a bullet that only mentions such statements
-/// is not one.
+/// is not one; a line that ends in "." or ":" is one only when those are
+/// its last words.
 pub(crate) fn is_notice_heading(line: &str) -> bool {
     const OPENERS: [&str; 8] = [
         "forward looking",
@@ -255,10 +260,24 @@ pub(crate) fn is_notice_heading(line: &str) -> bool {
         .to_lowercase()
         .replace(['-', '\u{2010}', '\u{2011}'], " ");
     let l = l.split_whitespace().collect::<Vec<_>>().join(" ");
+    const NAMES: [&str; 4] = [
+        "forward looking statements",
+        "forward looking statement",
+        "forward looking information",
+        "safe harbor statement",
+    ];
+    let (l, closed) = match l.strip_suffix(['.', ':']) {
+        Some(rest) => (rest.trim_end(), true),
+        None => (l.as_str(), false),
+    };
     l.chars().count() <= 120
         && !l.contains(['.', ';', ','])
         && OPENERS.iter().any(|w| l.starts_with(w))
-        && (l.contains("forward looking statement") || l.starts_with("safe harbor statement"))
+        && if closed {
+            NAMES.iter().any(|n| l.ends_with(n))
+        } else {
+            NAMES.iter().any(|n| l.contains(n))
+        }
 }
 
 /// The lines joined by `\n`, whole lines only, at most `max` characters;
@@ -379,8 +398,10 @@ pub(crate) mod tests {
         for line in reason.lines() {
             assert!(all.lines().any(|l| l == line), "{line}");
         }
-        // All of Part III fits: 19 paragraphs and bullets, to its last sentence.
-        assert!(!n.reason_cut);
+        // All of the reason fits: 19 paragraphs and bullets, to its last
+        // sentence. Part III goes on with the forward-looking notice, which
+        // is left out, so the reason is marked as not the whole of it.
+        assert!(n.reason_cut);
         assert_eq!(reason.lines().count(), 19);
         assert!(reason.chars().count() > 4000 && reason.chars().count() <= REASON_MAX_CHARS);
         assert!(reason.contains("commenced an independent investigation"));
@@ -521,19 +542,26 @@ pub(crate) mod tests {
         assert_eq!(part3(kept), kept);
         for heading in [
             "Forward-Looking Statements",
+            "Forward-Looking Statements.",
             "FORWARD LOOKING STATEMENTS",
             "Cautionary Note Regarding Forward-Looking Statements",
+            "Cautionary Statement Regarding Forward-Looking Information",
             "Special Note Regarding Forward-Looking Statements:",
             "Safe Harbor Statement",
         ] {
+            let n = read(&format!(
+                "Form 12b-25\nPART III - NARRATIVE\nWe are late.\n{heading}\nThis notice contains forward-looking statements.\nPART IV - OTHER INFORMATION"
+            ));
+            // What was left out is marked: the page says the filing continues.
             assert_eq!(
-                part3(&format!(
-                    "We are late.\n{heading}\nThis notice contains forward-looking statements."
-                )),
-                "We are late.",
+                (n.reason.as_deref(), n.reason_cut),
+                (Some("We are late."), true),
                 "{heading}"
             );
         }
+        // A sentence that opens with those words is not a heading.
+        let kept = "We are late.\nForward-looking statements in our last release are being revised.\nThen we file.";
+        assert_eq!(part3(kept), kept);
     }
 
     #[test]

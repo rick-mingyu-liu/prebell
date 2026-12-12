@@ -459,6 +459,7 @@
     "deadlineDueExtended": "{form}，截止日{date}（已延期）",
     "flagExtended": "{form}（报告期截至{period}）已过{due}的截止日；公司称最迟于{extended}提交。",
     "flagOverdue": "{form}（报告期截至{period}）已过{due}的截止日，尚未提交。",
+    "flagOverdueNotice": "{form}（报告期截至{period}）已过{due}的截止日，尚未提交；公司已于{date}提交延期提交通知。",
     "flagNotice": "{date}提交了延期提交通知（{form}）。",
     "flagNoticeFiled": "{date}提交了延期提交通知（{form}）；报告已于{filed}提交。",
     "datesAhead": "未来日程",

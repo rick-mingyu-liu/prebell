@@ -43,6 +43,19 @@ impl Report {
             _ => None,
         }
     }
+
+    /// The report a form belongs to, counting its amendments and the
+    /// transition reports (`10-Q/A`, `10-KT`): they have no deadline row of
+    /// their own, but one on file means that period is not missing.
+    pub fn family(form: &str) -> Option<Report> {
+        if form.starts_with("10-Q") {
+            Some(Report::Quarterly)
+        } else if form.starts_with("10-K") {
+            Some(Report::Annual)
+        } else {
+            None
+        }
+    }
 }
 
 fn ymd(y: i32, m: u32, d: u32) -> Option<NaiveDate> {

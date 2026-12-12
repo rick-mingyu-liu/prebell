@@ -257,8 +257,12 @@ describe("loadWatchlist", () => {
   it("flags a report past its deadline, overdue before extended, and shows the extended date ahead", () => {
     const extended = deadline({ extendedDue: "2026-12-09", noticeAccession: "0001045810-26-000095" });
     const overdue = deadline({ form: "10-K", periodEnd: "2026-01-25", dueDate: "2026-03-17" });
-    expect(companySummaries([], [extended], [], "2026-12-07")[0].flag).toEqual({ kind: "extended", deadline: extended });
-    expect(companySummaries([], [extended, overdue], [], "2026-12-07")[0].flag).toEqual({ kind: "overdue", deadline: overdue });
+    expect(companySummaries([], [extended], [], "2026-12-07")[0].flag).toEqual({ kind: "extended", deadline: extended, noticeDate: null });
+    expect(companySummaries([], [extended, overdue], [], "2026-12-07")[0].flag).toEqual({
+      kind: "overdue",
+      deadline: overdue,
+      noticeDate: null,
+    });
     expect(companySummaries([], [extended], [], "2026-12-07")[0].nextDeadline).toEqual(extended);
     expect(datesAhead([], [extended], "2026-12-07", "2027-04-06")).toEqual([
       { kind: "deadline", date: "2026-12-09", ticker: "NVDA", deadline: extended, extended: true },
@@ -446,6 +450,20 @@ describe("the watchlist page while a report is late", () => {
     env.db = memoryD1(LATE);
     return renderToStaticMarkup(await WatchlistPage(props(locale)));
   };
+
+  it("says a late notice was filed when the report is overdue with no extension, in both languages", async () => {
+    // The notice gave no extension (its box was not checked, or it came too late): the report is overdue, and
+    // the company's line still says a notice was filed.
+    env.db = memoryD1(`${SEED}
+      DELETE FROM tracked_filings WHERE accepted_at > '2026-12-07';
+      UPDATE tracked_deadlines SET filed_accession = NULL, filed_date = NULL, extended_due = NULL WHERE ticker = 'NVDA' AND form = '10-Q';`);
+    expect(renderToStaticMarkup(await WatchlistPage(props("en")))).toContain(
+      '<p class="watch-flag">Quarterly report (10-Q) for the period ended Oct 25, 2026 is past its Dec 4, 2026 deadline and not on file; the company filed a late-filing notice on Dec 4, 2026.</p>',
+    );
+    expect(renderToStaticMarkup(await WatchlistPage(props("zh")))).toContain(
+      '<p class="watch-flag">季度报告（10-Q）（报告期截至2026年10月25日）已过2026年12月4日的截止日，尚未提交；公司已于2026年12月4日提交延期提交通知。</p>',
+    );
+  });
 
   it("flags a notice by itself when no report row is tied to it, in both languages", async () => {
     // An unread notice (no period) covers no deadline row, so the flag cannot say the report followed.
