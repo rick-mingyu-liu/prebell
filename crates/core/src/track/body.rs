@@ -21,9 +21,9 @@ pub const BODY_DAYS: i64 = 120;
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Body {
     pub text: Option<String>,
-    /// The filing has more than `text`: the item text ran past
-    /// `BODY_MAX_CHARS` and was cut, or a forward-looking statements notice
-    /// (and whatever followed it under that item) was left out.
+    /// The filing's items have more than `text`: it ran past
+    /// `BODY_MAX_CHARS` and was cut, or lines between a forward-looking
+    /// statements heading and a later item heading were left out.
     pub cut: bool,
 }
 
@@ -61,7 +61,12 @@ pub fn read(text: &str) -> Body {
     // Inside Item 9.01, or after a forward-looking statements heading: left
     // out until the next item heading.
     let mut skipping = false;
-    // A notice was left out: the text is then not all the filing says.
+    // Lines left out since a forward-looking statements heading. A notice
+    // that closes the items (before the signature or the exhibit list) is
+    // boilerplate; one with another item after it sits mid-document, where
+    // what it took with it cannot be told from the notice, so the text is
+    // marked as not whole.
+    let mut after_notice = 0;
     let mut left_out = false;
     for line in text.lines().map(str::trim) {
         if line.is_empty() || line.chars().all(|c| c.is_ascii_digit()) {
@@ -69,6 +74,8 @@ pub fn read(text: &str) -> Body {
         }
         if item.is_match(line) {
             started = true;
+            left_out |= after_notice > 1 && !exhibits.is_match(line);
+            after_notice = 0;
             skipping = exhibits.is_match(line);
         } else if !started {
             continue;
@@ -76,7 +83,9 @@ pub fn read(text: &str) -> Body {
             break;
         } else if !skipping && is_notice_heading(line) {
             skipping = true;
-            left_out = true;
+            after_notice = 1;
+        } else if after_notice > 0 {
+            after_notice += 1;
         }
         if !skipping {
             lines.push(line);
@@ -223,6 +232,29 @@ pub(crate) mod tests {
             Some("Item 1.01 Entry into a Material Definitive Agreement.\nWe signed.\nItem 8.01 Other Events.\nMore.")
         );
         assert!(b.cut);
+        // The usual case, a notice that closes the filing, is not a cut:
+        // only the boilerplate is left out.
+        let b = read(
+            "Item 8.01 Other Events.\nWe signed.\nForward-Looking Statements\n\
+             This report contains forward-looking statements.\nSIGNATURE",
+        );
+        assert_eq!(
+            (b.text.as_deref(), b.cut),
+            (Some("Item 8.01 Other Events.\nWe signed."), false)
+        );
+        // Nor is one that closes the items before the exhibit list.
+        let b = read(
+            "Item 7.01 Regulation FD Disclosure.\nWe presented.\nForward-Looking Statements\n\
+             This report contains forward-looking statements.\n\
+             Item 9.01 Financial Statements and Exhibits.\n(d) Exhibits\nSIGNATURE",
+        );
+        assert_eq!(
+            (b.text.as_deref(), b.cut),
+            (
+                Some("Item 7.01 Regulation FD Disclosure.\nWe presented."),
+                false
+            )
+        );
     }
 
     #[test]

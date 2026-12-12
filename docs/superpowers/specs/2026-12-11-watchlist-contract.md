@@ -59,8 +59,8 @@ every 20 minutes.
   it expects a significant change in results), and Part III, the company's stated reason, kept
   word for word from its start to at most 6,000 characters (cut at a paragraph end, or within one
   paragraph longer than that at a sentence or word end). The form's own instruction is left out.
-  So is a forward-looking statements notice, from its heading on; that marks the reason as cut,
-  because what follows such a heading cannot be told from the notice.
+  So is a forward-looking statements notice, from its heading to the end of Part III; that does
+  not count as a cut.
   The late report itself is the form code's (`NT 10-Q` is a late 10-Q). Boxes are read as ☒ ☑
   `[X]` (checked) and ☐ □ `[ ]` (empty), and as þ ý / ¨, the boxes of a document set in Wingdings;
   any other drawing of a box reads as unknown, never guessed. At most the first 128 KB of the
@@ -70,17 +70,20 @@ every 20 minutes.
   read by code, at most 3 tries: its item sections from the first "Item N.NN" heading to the
   signature, without Item 9.01 (the exhibit list), word for word, to at most 6,000 characters (cut
   the same way as a notice's reason). A forward-looking statements notice is left out from its
-  heading to the next item heading, and that marks the text as cut. Exhibits are not read. An
-  older 8-K, or one with only its exhibit list, is listed without its text.
+  heading to the next item heading. Where it closes the items (the signature or the exhibit list
+  follows) that does not count as a cut; where another item follows, what was left out cannot be
+  told from the notice and the text is marked as cut. Exhibits are not read. An older 8-K, or one
+  with only its exhibit list, is listed without its text.
 - **Deadlines**: for each tracked company, one row per 10-Q or 10-K it filed for a period that
   ended in the last 400 days, and one row per report not yet filed: each period the `fiscal` rule
   gives that ended in the last 400 days or ends in the next 100, is after the period of the
   company's first stored report, and has no report on file. So a report still missing when a later
   one is filed keeps its row (overdue), and a new registrant gets none for quarters before its
   first report. A company with no report stored has no rows. A period is also not missing when an
-  amendment or a transition report (`10-Q/A`, `10-KT`) is on file for it, or when a 10-Q or 10-K
-  that EDGAR gives no period for was filed after it (the latest period of that kind before the
-  filing): those get no row of their own, and none is shown as overdue for them.
+  amendment or a transition report (`10-Q/A`, `10-KT`) with that period is on file, or when an
+  original 10-Q or 10-K that EDGAR gives no period for was filed after it (it stands for the
+  latest period of its kind before the filing that has no report): those get no row of their own,
+  and none is shown as overdue for them. An amendment with no period covers nothing.
   - Period ends of reports not yet filed come from the `fiscal` rule. If a filed report's period is
     one the rule does not give, the rule is wrong for that company: the check writes no row for a
     report not yet filed (a wrong one could read as overdue) and raises one `track-fiscal:<ticker>`
@@ -132,7 +135,7 @@ Written only by the generator. Every text column came from EDGAR and is rendered
 | `seeks_extension` | 1: the Part II box is checked (the company says the report will be filed within the extension); 0: left empty; NULL: unread |
 | `change_expected` | 1 / 0 / NULL: Part IV (3), a significant change in results from a year earlier is expected |
 | `reason` | Part III from its start, the company's own words, one paragraph or bullet per line (`\n`); NULL when unread |
-| `reason_cut` | 1 when Part III has more than `reason`: it ran past the 6,000-character cap, or a forward-looking statements notice was left out |
+| `reason_cut` | 1 when Part III ran past the 6,000-character cap and was cut |
 
 ### `tracked_texts` (one per 8-K once read)
 
@@ -141,7 +144,7 @@ Written only by the generator. Every text column came from EDGAR and is rendered
 | `accession` | the 8-K's filing |
 | `ticker` | |
 | `body` | the item text, the company's own words, one paragraph per line (`\n`) |
-| `body_cut` | 1 when the filing's items have more than `body`: past the 6,000-character cap, or a forward-looking statements notice was left out |
+| `body_cut` | 1 when the filing's items have more than `body`: past the 6,000-character cap, or lines were left out between a forward-looking statements heading and a later item |
 
 ### `tracked_deadlines` (primary key `ticker, form, period_end`)
 

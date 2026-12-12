@@ -259,19 +259,21 @@ pub fn deadlines(
     };
     // Periods that are not missing though no row matches a report to them:
     // the period of an amendment or a transition report (as either kind: a
-    // 10-KT can stand where the rule expected a 10-Q), and for a report with
-    // no period, the latest period of its kind that ended before it was filed.
+    // 10-KT can stand where the rule expected a 10-Q), and for a 10-Q or
+    // 10-K with no period, the latest period of its kind that ended before
+    // it was filed and has no report. An amendment with no period covers
+    // nothing: it is about an earlier report, not the latest period.
     let mut covered: Vec<(NaiveDate, Report)> = Vec::new();
     for (f, kind, period) in loose {
         match period {
             Some(p) => covered.extend([(p, Report::Quarterly), (p, Report::Annual)]),
-            None => {
+            None if Report::of_form(&f.form).is_some() => {
                 let filed = f.filing_date.parse::<NaiveDate>().ok();
-                covered.extend(
-                    rule.iter()
-                        .rfind(|(p, r)| *r == kind && filed.is_some_and(|d| *p < d)),
-                );
+                covered.extend(rule.iter().rfind(|k| {
+                    k.1 == kind && filed.is_some_and(|d| k.0 < d) && !reports.contains_key(k)
+                }));
             }
+            None => {}
         }
     }
     let mut wanted: Vec<(NaiveDate, Report)> = reports.keys().copied().collect();
@@ -1590,6 +1592,22 @@ mod tests {
             .filings
             .push(filing("kt", "10-KT", "2026-07-26", "2026-09-20"));
         assert_eq!(unfiled(&loose), Vec::<String>::new());
+        // An amendment with no period covers nothing: one restating Q1,
+        // filed after Q3's deadline, does not hide that Q3 is missing.
+        let mut amended = TrackState {
+            filings: vec![
+                filing("k0", "10-K", "2026-01-25", "2026-03-10"),
+                filing("q1", "10-Q", "2026-04-26", "2026-05-20"),
+                filing("q2", "10-Q", "2026-07-26", "2026-08-26"),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(unfiled(&amended), vec!["10-Q 2026-10-25"]);
+        amended.filings.push(FilingRow {
+            period: None,
+            ..filing("q1a", "10-Q/A", "2026-04-26", "2026-12-10")
+        });
+        assert_eq!(unfiled(&amended), vec!["10-Q 2026-10-25"]);
         // A company with no report stored has no rows.
         let empty = TrackState::default();
         assert_eq!(
