@@ -394,7 +394,7 @@ describe("the watchlist page", () => {
     expect(out).toContain("季度报告（10-Q）");
     expect(out).toContain("报告期截至2026年10月25日。截止日12月4日；12月9日提交，在延期期限内。");
     expect(out).toContain("重大事项报告（8-K）：董事或高管变动、高管薪酬");
-    expect(out).toContain("延期的报告：季度报告（10-Q），报告期截至2026年10月25日。公司称将于2026年12月9日前提交。");
+    expect(out).toContain("延期的报告：季度报告（10-Q），报告期截至2026年10月25日。公司称最迟于2026年12月9日提交。");
     expect(out).toContain("<summary>公司陈述的理由</summary>");
     expect(out).toContain("12月9日 下午4:41（美东）");
     expect(out).toContain("SEC 截止日：年度报告（10-K），报告期截至2026年12月31日");
@@ -486,7 +486,7 @@ describe("the watchlist page while a report is late", () => {
 
   it("in Chinese", async () => {
     const out = await render("zh");
-    expect(out).toContain("季度报告（10-Q）（报告期截至2026年10月25日）已过2026年12月4日的截止日；公司称将于2026年12月9日前提交。");
+    expect(out).toContain("季度报告（10-Q）（报告期截至2026年10月25日）已过2026年12月4日的截止日；公司称最迟于2026年12月9日提交。");
     expect(out).toContain("下一个 SEC 截止日：季度报告（10-Q），截止日2026年12月9日（已延期）");
     expect(out).toContain("SEC 截止日，因延期提交通知而延后：季度报告（10-Q），报告期截至2026年10月25日");
     expect(out).toContain("季度报告（10-Q）（报告期截至2026年9月30日）已过2026年11月16日的截止日，尚未提交。");

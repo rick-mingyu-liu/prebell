@@ -20,9 +20,10 @@ in the sitemap, `noindex`.
    matters from the tracked companies, the late-filing notice read by code, the SEC deadline for
    each quarterly and annual report, and one page that shows them with the earnings dates PreBell
    already keeps.
-2. **Analysis of the filings (a later PR, off until Rick turns it on).** A model summary of what a
-   late-filing notice or an 8-K says, each point tied to a word-for-word quote that code finds in
-   the filing. It spends API credit, so it gets its own flag and monthly cap.
+2. **Analysis of the filings: not built.** What a model would add (a summary, a Chinese rendering,
+   a read of a 10-Q's sections) spends API credit and has more than one possible shape, so its
+   shape and spend are Rick's call before anything is written. Part 1 shows the filings' own words
+   (a late notice's reason, an 8-K's item text) and nothing of PreBell's own about them.
 
 ## 2. The list
 
@@ -58,7 +59,10 @@ every 20 minutes.
   it expects a significant change in results), and Part III, the company's stated reason, kept
   word for word from its start to at most 6,000 characters (cut at a paragraph end; the form's own
   instruction and the forward-looking statements notice are left out and do not count as a cut).
-  The late report itself is the form code's (`NT 10-Q` is a late 10-Q).
+  The late report itself is the form code's (`NT 10-Q` is a late 10-Q). Boxes are read as ☒ ☑
+  `[X]` (checked) and ☐ □ `[ ]` (empty), and as þ ý / ¨, the boxes of a document set in Wingdings;
+  any other drawing of a box reads as unknown, never guessed. At most the first 128 KB of the
+  document is read.
 - **An 8-K's own text**: an `8-K` or `8-K/A` filed in the 120 days before it is first seen is
   stored `pending` and its primary document is read by code, at most 3 tries: its item sections
   from the first "Item N.NN" heading to the signature, without Item 9.01 (the exhibit list) and
@@ -66,8 +70,10 @@ every 20 minutes.
   a paragraph end). Exhibits are not read. An older 8-K is listed without its text.
 - **Deadlines**: for each tracked company, one row per 10-Q or 10-K it filed for a period that
   ended in the last 400 days, and one row per report not yet filed: each period the `fiscal` rule
-  gives after the latest filed report's period and ending within the next 100 days. A company with
-  no report stored has no rows (a new registrant gets none for quarters before its first report).
+  gives that ended in the last 400 days or ends in the next 100, is after the period of the
+  company's first stored report, and has no report on file. So a report still missing when a later
+  one is filed keeps its row (overdue), and a new registrant gets none for quarters before its
+  first report. A company with no report stored has no rows.
   - Period ends of reports not yet filed come from the `fiscal` rule. If a filed report's period is
     one the rule does not give, the rule is wrong for that company: the check writes no row for a
     report not yet filed (a wrong one could read as overdue) and raises one `track-fiscal:<ticker>`
@@ -78,9 +84,11 @@ every 20 minutes.
     accelerated filers, 45 for all others) and Form 10-K General Instruction A.(2) (60 days after
     the year for large accelerated filers, 75 for accelerated filers, 90 for all others); a day
     that is a Saturday, Sunday or federal holiday moves to the next business day.
-  - Extended date: only when a notice for that report has its Part II box checked: the fifth
-    calendar day after the due date for a 10-Q, the fifteenth for a 10-K (Form 12b-25, Part II (b)),
-    moved the same way.
+  - Extended date: only when a notice for that report has its Part II box checked and was filed
+    no later than one business day after the due date (Rule 12b-25(a)): the fifth calendar day
+    after the due date for a 10-Q, the fifteenth for a 10-K (Form 12b-25, Part II (b)), moved the
+    same way. With more than one notice for a report, the newest that gives the extension counts
+    and the row names it; if none does, the row names the newest notice.
   - Checked on 2026-12-11 against every 10-Q and 10-K in the four companies' EDGAR histories (70
     reports): each was filed on or before its computed due date except Nvidia's 10-Q for the
     quarter ended 2026-10-25 (due 2026-12-04, notice 2026-12-04, extended to 2026-12-09, filed
@@ -137,7 +145,7 @@ Written only by the generator. Every text column came from EDGAR and is rendered
 | `due_date` | the rule's date |
 | `rule_days` | 40, 45, 60, 75 or 90 |
 | `filer` | `large`, `accelerated`, `other` |
-| `extended_due`, `notice_accession` | set together when a notice with its box checked covers this report; `notice_accession` alone when a notice covers it without the box |
+| `extended_due`, `notice_accession` | set together when a notice with its box checked, filed in time, covers this report; `notice_accession` alone when a notice covers it without giving the extension |
 | `filed_accession`, `filed_date` | the report, once it is on file (both or neither) |
 
 States the site derives (today is the ET day):
@@ -238,12 +246,12 @@ with their earnings dates, and "No filings tracked yet."
 - `TRACK_ENABLED` in `crates/generator/wrangler.toml`: on only when exactly `"true"`. Off means no
   `track:check` is queued and nothing is read; the page keeps showing what is stored.
 - Per message: at most 2 EDGAR requests and 5 D1 queries (the state read as one batch, the marks
-  read and written, the notice's attempt and the final write), plus one mark read in the poll.
-  No model, no search, no R2.
+  read and written, the document's attempt and the final write), plus 2 for each alert raised (at
+  most 3 alerts) and one mark read in the poll. No model, no search, no R2.
 - Before migration 0010 the check marks the company checked and says so in its log line, with no
   alert. A 403/429 from EDGAR raises the shared `sec-throttled` alert once a day.
 - A notice or an 8-K that cannot be fetched after 3 tries is marked `failed` with one
-  `track-read-failed` alert; its row still shows, from the form code alone. A try is counted before the read, so a
+  `track-read-failed:<accession>` alert; its row still shows, from the form code alone. A try is counted before the read, so a
   read that is killed counts; after 3 such tries no further read is made. A 403/429 from EDGAR is
   not counted as a try. A notice that is fetched but whose shape the
   reader does not know is `read` with NULL columns, an 8-K without an item heading is `read` with
@@ -253,4 +261,4 @@ with their earnings dates, and "No filings tracked yet."
 
 Insider transactions (Forms 3/4/144), the company's own 13F, prospectus supplements, annual
 meeting dates, a filings section on the public ticker pages (waits for the page to go public), a
-second person's list, and the model analysis (part 2).
+second person's list, and any model analysis (not built; Rick's call).

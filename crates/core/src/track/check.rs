@@ -16,7 +16,7 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::Deserialize;
 
 use super::body;
-use super::fiscal::{due_date, extended_due, period_ends, rule_days, Report};
+use super::fiscal::{due_date, extended_due, notice_deadline, period_ends, rule_days, Report};
 use super::notice;
 use super::store::{
     DeadlineRow, FilingRow, NoticeRow, TextRow, TrackState, TrackStore, TrackWrite,
@@ -202,10 +202,11 @@ pub struct DeadlinePlan {
 }
 
 /// The deadline rows of `t` as of `today`, from the stored filings and
-/// notices: one per 10-Q or 10-K filed in the last `LOOKBACK_DAYS`, and one
-/// per period the fiscal rule gives after the latest filed report's period
-/// and within `AHEAD_DAYS`. A company with no report stored has none: there
-/// is nothing to anchor its calendar to.
+/// notices: one per 10-Q or 10-K filed for a period in the last
+/// `LOOKBACK_DAYS`, and one per period the fiscal rule gives in that window
+/// or the next `AHEAD_DAYS` that is after the company's first stored
+/// report's period and has no report filed. A company with no report stored
+/// has none: there is nothing to anchor its calendar to.
 pub fn deadlines(
     today: NaiveDate,
     now: DateTime<Utc>,
@@ -217,6 +218,8 @@ pub fn deadlines(
     let to = today + Duration::days(AHEAD_DAYS);
     // (period end, report) -> the first filing of that report.
     let mut reports: BTreeMap<(NaiveDate, Report), &FilingRow> = BTreeMap::new();
+    // The period of the earliest report stored, in the window or before it.
+    let mut first: Option<NaiveDate> = None;
     for f in st.filings_of(&t.ticker) {
         let (Some(report), Some(period)) = (
             Report::of_form(&f.form),
@@ -226,6 +229,7 @@ pub fn deadlines(
         ) else {
             continue;
         };
+        first = Some(first.map_or(period, |p| p.min(period)));
         if period < from {
             continue;
         }
@@ -249,8 +253,13 @@ pub fn deadlines(
         ..Default::default()
     };
     let mut wanted: Vec<(NaiveDate, Report)> = reports.keys().copied().collect();
-    if let (None, Some((latest, _))) = (&plan.mismatch, reports.keys().next_back()) {
-        wanted.extend(rule.iter().filter(|(p, _)| p > latest));
+    // Not only the periods after the latest report: a report still missing
+    // when a later one is filed stays, as overdue.
+    if let (None, Some(first)) = (&plan.mismatch, first) {
+        wanted.extend(
+            rule.iter()
+                .filter(|k| k.0 > first && !reports.contains_key(k)),
+        );
     }
     for (period, report) in &wanted {
         let key = (t.ticker.clone(), report.form().to_string(), ymd(*period));
@@ -273,14 +282,25 @@ pub fn deadlines(
                 filer.code().to_string(),
             )
         });
-        // The newest notice for this report.
-        let notice = st
+        // The notices for this report, each with its filing. One gives the
+        // extension when its box is checked and it was filed in time (no
+        // later than one business day after the due date); the row names
+        // that one, else the newest.
+        let last_day = ymd(notice_deadline(due));
+        let mut notices: Vec<(&NoticeRow, &FilingRow)> = st
             .notices_of(&t.ticker)
             .filter(|n| {
                 n.late_form.as_deref() == Some(report.form())
                     && n.period_end.as_deref() == Some(key.2.as_str())
             })
-            .max_by_key(|n| st.filing(&n.accession).map(|f| f.accepted_at.clone()));
+            .filter_map(|n| Some((n, st.filing(&n.accession)?)))
+            .collect();
+        notices.sort_by(|a, b| a.1.accepted_at.cmp(&b.1.accepted_at));
+        let extending = notices
+            .iter()
+            .rev()
+            .find(|(n, f)| n.seeks_extension == Some(true) && f.filing_date <= last_day);
+        let notice = extending.or(notices.last()).map(|(n, _)| *n);
         let filed = reports.get(&(*period, *report));
         let mut row = DeadlineRow {
             ticker: key.0.clone(),
@@ -289,9 +309,7 @@ pub fn deadlines(
             due_date: ymd(due),
             rule_days: days,
             filer: filer_code,
-            extended_due: notice
-                .filter(|n| n.seeks_extension == Some(true))
-                .map(|_| ymd(extended_due(due, *report))),
+            extended_due: extending.map(|_| ymd(extended_due(due, *report))),
             notice_accession: notice.map(|n| n.accession.clone()),
             filed_accession: filed.map(|f| f.accession.clone()),
             filed_date: filed.map(|f| f.filing_date.clone()),
@@ -418,7 +436,7 @@ pub async fn check_tick(
                 "{}: {} {}: {} reads began and none finished",
                 f.ticker, f.form, f.accession, f.attempts
             ));
-            give_up(now, &mut f, "none of its reads finished", store, &mut out).await?;
+            give_up(&mut f, "none of its reads finished", store, &mut out).await;
         } else {
             // This read's attempt is written first, so a read killed for
             // CPU still counts toward `MAX_READ_ATTEMPTS`.
@@ -481,7 +499,7 @@ pub async fn check_tick(
                         f.attempts -= 1;
                         out.doc = Some(format!("{}: retry", f.accession));
                     } else if f.attempts >= MAX_READ_ATTEMPTS {
-                        give_up(now, &mut f, &e.to_string(), store, &mut out).await?;
+                        give_up(&mut f, &e.to_string(), store, &mut out).await;
                     } else {
                         out.doc = Some(format!("{}: retry", f.accession));
                     }
@@ -520,29 +538,25 @@ pub async fn check_tick(
     Ok(out)
 }
 
-/// Marks a document as given up, with one alert a day per company.
-async fn give_up(
-    now: DateTime<Utc>,
-    f: &mut FilingRow,
-    why: &str,
-    store: &dyn Store,
-    out: &mut CheckOutcome,
-) -> Result<(), String> {
+/// Marks a document as given up, with one alert for it. An alert that
+/// cannot be written is logged and does not undo the giving up: the state
+/// must reach the store, or the document is tried again on every check.
+async fn give_up(f: &mut FilingRow, why: &str, store: &dyn Store, out: &mut CheckOutcome) {
     f.read_state = "failed".into();
     out.doc = Some(format!("{}: failed", f.accession));
+    let key = format!("track-read-failed:{}", f.accession);
     let msg = format!(
         "Watchlist: gave up reading the {} that {} filed on {} after {} tries: {why}",
         f.form, f.ticker, f.filing_date, f.attempts
     );
-    alert_once_today(
-        now,
-        &format!("track-read-failed:{}", f.ticker),
-        "error",
-        &msg,
-        store,
-    )
-    .await?;
-    Ok(())
+    let alerted = match store.has_alert(&key).await {
+        Ok(true) => Ok(()),
+        Ok(false) => store.add_alert(&key, "error", &msg).await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = alerted {
+        out.errors.push(format!("{}: alert {key}: {e}", f.ticker));
+    }
 }
 
 fn set_filing(w: &mut TrackWrite, f: &FilingRow) {
@@ -1090,10 +1104,7 @@ mod tests {
         assert_eq!((nt.read_state.as_str(), nt.attempts), ("failed", 3));
         assert_eq!(
             w.alerts(),
-            vec![(
-                "track-read-failed:NVDA:2026-12-11".to_string(),
-                "error".to_string()
-            )]
+            vec![(format!("track-read-failed:{NT}"), "error".to_string())]
         );
         // Not tried again: the next check goes on to an 8-K.
         let e = edgar(&bad);
@@ -1133,10 +1144,7 @@ mod tests {
         assert!(w.deadline("10-K", "2027-01-31").is_some());
         assert_eq!(
             w.alerts(),
-            vec![(
-                "track-read-failed:NVDA:2026-12-11".to_string(),
-                "error".to_string()
-            )]
+            vec![(format!("track-read-failed:{NT}"), "error".to_string())]
         );
     }
 
@@ -1270,6 +1278,92 @@ mod tests {
     }
 
     #[test]
+    fn only_a_notice_filed_in_time_with_its_box_checked_extends() {
+        let t = &nvda()[0];
+        let today: NaiveDate = "2026-12-20".parse().unwrap();
+        let filing = |acc: &str, form: &str, period: &str, filed: &str| FilingRow {
+            accession: acc.into(),
+            ticker: "NVDA".into(),
+            form: form.into(),
+            period: Some(period.into()),
+            filing_date: filed.into(),
+            accepted_at: format!("{filed}T21:00:00Z"),
+            ..Default::default()
+        };
+        let notice = |acc: &str, seeks: Option<bool>| NoticeRow {
+            accession: acc.into(),
+            ticker: "NVDA".into(),
+            late_form: Some("10-Q".into()),
+            period_end: Some("2026-10-25".into()),
+            seeks_extension: seeks,
+            ..Default::default()
+        };
+        let row = |st: &TrackState| {
+            deadlines(today, utc(NOW), t, Filer::Large, st)
+                .rows
+                .into_iter()
+                .find(|d| d.period_end == "2026-10-25")
+                .unwrap()
+        };
+        let base = filing("q2", "10-Q", "2026-07-26", "2026-08-26");
+        // Due Friday Dec 4. A notice on Monday Dec 7 is in time.
+        let st = TrackState {
+            filings: vec![
+                base.clone(),
+                filing("nt", "NT 10-Q", "2026-12-07", "2026-12-07"),
+            ],
+            notices: vec![notice("nt", Some(true))],
+            ..Default::default()
+        };
+        let d = row(&st);
+        assert_eq!(
+            (d.extended_due.as_deref(), d.notice_accession.as_deref()),
+            (Some("2026-12-09"), Some("nt"))
+        );
+        // One on Tuesday Dec 8 is not: no extension, though the row names it.
+        let st = TrackState {
+            filings: vec![
+                base.clone(),
+                filing("nt", "NT 10-Q", "2026-12-08", "2026-12-08"),
+            ],
+            notices: vec![notice("nt", Some(true))],
+            ..Default::default()
+        };
+        let d = row(&st);
+        assert_eq!(
+            (d.extended_due.as_deref(), d.notice_accession.as_deref()),
+            (None, Some("nt"))
+        );
+        // Two notices: an amended one without the box does not undo the
+        // first one's extension, and the row names the one that extends.
+        let st = TrackState {
+            filings: vec![
+                base.clone(),
+                filing("nt1", "NT 10-Q", "2026-12-04", "2026-12-04"),
+                filing("nt2", "NT 10-Q", "2026-12-07", "2026-12-07"),
+            ],
+            notices: vec![notice("nt1", Some(true)), notice("nt2", None)],
+            ..Default::default()
+        };
+        let d = row(&st);
+        assert_eq!(
+            (d.extended_due.as_deref(), d.notice_accession.as_deref()),
+            (Some("2026-12-09"), Some("nt1"))
+        );
+        // Neither extends: the row names the newest.
+        let st = TrackState {
+            filings: st.filings.clone(),
+            notices: vec![notice("nt1", Some(false)), notice("nt2", None)],
+            ..Default::default()
+        };
+        let d = row(&st);
+        assert_eq!(
+            (d.extended_due.as_deref(), d.notice_accession.as_deref()),
+            (None, Some("nt2"))
+        );
+    }
+
+    #[test]
     fn deadlines_follow_a_report_once_it_is_filed_and_drop_stale_rows() {
         let t = &nvda()[0];
         let today: NaiveDate = "2026-12-05".parse().unwrap();
@@ -1382,6 +1476,37 @@ mod tests {
             ),
             ("10-K", 90, "2027-05-03")
         );
+        // A report still missing when a later one is filed stays, overdue:
+        // here the 10-K for fiscal 2027 arrives while Q3's 10-Q is not in.
+        let mut late = TrackState {
+            filings: vec![
+                filing("q2", "10-Q", "2026-07-26", "2026-08-26"),
+                filing("k", "10-K", "2027-01-31", "2027-03-20"),
+            ],
+            ..Default::default()
+        };
+        let day: NaiveDate = "2027-03-25".parse().unwrap();
+        let plan = deadlines(day, utc(NOW), t, Filer::Large, &late);
+        let q3 = plan
+            .rows
+            .iter()
+            .find(|d| d.period_end == "2026-10-25")
+            .unwrap();
+        assert_eq!(
+            (q3.due_date.as_str(), &q3.filed_date),
+            ("2026-12-04", &None)
+        );
+        late.apply(&TrackWrite {
+            deadlines: plan.rows,
+            ..Default::default()
+        });
+        let plan = deadlines(day, utc(NOW), t, Filer::Large, &late);
+        assert_eq!((plan.rows.len(), plan.drops.len()), (0, 0));
+        // A period before the company's first stored report has no row.
+        assert!(late
+            .deadlines
+            .iter()
+            .all(|d| d.period_end.as_str() > "2026-07-26" || d.filed_accession.is_some()));
         // A company with no report stored has no rows.
         let empty = TrackState::default();
         assert_eq!(

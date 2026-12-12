@@ -191,6 +191,13 @@ pub fn extended_due(due: NaiveDate, report: Report) -> NaiveDate {
     business_day_on_or_after(due + Duration::days(days))
 }
 
+/// The last day a late-filing notice for a report due on `due` can be filed
+/// and still give the extension: one business day after the due date (Rule
+/// 12b-25(a)).
+pub fn notice_deadline(due: NaiveDate) -> NaiveDate {
+    business_day_on_or_after(due + Duration::days(1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,6 +363,15 @@ mod tests {
         assert_eq!(rule_days(Annual, Large), 60);
         assert_eq!(rule_days(Annual, Accelerated), 75);
         assert_eq!(rule_days(Annual, Other), 90);
+    }
+
+    #[test]
+    fn a_late_filing_notice_has_one_business_day() {
+        // Due Friday Dec 4, 2026: the notice by Monday Dec 7.
+        assert_eq!(notice_deadline(d("2026-12-04")), d("2026-12-07"));
+        // Due Wednesday Nov 25, 2026: Thanksgiving is skipped.
+        assert_eq!(notice_deadline(d("2026-11-25")), d("2026-11-27"));
+        assert_eq!(notice_deadline(d("2026-12-08")), d("2026-12-09"));
     }
 
     #[test]

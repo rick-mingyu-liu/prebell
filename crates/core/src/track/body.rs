@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::notice::clip;
+use super::notice::{clip, is_notice_heading};
 
 /// Characters of an 8-K's item text kept (the four real ones here are 760
 /// to 2,800).
@@ -37,14 +37,12 @@ pub fn read(text: &str) -> Body {
     static ITEM: OnceLock<Regex> = OnceLock::new();
     static EXHIBITS: OnceLock<Regex> = OnceLock::new();
     static END: OnceLock<Regex> = OnceLock::new();
-    static NOTICE: OnceLock<Regex> = OnceLock::new();
     // "Item 5.02. Departure of ...", "Item 8.01 Other Events.", "ITEM 2.03".
     let item = ITEM.get_or_init(|| re(r"(?i)^Item\s+[1-9]\.[0-9]{2}(?:[\s.:]|$)"));
     let exhibits = EXHIBITS.get_or_init(|| re(r"(?i)^Item\s+9\.01(?:[\s.:]|$)"));
     let end = END.get_or_init(|| {
         re(r"(?i)^(?:SIGNATURES?\.?$|Pursuant\s+to\s+the\s+requirements\s+of\s+the\s+Securities\s+Exchange\s+Act)")
     });
-    let notice = NOTICE.get_or_init(|| re(r"(?i)forward[-\s]looking\s+statements?"));
     let mut lines: Vec<&str> = Vec::new();
     let mut started = false;
     // Inside Item 9.01, or after a forward-looking statements heading: left
@@ -61,7 +59,7 @@ pub fn read(text: &str) -> Body {
             continue;
         } else if end.is_match(line) {
             break;
-        } else if line.chars().count() <= 120 && !line.ends_with('.') && notice.is_match(line) {
+        } else if is_notice_heading(line) {
             skipping = true;
         }
         if !skipping {
@@ -178,9 +176,12 @@ pub(crate) mod tests {
                  Item 2.03 Creation of a Direct Financial Obligation.\nSee Item 1.01."
             )
         );
-        // A sentence that mentions such statements is not the heading.
-        let t = read("Item 8.01 Other Events.\nThis is not a forward-looking statement about anything.\nMore.");
-        assert_eq!(t.text.unwrap().lines().count(), 3);
+        // A sentence or a bullet that mentions such statements is not the heading.
+        let t = read(
+            "Item 8.01 Other Events.\nThis is not a forward-looking statement about anything.\n\
+             • updating forward-looking statements in its MD&A\nMore.",
+        );
+        assert_eq!(t.text.unwrap().lines().count(), 4);
         // Past the cap: whole lines only, and marked cut.
         let line = "The company signed an agreement. ".repeat(20);
         let long = format!(

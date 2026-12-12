@@ -21,9 +21,14 @@ pub const REASON_MAX_CHARS: usize = 6000;
 /// long; a longer match is not the instruction and nothing is dropped.
 const INSTRUCTION_MAX_CHARS: usize = 400;
 
-/// Bytes of a notice's document read at most (the five real ones here are
-/// 23 to 45 KB).
-pub const MAX_BYTES: usize = 512 * 1024;
+/// Bytes of a filed document read at most. The five real notices here are
+/// 23 to 45 KB and the four real 8-Ks 22 to 27 KB; what is read comes early
+/// in both, and a 512 KB document costs more CPU than a message has.
+pub const MAX_BYTES: usize = 128 * 1024;
+
+/// Without the form's part headings, the period is looked for only this
+/// far in, so a date in the narrative is not taken for it.
+const HEAD_MAX_BYTES: usize = 2000;
 
 /// Named entities filer software writes that `html_to_text` leaves as
 /// written (it decodes numeric ones and the XML five).
@@ -41,6 +46,10 @@ const NAMED: &[(&str, &str)] = &[
     ("&reg;", "®"),
     ("&trade;", "™"),
     ("&copy;", "©"),
+    // The boxes of a document set in Wingdings.
+    ("&thorn;", "þ"),
+    ("&yacute;", "ý"),
+    ("&uml;", "¨"),
 ];
 
 /// A notice's HTML as plain text, one line per paragraph or table row. A
@@ -91,9 +100,11 @@ fn re(p: &str) -> Regex {
     Regex::new(p).expect("valid built-in pattern")
 }
 
-/// A checked box, an empty box, and the words beside them.
-const CHECKED: &str = r"[☒☑]|\[\s*[xX]\s*\]";
-const EMPTY: &str = r"[☐□]|\[\s*\]";
+/// A checked box, an empty box, and the words beside them. þ, ý and ¨ are
+/// the checked and empty boxes of a document set in Wingdings, as many
+/// filings are (its "x" and "o" boxes are letters, and are not read).
+const CHECKED: &str = r"[☒☑þý]|\[\s*[xX]\s*\]";
+const EMPTY: &str = r"[☐□¨]|\[\s*\]";
 
 fn month(name: &str) -> Option<u32> {
     const MONTHS: [&str; 12] = [
@@ -202,11 +213,9 @@ fn change_expected(part4: &str) -> Option<bool> {
 /// statements notice, at most `REASON_MAX_CHARS` characters of whole lines.
 fn reason(part3: &str) -> (Option<String>, bool) {
     static INSTR: OnceLock<Regex> = OnceLock::new();
-    static NOTICE: OnceLock<Regex> = OnceLock::new();
     let instr = INSTR.get_or_init(|| {
         re(r"(?is)^\s*State\s+below\s+in\s+reasonable\s+detail.*?period\.?(?:\s*\(Attach\s+extra\s+sheets\s+if\s+needed\.?\))?")
     });
-    let notice = NOTICE.get_or_init(|| re(r"(?i)forward[-\s]looking\s+statements?"));
     let body = match instr.find(part3) {
         Some(m) if m.as_str().chars().count() <= INSTRUCTION_MAX_CHARS => &part3[m.end()..],
         _ => part3,
@@ -216,9 +225,8 @@ fn reason(part3: &str) -> (Option<String>, bool) {
         if line.is_empty() || line.chars().all(|c| c.is_ascii_digit()) {
             continue;
         }
-        // A heading such as "Cautionary Notice Regarding Forward-Looking
-        // Statements": the boilerplate after it is not the reason.
-        if line.chars().count() <= 120 && !line.ends_with('.') && notice.is_match(line) {
+        // The boilerplate after such a heading is not the reason.
+        if is_notice_heading(line) {
             break;
         }
         lines.push(line);
@@ -226,9 +234,36 @@ fn reason(part3: &str) -> (Option<String>, bool) {
     clip(lines.into_iter(), REASON_MAX_CHARS)
 }
 
+/// A heading such as "Forward-Looking Statements" or "Cautionary Note
+/// Regarding Forward-Looking Statements": a short line that opens with a
+/// heading word. A sentence or a bullet that only mentions such statements
+/// is not one.
+pub(crate) fn is_notice_heading(line: &str) -> bool {
+    const OPENERS: [&str; 8] = [
+        "forward looking",
+        "cautionary",
+        "special",
+        "safe harbor",
+        "note",
+        "disclosure",
+        "information",
+        "statement",
+    ];
+    // Lower case, hyphens as spaces, single spaces. No pattern is compiled:
+    // this runs in a message that has little CPU to spare.
+    let l = line
+        .to_lowercase()
+        .replace(['-', '\u{2010}', '\u{2011}'], " ");
+    let l = l.split_whitespace().collect::<Vec<_>>().join(" ");
+    l.chars().count() <= 120
+        && !l.contains(['.', ';', ','])
+        && OPENERS.iter().any(|w| l.starts_with(w))
+        && (l.contains("forward looking statement") || l.starts_with("safe harbor statement"))
+}
+
 /// The lines joined by `\n`, whole lines only, at most `max` characters;
-/// `true` when lines were left out. A first line longer than `max` gives
-/// its whole sentences.
+/// `true` when something was left out. A first line longer than `max`
+/// gives its whole sentences, or failing that its whole words.
 pub(crate) fn clip<'a>(lines: impl Iterator<Item = &'a str>, max: usize) -> (Option<String>, bool) {
     let mut out = String::new();
     let mut cut = false;
@@ -238,8 +273,14 @@ pub(crate) fn clip<'a>(lines: impl Iterator<Item = &'a str>, max: usize) -> (Opt
             cut = true;
             if out.is_empty() {
                 let head: String = line.chars().take(max).collect();
-                if let Some(end) = head.rfind(". ") {
-                    out.push_str(&head[..=end]);
+                match head
+                    .rfind(". ")
+                    .or_else(|| head.rfind(' ').map(|i| i.saturating_sub(1)))
+                {
+                    Some(end) if head.is_char_boundary(end + 1) => {
+                        out.push_str(head[..=end].trim_end())
+                    }
+                    _ => out.push_str(&head),
                 }
             }
             break;
@@ -250,7 +291,7 @@ pub(crate) fn clip<'a>(lines: impl Iterator<Item = &'a str>, max: usize) -> (Opt
         out.push_str(line);
     }
     if out.is_empty() {
-        (None, false)
+        (None, cut)
     } else {
         (Some(out), cut)
     }
@@ -274,7 +315,12 @@ pub fn read(text: &str) -> Notice {
     let (m2, m3, m4) = (p2.find(text), p3.find(text), p4.find(text));
     let mut out = Notice::default();
     // The period is in the form's head, before Part II (or III).
-    let head_end = m2.or(m3).map_or(text.len(), |m| m.start());
+    let mut head_end = m2
+        .or(m3)
+        .map_or(text.len().min(HEAD_MAX_BYTES), |m| m.start());
+    while !text.is_char_boundary(head_end) {
+        head_end -= 1;
+    }
     out.period_end = period_end(&text[..head_end]);
     if let (Some(a), Some(b)) = (m2, m3) {
         if a.end() <= b.start() {
@@ -425,6 +471,105 @@ pub(crate) mod tests {
             ));
             assert_eq!(n.change_expected, None, "{boxes}");
         }
+    }
+
+    #[test]
+    fn wingdings_boxes_are_read() {
+        // þ and ý are the checked boxes of a document set in Wingdings, ¨
+        // the empty one; as characters or as named entities.
+        let doc = |part2: &str, part4: &str| {
+            format!(
+                "FORM 12b-25\nFor Period Ended: October 31, 2026\nPART II - RULES 12b-25(b) AND (c)\n\
+                 {part2} (a) The reasons could not be eliminated;\nPART III - NARRATIVE\nThe audit is not finished.\n\
+                 PART IV - OTHER INFORMATION\n(3) Is it anticipated that any significant change will be reflected? {part4}"
+            )
+        };
+        let n = read(&doc("þ", "Yes ¨ No þ"));
+        assert_eq!(
+            (n.seeks_extension, n.change_expected),
+            (Some(true), Some(false))
+        );
+        let n = read(&doc("ý", "ý Yes ¨ No"));
+        assert_eq!(
+            (n.seeks_extension, n.change_expected),
+            (Some(true), Some(true))
+        );
+        let n = read(&doc("¨", "Yes ¨ No ¨"));
+        assert_eq!((n.seeks_extension, n.change_expected), (Some(false), None));
+        let html = "<p>FORM 12b-25</p><p>PART II - RULES 12b-25(b) AND (c)</p><p><font face=\"Wingdings\">&thorn;</font> (a)</p>\
+                    <p>PART III - NARRATIVE</p><p>Late.</p><p>PART IV - OTHER INFORMATION</p>\
+                    <p>(3) Is it anticipated that x? Yes <font face=\"Wingdings\">&uml;</font> No <font face=\"Wingdings\">&yacute;</font></p>";
+        let n = read(&text(html));
+        assert_eq!(
+            (n.seeks_extension, n.change_expected),
+            (Some(true), Some(false))
+        );
+    }
+
+    #[test]
+    fn only_a_heading_ends_the_reason_before_a_forward_looking_notice() {
+        let part3 = |lines: &str| {
+            read(&format!(
+                "Form 12b-25\nPART III - NARRATIVE\n{lines}\nPART IV - OTHER INFORMATION"
+            ))
+            .reason
+            .unwrap()
+        };
+        // A bullet or a sentence that mentions such statements is kept.
+        let kept = "The company is still:\n• updating forward-looking statements in its MD&A;\n\
+                    • revising its forward-looking statements\nreviewing forward-looking statements\nThen it will file.";
+        assert_eq!(part3(kept), kept);
+        for heading in [
+            "Forward-Looking Statements",
+            "FORWARD LOOKING STATEMENTS",
+            "Cautionary Note Regarding Forward-Looking Statements",
+            "Special Note Regarding Forward-Looking Statements:",
+            "Safe Harbor Statement",
+        ] {
+            assert_eq!(
+                part3(&format!(
+                    "We are late.\n{heading}\nThis notice contains forward-looking statements."
+                )),
+                "We are late.",
+                "{heading}"
+            );
+        }
+    }
+
+    #[test]
+    fn one_long_paragraph_is_cut_at_a_word_never_dropped() {
+        // No sentence end within the cap.
+        let para = "the company and its auditor need more time ".repeat(200);
+        let n = read(&format!(
+            "Form 12b-25\nPART III - NARRATIVE\n{}\nPART IV - OTHER INFORMATION",
+            para.trim()
+        ));
+        let reason = n.reason.unwrap();
+        assert!(n.reason_cut);
+        assert!(
+            reason.chars().count() <= REASON_MAX_CHARS
+                && reason.chars().count() > REASON_MAX_CHARS - 50
+        );
+        assert!(para.starts_with(&reason));
+        // It ends at the end of a word of the paragraph.
+        assert!(para[reason.len()..].starts_with(' '));
+        // One unbroken run longer than the cap: its first characters, marked cut.
+        let (t, cut) = clip(std::iter::once("x".repeat(50).as_str()), 20);
+        assert_eq!((t.as_deref(), cut), (Some("x".repeat(20).as_str()), true));
+        let (t, cut) = clip(std::iter::once("é".repeat(50).as_str()), 20);
+        assert_eq!((t.unwrap().chars().count(), cut), (20, true));
+    }
+
+    #[test]
+    fn without_the_part_headings_the_period_is_read_only_from_the_head() {
+        let filler = "The company is finishing its review. ".repeat(80);
+        let late = format!(
+            "Form 12b-25\n{filler}\nResults for the period ended: September 30, 2026 were weak."
+        );
+        assert!(filler.len() > HEAD_MAX_BYTES);
+        assert_eq!(read(&late).period_end, None);
+        let early = format!("Form 12b-25\nFor Period Ended: October 31, 2026\n{filler}");
+        assert_eq!(read(&early).period_end, d("2026-10-31"));
     }
 
     #[test]
