@@ -21,6 +21,10 @@ export const REASON_FIRST =
 /** Test filler, not from the filing: markup that must come out as literal text. */
 export const REASON_FILLER = "Test filler line, not from the filing: <b>tags</b> **stars** [link](javascript:alert(1))";
 
+/** The Nov 23 8-K's item text as stored: its heading, one sentence of the filing, and a line of markup to stay text. */
+export const BODY_FIRST = "Item 5.02. Departure of Directors or Certain Officers; Election of Directors.";
+export const BODY_FILLER = "Test filler line, not from the filing: <i>tags</i> [link](javascript:alert(2))";
+
 export const TRACKED_SEED = [
   filing("0001045810-26-000101", "10-Q", "", "2026-12-09", "2026-12-09T21:41:29Z", "2026-10-25"),
   filing("0001045810-26-000100", "8-K", "5.02", "2026-12-09", "2026-12-09T21:39:34Z", "2026-12-07"),
@@ -29,6 +33,8 @@ export const TRACKED_SEED = [
   filing("0001045810-26-000088", "8-K", "2.02,9.01", "2026-11-17", "2026-11-17T21:20:51Z", "2026-11-17"),
   `INSERT INTO tracked_notices (accession, ticker, late_form, period_end, seeks_extension, change_expected, reason, reason_cut)
    VALUES ('0001045810-26-000095','NVDA','10-Q','2026-10-25',1,1,'${REASON_FIRST}' || char(10) || '${REASON_FILLER}',1);`,
+  `INSERT INTO tracked_texts (accession, ticker, body, body_cut)
+   VALUES ('0001045810-26-000090','NVDA','${BODY_FIRST}' || char(10) || '${BODY_FILLER}',0);`,
   `INSERT INTO tracked_deadlines (ticker, form, period_end, due_date, rule_days, filer, extended_due, notice_accession, filed_accession, filed_date, updated_at) VALUES
    ('NVDA','10-Q','2026-10-25','2026-12-04',40,'large','2026-12-09','0001045810-26-000095','0001045810-26-000101','2026-12-09','2026-12-09T22:00:00Z'),
    ('NVDA','10-K','2027-01-31','2027-04-01',60,'large',NULL,NULL,NULL,NULL,'2026-12-11T15:00:00Z'),
@@ -61,4 +67,4 @@ export const EARNINGS_SEED = [
 export const SEED = `${EARNINGS_SEED}\n${TRACKED_SEED}`;
 
 /** The state before migration 0010: the three tables do not exist. */
-export const NO_TRACKED_TABLES = "DROP TABLE tracked_filings; DROP TABLE tracked_notices; DROP TABLE tracked_deadlines;";
+export const NO_TRACKED_TABLES = "DROP TABLE tracked_filings; DROP TABLE tracked_notices; DROP TABLE tracked_texts; DROP TABLE tracked_deadlines;";

@@ -223,15 +223,21 @@ fn reason(part3: &str) -> (Option<String>, bool) {
         }
         lines.push(line);
     }
+    clip(lines.into_iter(), REASON_MAX_CHARS)
+}
+
+/// The lines joined by `\n`, whole lines only, at most `max` characters;
+/// `true` when lines were left out. A first line longer than `max` gives
+/// its whole sentences.
+pub(crate) fn clip<'a>(lines: impl Iterator<Item = &'a str>, max: usize) -> (Option<String>, bool) {
     let mut out = String::new();
     let mut cut = false;
     for line in lines {
         let extra = line.chars().count() + usize::from(!out.is_empty());
-        if out.chars().count() + extra > REASON_MAX_CHARS {
+        if out.chars().count() + extra > max {
             cut = true;
             if out.is_empty() {
-                // One line longer than the cap: its whole sentences.
-                let head: String = line.chars().take(REASON_MAX_CHARS).collect();
+                let head: String = line.chars().take(max).collect();
                 if let Some(end) = head.rfind(". ") {
                     out.push_str(&head[..=end]);
                 }

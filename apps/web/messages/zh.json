@@ -477,6 +477,7 @@
     "willFileBy": "公司称将于{date}前提交。",
     "changeExpected": "预计业绩较上年同期有重大变化。",
     "reasonSummary": "公司陈述的理由",
+    "bodySummary": "文件原文",
     "reasonQuoted": "引自申报文件，为公司原话（英文）：",
     "reasonCut": "（文件中还有后续内容）",
     "secFiling": "SEC 文件",

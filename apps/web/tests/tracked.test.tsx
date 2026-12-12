@@ -15,7 +15,7 @@ import {
 import type { D1Like } from "../src/lib/posts";
 import { translator } from "../src/lib/translator";
 import { memoryD1 } from "./d1";
-import { EARNINGS_SEED, NO_TRACKED_TABLES, NOW, REASON_FILLER, REASON_FIRST, SEED, TODAY } from "./trackedseed";
+import { BODY_FIRST, EARNINGS_SEED, NO_TRACKED_TABLES, NOW, REASON_FILLER, REASON_FIRST, SEED, TODAY } from "./trackedseed";
 
 const env = vi.hoisted(() => ({ db: null as unknown, locale: "en" as string }));
 vi.mock("@/lib/db", () => ({ getDb: () => env.db }));
@@ -129,6 +129,8 @@ describe("lenient rows", () => {
     change_expected: null,
     reason: null,
     reason_cut: 0,
+    body: null,
+    body_cut: null,
   };
 
   it("keeps a filing link only on https://www.sec.gov/", () => {
@@ -155,6 +157,15 @@ describe("lenient rows", () => {
     // A notice's flags read as unknown unless 0 or 1.
     const n = toFiling({ ...row, form: "NT 10-Q", n_accession: row.accession, seeks_extension: 2, change_expected: 0, reason: "  " }, []);
     expect(n?.notice).toEqual({ lateForm: null, periodEnd: null, seeksExtension: null, changeExpected: false, reason: null, reasonCut: false });
+    // An 8-K's text: absent unless a non-empty string; cut only when the flag is 1.
+    expect(f?.text).toBeNull();
+    expect(toFiling({ ...row, form: "8-K", body: "  ", body_cut: 1 }, [])?.text).toBeNull();
+    expect(toFiling({ ...row, form: "8-K", body: 7 }, [])?.text).toBeNull();
+    expect(toFiling({ ...row, form: "8-K", body: "Item 8.01 Other Events.", body_cut: 1 }, [])?.text).toEqual({
+      body: "Item 8.01 Other Events.",
+      cut: true,
+    });
+    expect(toFiling({ ...row, form: "8-K", body: "Item 8.01 Other Events.", body_cut: "1" }, [])?.text?.cut).toBe(false);
   });
 });
 
@@ -359,6 +370,22 @@ describe("the watchlist page", () => {
     expect(details).not.toContain("<b>");
     expect(details).not.toContain('href="javascript');
     expect(details).toContain("(continues in the filing)");
+  });
+
+  it("shows an 8-K's own text as plain text behind a disclosure, only where it was read", async () => {
+    const out = await render("en");
+    // One 8-K has its text stored; the others are listed without a disclosure.
+    expect(out.match(/<summary>What the filing says<\/summary>/g)).toHaveLength(1);
+    const at = out.indexOf("<summary>What the filing says</summary>");
+    const details = out.slice(out.lastIndexOf("<details", at), out.indexOf("</details>", at) + 10);
+    expect(details).toContain("Quoted from the filing, in the company&#x27;s own words:");
+    expect(details).toContain('href="https://www.sec.gov/Archives/edgar/data/1045810/000104581026000090/0001045810-26-000090-index.htm"');
+    expect(details).toContain(`<blockquote class="ipo-quote watch-reason">${BODY_FIRST}\n`);
+    expect(details).toContain("&lt;i&gt;tags&lt;/i&gt; [link](javascript:alert(2))");
+    expect(details).not.toContain("<i>");
+    expect(details).not.toContain('href="javascript');
+    expect(details).not.toContain("(continues in the filing)");
+    expect(await render("zh")).toContain("<summary>文件原文</summary>");
   });
 
   it("in Chinese", async () => {

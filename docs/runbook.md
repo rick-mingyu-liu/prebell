@@ -621,8 +621,8 @@ Set `INSIGHTS_MODE = "off"` (or delete the line) and deploy. Messages already qu
 ### What runs, and when
 
 - No new cron. While `TRACK_ENABLED` is `"true"`, an earnings poll inside the earnings window queues one `track:check` message (on `prebell-earnings`, so EDGAR is never read by it and a poll at once) when the company checked longest ago was checked 15 or more minutes ago. One message checks one company: with four, each is read about every 20 minutes.
-- A check is one EDGAR request (the company's submissions JSON, about 160 KB for Nvidia) and one more when a late-filing notice (`NT 10-Q`, `NT 10-K`) is waiting to be read; about 5 D1 queries. CPU, measured in V8 under Node on the Wasm build (`crates/core/examples/track-cpu.rs`, 2026-12-11): parsing Nvidia's submissions JSON is about 0.5 ms; reading its late notice is about 6 to 8 ms in a fresh instance (its 11 patterns compile cold) and 1 ms after. That is far below what completes on the free plan (earnings polls at 84 to 179 ms, "Mover insights" below), and a notice is read once. **Not yet measured on Workers itself:** after the first deploy, capture `pnpm exec wrangler tail prebell-generator --format json` and read `cpuTime` and `outcome` on a `track:check` event. A read that is killed still counts as a try: after 3 the notice is given up with an alert and the rest of the check goes on.
-- It stores the filings of the last 400 days whose forms are kept (10-K, 10-Q, their amendments, NT notices, 8-K, proxy and registration statements; not Forms 3/4/144), reads a late notice by code (period, the Part II box, Part IV (3), and Part III word for word up to 6,000 characters), and recomputes the company's deadline rows (`tracked_deadlines`).
+- A check is one EDGAR request (the company's submissions JSON, about 160 KB for Nvidia) and one more when a document is waiting to be read (a late-filing notice, `NT 10-Q` or `NT 10-K`, before an 8-K; one document a check, newest first); about 5 D1 queries. CPU, measured in V8 under Node on the Wasm build (`crates/core/examples/track-cpu.rs`, 2026-12-11): parsing Nvidia's submissions JSON is about 0.5 ms; reading its late notice is about 6 to 8 ms in a fresh instance (its 11 patterns compile cold) and 1 ms after. That is far below what completes on the free plan (earnings polls at 84 to 179 ms, "Mover insights" below), and a notice is read once. **Not yet measured on Workers itself:** after the first deploy, capture `pnpm exec wrangler tail prebell-generator --format json` and read `cpuTime` and `outcome` on a `track:check` event. A read that is killed still counts as a try: after 3 the notice is given up with an alert and the rest of the check goes on.
+- It stores the filings of the last 400 days whose forms are kept (10-K, 10-Q, their amendments, NT notices, 8-K, proxy and registration statements; not Forms 3/4/144), reads a late notice by code (period, the Part II box, Part IV (3), and Part III word for word up to 6,000 characters), keeps the item text of each 8-K filed in the last 120 days word for word (`tracked_texts`: from the first "Item N.NN" heading to the signature, without the exhibit list, up to 6,000 characters), and recomputes the company's deadline rows (`tracked_deadlines`).
 - Deadlines are the SEC's rule, never the company's announcement: Form 10-Q 40 days after the quarter (45 for a non-accelerated filer), Form 10-K 60 / 75 / 90 days, moved to the next business day; a notice with its Part II box checked adds 5 calendar days (10-Q) or 15 (10-K). The size class comes from EDGAR's `category` at each check.
 
 ### The switch
@@ -636,20 +636,21 @@ Edit `crates/core/data/tracked.tsv` (at most 12 rows; the ticker must be on the 
 ### Alerts
 
 - `sec-throttled` (error, once a day, shared with the earnings poll): EDGAR answered 403 or 429.
-- `track-notice-failed:<ticker>` (error): a late notice's document could not be fetched in 3 checks, or 3 reads of it began and none finished (EDGAR refusing a request, 403/429, is not counted). The filing still shows, without its period or reason. To retry: `update tracked_filings set read_state = 'pending', attempts = 0 where accession = '<accession>'`.
-- `track-notice-unread:<accession>` (warn, once): the notice was fetched but is not in a shape the reader knows. Same display. The reader's fixtures are five real notices (`crates/core/tests/fixtures/edgar_track_nt10q_*.htm`); add the new one and extend `track/notice.rs`.
+- `track-read-failed:<ticker>` (error): a late notice's or an 8-K's document could not be fetched in 3 checks, or 3 reads of it began and none finished (EDGAR refusing a request, 403/429, is not counted). The filing still shows, without its period and reason or without its text. To retry: `update tracked_filings set read_state = 'pending', attempts = 0 where accession = '<accession>'`.
+- `track-unread:<accession>` (warn, once): the document was fetched but is not in a shape the reader knows (a notice without the form's parts, an 8-K without an item heading). Same display. The readers' fixtures are five real notices and four real 8-Ks (`crates/core/tests/fixtures/edgar_track_nt10q_*.htm`, `edgar_track_8k_*.htm`); add the new one and extend `track/notice.rs` or `track/body.rs`.
 - `track-fiscal:<ticker>` (warn, once a day): a filed report's period is not one the company's `fiscal` rule gives. No upcoming deadline is shown for that company until `tracked.tsv` is fixed.
 - `config:track` (error, once a day): the check failed on configuration or D1.
 
 ### Deploy
 
-Migration first (`cd crates/generator && pnpm exec wrangler d1 migrations apply prebell --remote`; it only adds three tables), then the generator, then the site. Within about 20 minutes of the first poll in the earnings window each company has its filings; Nvidia's late notice is read on a later check of Nvidia if the first one fails.
+Migration first (`cd crates/generator && pnpm exec wrangler d1 migrations apply prebell --remote`; it only adds four tables), then the generator, then the site. Within about 20 minutes of the first poll in the earnings window each company has its filings and Nvidia's late notice is read; the recent 8-Ks' texts follow one per check, so all are in after about two hours.
 
 ### Known limits
 
 - Filings older than 400 days are not stored, and stored ones are never deleted.
 - The check runs only inside the earnings poll's window, so a filing accepted late at night shows the next morning.
-- A notice's Part III names people when the company does. The page shows it only as the company's own words, behind a disclosure, with the link to the filing; PreBell adds no sentence of its own about it.
+- A notice's Part III and an 8-K's item text name people when the company does. The page shows each only as the company's own words, behind a disclosure, with the link to the filing; PreBell adds no sentence of its own about it.
+- An 8-K's text is its own item sections only: a press release or agreement attached as an exhibit is not read.
 - No analysis of what a filing says yet (part 2, behind its own switch).
 
 ## Logos

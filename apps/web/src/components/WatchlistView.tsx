@@ -30,8 +30,8 @@ const SEC_REL = "noopener noreferrer";
 
 /**
  * Rick's watchlist (unlisted): the tracked companies with their next earnings date and SEC deadline, the dates
- * ahead, and the recent filings. Every EDGAR text is plain text; a notice's stated reason sits behind a native
- * disclosure, labelled as the company's own words, beside the link to the filing.
+ * ahead, and the recent filings. Every EDGAR text is plain text; a notice's stated reason and an 8-K's item text
+ * each sit behind a native disclosure, labelled as the company's own words, beside the link to the filing.
  */
 export default function WatchlistView({ data, locale, today }: { data: Watchlist; locale: Locale; today: string }) {
   const t = translator(locale);
@@ -241,6 +241,16 @@ function Filing({ f, locale, t, today }: { f: TrackedFiling; locale: Locale; t: 
           </p>
           <blockquote className="ipo-quote watch-reason">{notice.reason}</blockquote>
           {notice.reasonCut && <p className="meta">{t("watchlist.reasonCut")}</p>}
+        </details>
+      )}
+      {f.text && (
+        <details className="ipo-src-quote">
+          <summary>{t("watchlist.bodySummary")}</summary>
+          <p className="meta">
+            {t("watchlist.reasonQuoted")} {filing}
+          </p>
+          <blockquote className="ipo-quote watch-reason">{f.text.body}</blockquote>
+          {f.text.cut && <p className="meta">{t("watchlist.reasonCut")}</p>}
         </details>
       )}
       {(f.postSlug || filing) && (

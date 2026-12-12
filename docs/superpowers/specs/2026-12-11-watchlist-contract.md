@@ -44,8 +44,9 @@ No new cron. An earnings poll queues one `track:check` message (on `prebell-earn
 never read by two jobs at once) when `TRACK_ENABLED` is exactly `"true"`, the poll is inside the
 earnings window, and the company checked longest ago was checked 15 or more minutes ago. One
 message checks **one** company, the stalest: one EDGAR request for its submissions JSON
-(`data.sec.gov/submissions/CIK##########.json`), at most one more for a late-filing notice. With
-four companies each is checked about every 20 minutes.
+(`data.sec.gov/submissions/CIK##########.json`), at most one more for a document to read: a
+late-filing notice before an 8-K, the newest first. With four companies each is checked about
+every 20 minutes.
 
 - **Forms kept** (anything else, such as Forms 3/4/144 and prospectus supplements, is not stored):
   `10-K`, `10-K/A`, `10-KT`, `10-Q`, `10-Q/A`, `10-QT`, `NT 10-K`, `NT 10-Q`, `8-K`, `8-K/A`,
@@ -58,6 +59,11 @@ four companies each is checked about every 20 minutes.
   word for word from its start to at most 6,000 characters (cut at a paragraph end; the form's own
   instruction and the forward-looking statements notice are left out and do not count as a cut).
   The late report itself is the form code's (`NT 10-Q` is a late 10-Q).
+- **An 8-K's own text**: an `8-K` or `8-K/A` filed in the 120 days before it is first seen is
+  stored `pending` and its primary document is read by code, at most 3 tries: its item sections
+  from the first "Item N.NN" heading to the signature, without Item 9.01 (the exhibit list) and
+  without a forward-looking statements notice, word for word, to at most 6,000 characters (cut at
+  a paragraph end). Exhibits are not read. An older 8-K is listed without its text.
 - **Deadlines**: for each tracked company, one row per 10-Q or 10-K it filed for a period that
   ended in the last 400 days, and one row per report not yet filed: each period the `fiscal` rule
   gives after the latest filed report's period and ending within the next 100 days. A company with
@@ -113,6 +119,15 @@ Written only by the generator. Every text column came from EDGAR and is rendered
 | `reason` | Part III from its start, the company's own words, one paragraph or bullet per line (`\n`); NULL when unread |
 | `reason_cut` | 1 when Part III ran past the 6,000-character cap and was cut |
 
+### `tracked_texts` (one per 8-K once read)
+
+| column | notes |
+| --- | --- |
+| `accession` | the 8-K's filing |
+| `ticker` | |
+| `body` | the item text, the company's own words, one paragraph per line (`\n`) |
+| `body_cut` | 1 when the item text ran past the 6,000-character cap and was cut |
+
 ### `tracked_deadlines` (primary key `ticker, form, period_end`)
 
 | column | notes |
@@ -150,8 +165,10 @@ any other page. Both languages. The paper look of the rest of the site (no pills
 4. **Recent filings**: newest first by `accepted_at`, the latest 40. Each row: the ET day and time
    EDGAR accepted it, the ticker, the form's label, and
    - an 8-K's items by name (table below; `9.01` is not shown beside another item; an item not in
-     the table shows as "Item 6.01"), and a link to PreBell's earnings check when one is published
-     for that accession (`earnings_filings.accession` → its run's post);
+     the table shows as "Item 6.01"), a link to PreBell's earnings check when one is published
+     for that accession (`earnings_filings.accession` → its run's post), and, when its text is
+     stored, "What the filing says" / "文件原文": the item text behind a disclosure, labelled as
+     quoted from the filing in the company's own words, with the filing link;
    - a 10-Q or 10-K's period, and from its deadline row "Due Dec 4; filed Dec 9, within the
      extension" (or on time: nothing more than the period; or late: "after the Dec 4 deadline");
    - a late-filing notice's report and period, "says it will file by Dec 9, 2026" when its
@@ -225,11 +242,12 @@ with their earnings dates, and "No filings tracked yet."
   No model, no search, no R2.
 - Before migration 0010 the check marks the company checked and says so in its log line, with no
   alert. A 403/429 from EDGAR raises the shared `sec-throttled` alert once a day.
-- A notice that cannot be fetched after 3 tries is marked `failed` with one `track-notice-failed`
-  alert; its row still shows, from the form code alone. A try is counted before the read, so a
+- A notice or an 8-K that cannot be fetched after 3 tries is marked `failed` with one
+  `track-read-failed` alert; its row still shows, from the form code alone. A try is counted before the read, so a
   read that is killed counts; after 3 such tries no further read is made. A 403/429 from EDGAR is
   not counted as a try. A notice that is fetched but whose shape the
-  reader does not know is `read` with NULL columns and one `track-notice-unread` warning.
+  reader does not know is `read` with NULL columns, an 8-K without an item heading is `read` with
+  no text row, each with one `track-unread` warning.
 
 ## 7. Not in this part
 

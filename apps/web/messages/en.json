@@ -477,6 +477,7 @@
     "willFileBy": "Says it will file by {date}.",
     "changeExpected": "Expects a significant change in results from a year earlier.",
     "reasonSummary": "The company's stated reason",
+    "bodySummary": "What the filing says",
     "reasonQuoted": "Quoted from the filing, in the company's own words:",
     "reasonCut": "(continues in the filing)",
     "secFiling": "SEC filing",

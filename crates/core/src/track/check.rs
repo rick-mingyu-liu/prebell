@@ -1,13 +1,13 @@
 //! The watchlist check (`track:check`, queued by an earnings poll): one
 //! company per message, the one checked longest ago. One EDGAR submissions
-//! JSON, the new filings whose forms are kept, at most one late-filing
-//! notice read (`notice`), then that company's deadline rows recomputed
-//! (`fiscal`).
+//! JSON, the new filings whose forms are kept, at most one document read (a
+//! late-filing notice, `notice`, before an 8-K's text, `body`), then that
+//! company's deadline rows recomputed (`fiscal`).
 //!
 //! Free plan per message: at most 2 EDGAR requests, paced like the poll (it
 //! shares the poll's serial queue, so the two never read EDGAR at once);
 //! D1: the state read, the marks read and written, and one or two batch
-//! writes (two when a notice is read: its attempt is recorded first).
+//! writes (two when a document is read: its attempt is recorded first).
 
 use std::collections::BTreeMap;
 
@@ -15,9 +15,12 @@ use async_trait::async_trait;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::Deserialize;
 
+use super::body;
 use super::fiscal::{due_date, extended_due, period_ends, rule_days, Report};
 use super::notice;
-use super::store::{DeadlineRow, FilingRow, NoticeRow, TrackState, TrackStore, TrackWrite};
+use super::store::{
+    DeadlineRow, FilingRow, NoticeRow, TextRow, TrackState, TrackStore, TrackWrite,
+};
 use super::{
     due, is_kept, is_notice, iso, read_checked, write_checked, Filer, Tracked, AHEAD_DAYS,
     LOOKBACK_DAYS,
@@ -30,7 +33,7 @@ use crate::jobs::alert_once_today;
 use crate::providers::{Http, ProviderError, Timer};
 use crate::store::Store;
 
-/// A notice that fails this many reads is given up (and alerted).
+/// A document that fails this many reads is given up (and alerted).
 pub const MAX_READ_ATTEMPTS: i64 = 3;
 
 /// One filing in a submissions JSON.
@@ -139,8 +142,8 @@ pub fn parse_submissions(json: &str) -> Result<Company, ProviderError> {
 #[async_trait(?Send)]
 pub trait TrackFilings {
     async fn submissions(&self, cik: u64) -> Result<Company, ProviderError>;
-    /// A late-filing notice's document as plain text.
-    async fn notice_text(&self, url: &str) -> Result<String, ProviderError>;
+    /// A filed document (a late-filing notice, an 8-K) as plain text.
+    async fn doc_text(&self, url: &str) -> Result<String, ProviderError>;
 }
 
 #[async_trait(?Send)]
@@ -148,7 +151,7 @@ impl<H: Http, T: Timer> TrackFilings for Edgar<H, T> {
     async fn submissions(&self, cik: u64) -> Result<Company, ProviderError> {
         parse_submissions(&self.get_json(&submissions_url(cik)).await?)
     }
-    async fn notice_text(&self, url: &str) -> Result<String, ProviderError> {
+    async fn doc_text(&self, url: &str) -> Result<String, ProviderError> {
         Ok(notice::text(
             &self.document_html(url, notice::MAX_BYTES).await?,
         ))
@@ -161,8 +164,8 @@ pub struct CheckOutcome {
     pub ticker: String,
     /// Accessions added.
     pub new_filings: Vec<String>,
-    /// `accession: read|unread|retry|failed` for the notice tried.
-    pub notice: Option<String>,
+    /// `accession: read|unread|retry|failed` for the document tried.
+    pub doc: Option<String>,
     /// Deadline rows written and dropped.
     pub deadlines: usize,
     pub dropped: usize,
@@ -358,18 +361,21 @@ pub async fn check_tick(
     }
     let today = et(now).date_naive();
     let cutoff = ymd(today - Duration::days(LOOKBACK_DAYS));
+    let text_cutoff = ymd(today - Duration::days(body::BODY_DAYS));
     let mut w = TrackWrite::default();
     for s in &company.filings {
         if s.filing_date < cutoff || st.filing(&s.accession).is_some() {
             continue;
         }
         let doc = (!s.primary_doc.is_empty()).then(|| doc_url(t.cik, &s.accession, &s.primary_doc));
-        let read_state = match (is_notice(&s.form), &doc) {
+        // Read later: every late-filing notice, and a recent 8-K's text.
+        let wanted = is_notice(&s.form) || (body::is_read(&s.form) && s.filing_date >= text_cutoff);
+        let read_state = match (wanted, &doc) {
             (true, Some(_)) => "pending",
             (true, None) => {
                 out.errors.push(format!(
-                    "{}: notice {} has no primary document",
-                    t.ticker, s.accession
+                    "{}: {} {} has no primary document",
+                    t.ticker, s.form, s.accession
                 ));
                 "failed"
             }
@@ -394,11 +400,14 @@ pub async fn check_tick(
     }
     st.apply(&w);
 
-    // At most one notice a message: the newest still to be read.
+    // At most one document a message: a late-filing notice before an 8-K,
+    // the newest first.
     let pending = st
         .filings_of(&t.ticker)
-        .filter(|f| f.read_state == "pending" && is_notice(&f.form))
-        .max_by(|a, b| a.accepted_at.cmp(&b.accepted_at))
+        .filter(|f| f.read_state == "pending" && (is_notice(&f.form) || body::is_read(&f.form)))
+        .max_by(|a, b| {
+            (is_notice(&a.form), &a.accepted_at).cmp(&(is_notice(&b.form), &b.accepted_at))
+        })
         .cloned();
     if let Some(mut f) = pending {
         if f.attempts >= MAX_READ_ATTEMPTS {
@@ -406,8 +415,8 @@ pub async fn check_tick(
             // was killed, for CPU or a crash): no further read, so the rest
             // of this check is not lost to it again.
             out.errors.push(format!(
-                "{}: notice {}: {} reads began and none finished",
-                f.ticker, f.accession, f.attempts
+                "{}: {} {}: {} reads began and none finished",
+                f.ticker, f.form, f.accession, f.attempts
             ));
             give_up(now, &mut f, "none of its reads finished", store, &mut out).await?;
         } else {
@@ -418,47 +427,63 @@ pub async fn check_tick(
             ts.track_write(&w).await?;
             w = TrackWrite::default();
             let url = f.doc_url.clone().unwrap_or_default();
-            match src.notice_text(&url).await {
+            match src.doc_text(&url).await {
                 Ok(text) => {
-                    let n = notice::read(&text);
                     f.read_state = "read".into();
-                    if n.is_empty() {
-                        out.notice = Some(format!("{}: unread", f.accession));
-                        let key = format!("track-notice-unread:{}", f.accession);
+                    let known = if is_notice(&f.form) {
+                        let n = notice::read(&text);
+                        let known = !n.is_empty();
+                        w.notices.push(NoticeRow {
+                            accession: f.accession.clone(),
+                            ticker: f.ticker.clone(),
+                            late_form: notice::late_form(&f.form).map(String::from),
+                            period_end: n.period_end.map(ymd),
+                            seeks_extension: n.seeks_extension,
+                            change_expected: n.change_expected,
+                            reason: n.reason,
+                            reason_cut: n.reason_cut,
+                        });
+                        known
+                    } else {
+                        let b = body::read(&text);
+                        let known = b.text.is_some();
+                        if let Some(body) = b.text {
+                            w.texts.push(TextRow {
+                                accession: f.accession.clone(),
+                                ticker: f.ticker.clone(),
+                                body,
+                                body_cut: b.cut,
+                            });
+                        }
+                        known
+                    };
+                    if known {
+                        out.doc = Some(format!("{}: read", f.accession));
+                    } else {
+                        out.doc = Some(format!("{}: unread", f.accession));
+                        let key = format!("track-unread:{}", f.accession);
                         if !store.has_alert(&key).await? {
                             let msg = format!(
-                                "Watchlist: the {} that {} filed on {} is not in a shape the reader knows; the page shows it without its period or reason",
+                                "Watchlist: the {} that {} filed on {} is not in a shape the reader knows; the page lists it without its text",
                                 f.form, f.ticker, f.filing_date
                             );
                             store.add_alert(&key, "warn", &msg).await?;
                         }
-                    } else {
-                        out.notice = Some(format!("{}: read", f.accession));
                     }
-                    w.notices.push(NoticeRow {
-                        accession: f.accession.clone(),
-                        ticker: f.ticker.clone(),
-                        late_form: notice::late_form(&f.form).map(String::from),
-                        period_end: n.period_end.map(ymd),
-                        seeks_extension: n.seeks_extension,
-                        change_expected: n.change_expected,
-                        reason: n.reason,
-                        reason_cut: n.reason_cut,
-                    });
                 }
                 Err(e) => {
                     out.errors
-                        .push(format!("{}: notice {}: {e}", f.ticker, f.accession));
+                        .push(format!("{}: {} {}: {e}", f.ticker, f.form, f.accession));
                     if matches!(e, ProviderError::Http(403 | 429)) {
                         // EDGAR refusing requests says nothing about this
                         // document: the try is not counted.
                         out.throttled = true;
                         f.attempts -= 1;
-                        out.notice = Some(format!("{}: retry", f.accession));
+                        out.doc = Some(format!("{}: retry", f.accession));
                     } else if f.attempts >= MAX_READ_ATTEMPTS {
                         give_up(now, &mut f, &e.to_string(), store, &mut out).await?;
                     } else {
-                        out.notice = Some(format!("{}: retry", f.accession));
+                        out.doc = Some(format!("{}: retry", f.accession));
                     }
                 }
             }
@@ -495,7 +520,7 @@ pub async fn check_tick(
     Ok(out)
 }
 
-/// Marks a notice as given up, with one alert a day per company.
+/// Marks a document as given up, with one alert a day per company.
 async fn give_up(
     now: DateTime<Utc>,
     f: &mut FilingRow,
@@ -504,14 +529,14 @@ async fn give_up(
     out: &mut CheckOutcome,
 ) -> Result<(), String> {
     f.read_state = "failed".into();
-    out.notice = Some(format!("{}: failed", f.accession));
+    out.doc = Some(format!("{}: failed", f.accession));
     let msg = format!(
         "Watchlist: gave up reading the {} that {} filed on {} after {} tries: {why}",
         f.form, f.ticker, f.filing_date, f.attempts
     );
     alert_once_today(
         now,
-        &format!("track-notice-failed:{}", f.ticker),
+        &format!("track-read-failed:{}", f.ticker),
         "error",
         &msg,
         store,
@@ -571,12 +596,40 @@ mod tests {
     fn spcx() -> Vec<Tracked> {
         parse_list("SPCX\t1181412\tlarge\tmonth-end:12\n").unwrap()
     }
+    /// A small 8-K, for every 8-K document a test does not route itself.
+    const EIGHT_K: &str = "<p>FORM 8-K</p><p>Item 8.01 Other Events.</p>\
+        <p>The company announced something.</p><p>SIGNATURES</p>";
+
+    /// The primary document of each 8-K in a submissions fixture, newest first.
+    fn eight_k_urls(json: &str, cik: u64) -> Vec<(String, String)> {
+        parse_submissions(json)
+            .unwrap()
+            .filings
+            .iter()
+            .filter(|s| body::is_read(&s.form))
+            .map(|s| {
+                (
+                    s.accession.clone(),
+                    doc_url(cik, &s.accession, &s.primary_doc),
+                )
+            })
+            .collect()
+    }
+
     fn edgar(routes: &[(&str, u16, &str)]) -> Edgar<FakeHttp, RecTimer> {
-        let http = FakeHttp {
-            routes: routes
+        let mut all: std::collections::HashMap<String, (u16, String)> =
+            [(NVDA, 1045810), (SPCX, 1181412)]
                 .iter()
-                .map(|(u, s, b)| (u.to_string(), (*s, b.to_string())))
-                .collect(),
+                .flat_map(|(json, cik)| eight_k_urls(json, *cik))
+                .map(|(_, url)| (url, (200, EIGHT_K.to_string())))
+                .collect();
+        all.extend(
+            routes
+                .iter()
+                .map(|(u, s, b)| (u.to_string(), (*s, b.to_string()))),
+        );
+        let http = FakeHttp {
+            routes: all,
             ..Default::default()
         };
         Edgar::new(http, RecTimer::default(), "support@prebell.site").unwrap()
@@ -695,7 +748,7 @@ mod tests {
         let o = w.run(NOW, &nvda(), &e).await;
         assert_eq!(o.ticker, "NVDA");
         assert_eq!(o.errors, Vec::<String>::new());
-        assert_eq!(o.notice, Some(format!("{NT}: read")));
+        assert_eq!(o.doc, Some(format!("{NT}: read")));
         assert_eq!(sent(&e), [NVDA_URL, NT_URL]);
         // The state read, the attempt and the final write.
         assert_eq!(w.ts.calls.get(), 3);
@@ -800,16 +853,123 @@ mod tests {
         let o = w.run("2026-12-11T15:05:00Z", &nvda(), &e).await;
         assert_eq!(o, CheckOutcome::default());
         assert!(sent(&e).is_empty());
-        // After fifteen it is checked again: one request, no write.
+        assert_eq!(*w.ts.state.borrow(), before);
+        // Each later check reads one 8-K's text, the newest first, until
+        // every 8-K of the last 120 days is read.
+        let recent: Vec<(String, String)> = {
+            let st = w.ts.state.borrow();
+            eight_k_urls(NVDA, 1045810)
+                .into_iter()
+                .filter(|(acc, _)| {
+                    st.filing(acc)
+                        .is_some_and(|f| f.filing_date.as_str() >= "2026-08-13")
+                })
+                .collect()
+        };
+        assert!(recent.len() >= 5 && recent.len() <= 12, "{}", recent.len());
+        let mut at = utc("2026-12-11T15:15:00Z");
+        for (acc, url) in &recent {
+            let e = edgar(&routes);
+            let o = check_tick(at, &nvda(), &w.ts, &w.es, &*w.base, &e)
+                .await
+                .unwrap();
+            assert_eq!(o.doc, Some(format!("{acc}: read")));
+            assert_eq!(sent(&e), [NVDA_URL, url.as_str()]);
+            at += Duration::minutes(15);
+        }
+        let texts = w.ts.texts.borrow().clone();
+        assert_eq!(
+            texts
+                .iter()
+                .map(|t| t.accession.as_str())
+                .collect::<Vec<_>>(),
+            recent.iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>()
+        );
+        assert!(texts.iter().all(|t| t.ticker == "NVDA"
+            && !t.body_cut
+            && t.body == "Item 8.01 Other Events.\nThe company announced something."));
+        // An older 8-K is listed without its text, and never read.
+        let st = w.ts.state.borrow().clone();
+        let old: Vec<&FilingRow> = st
+            .filings
+            .iter()
+            .filter(|f| body::is_read(&f.form) && f.filing_date.as_str() < "2026-08-13")
+            .collect();
+        assert!(!old.is_empty());
+        assert!(old.iter().all(|f| f.read_state == "none"));
+        assert!(st.filings.iter().all(|f| f.read_state != "pending"));
+        // After that a check is one request and no write.
         let calls = w.ts.calls.get();
         let e = edgar(&routes);
-        let o = w.run("2026-12-11T15:15:00Z", &nvda(), &e).await;
+        let o = check_tick(at, &nvda(), &w.ts, &w.es, &*w.base, &e)
+            .await
+            .unwrap();
         assert_eq!(o.ticker, "NVDA");
         assert_eq!((o.new_filings.len(), o.deadlines, o.dropped), (0, 0, 0));
-        assert_eq!(o.notice, None);
+        assert_eq!(o.doc, None);
         assert_eq!(sent(&e), [NVDA_URL]);
         assert_eq!(w.ts.calls.get(), calls + 1);
-        assert_eq!(*w.ts.state.borrow(), before);
+        assert_eq!(*w.ts.state.borrow(), st);
+        assert_eq!(w.alerts(), vec![]);
+    }
+
+    #[tokio::test]
+    async fn an_8ks_text_is_stored_word_for_word_after_the_notice() {
+        let w = world();
+        let newest = eight_k_urls(NVDA, 1045810)[0].clone();
+        let routes = [
+            (NVDA_URL, 200, NVDA),
+            (NT_URL, 200, NT_NVDA),
+            (newest.1.as_str(), 200, crate::track::body::tests::NVDA_502),
+        ];
+        // The notice comes first, though the 8-K is newer.
+        let o = w.run(NOW, &nvda(), &edgar(&routes)).await;
+        assert_eq!(o.doc, Some(format!("{NT}: read")));
+        assert!(w.ts.texts.borrow().is_empty());
+        assert_eq!(
+            w.ts.state.borrow().filing(&newest.0).unwrap().read_state,
+            "pending"
+        );
+        let o = w
+            .run("2026-12-11T15:15:00Z", &nvda(), &edgar(&routes))
+            .await;
+        assert_eq!(o.doc, Some(format!("{}: read", newest.0)));
+        let texts = w.ts.texts.borrow().clone();
+        assert_eq!(texts.len(), 1);
+        let want = body::read(&notice::text(crate::track::body::tests::NVDA_502));
+        assert_eq!(texts[0].body, want.text.unwrap());
+        assert!(texts[0]
+            .body
+            .starts_with("Item 5.02. Departure of Directors"));
+        let f = w.ts.state.borrow().filing(&newest.0).cloned().unwrap();
+        assert_eq!((f.read_state.as_str(), f.attempts), ("read", 1));
+        // The 8-K's text changes no deadline.
+        assert_eq!(o.deadlines, 0);
+    }
+
+    #[tokio::test]
+    async fn an_8k_in_an_unknown_shape_is_listed_without_text_and_warned_once() {
+        let w = world();
+        let newest = eight_k_urls(NVDA, 1045810)[0].clone();
+        let routes = [
+            (NVDA_URL, 200, NVDA),
+            (NT_URL, 200, NT_NVDA),
+            (newest.1.as_str(), 200, "<p>See the attached exhibit.</p>"),
+        ];
+        w.run(NOW, &nvda(), &edgar(&routes)).await;
+        let o = w
+            .run("2026-12-11T15:15:00Z", &nvda(), &edgar(&routes))
+            .await;
+        assert_eq!(o.doc, Some(format!("{}: unread", newest.0)));
+        assert!(w.ts.texts.borrow().is_empty());
+        assert_eq!(
+            w.ts.state.borrow().filing(&newest.0).unwrap().read_state,
+            "read"
+        );
+        assert_eq!(
+            w.alerts(),
+            vec![(format!("track-unread:{}", newest.0), "warn".to_string())]
+        );
     }
 
     #[tokio::test]
@@ -835,7 +995,13 @@ mod tests {
             w.run("2026-12-11T15:15:00Z", &list, &e).await.ticker,
             "NVDA"
         );
-        assert_eq!(sent(&e), [NVDA_URL, NT_URL, SPCX_URL, NVDA_URL]);
+        // One submissions request a message (each also read one document).
+        let subs: Vec<String> = sent(&e)
+            .into_iter()
+            .filter(|u| u.contains("/submissions/"))
+            .collect();
+        assert_eq!(subs, [NVDA_URL, SPCX_URL, NVDA_URL]);
+        assert_eq!(sent(&e).len(), 6);
         // A ticker no longer on the list leaves the marks.
         let c: Checked =
             serde_json::from_str(w.es.kv.borrow().get(super::super::KV_CHECKED).unwrap()).unwrap();
@@ -889,7 +1055,7 @@ mod tests {
         // The notice's document fails on the first two checks.
         let bad = [(NVDA_URL, 200, NVDA), (NT_URL, 500, "oops")];
         let o = w.run(NOW, &nvda(), &edgar(&bad)).await;
-        assert_eq!(o.notice, Some(format!("{NT}: retry")));
+        assert_eq!(o.doc, Some(format!("{NT}: retry")));
         assert_eq!(o.errors.len(), 1);
         let d = w.deadline("10-Q", "2026-10-25").unwrap();
         assert_eq!((d.extended_due, d.notice_accession), (None, None));
@@ -901,7 +1067,7 @@ mod tests {
         w.run("2026-12-11T15:15:00Z", &nvda(), &edgar(&bad)).await;
         let good = [(NVDA_URL, 200, NVDA), (NT_URL, 200, NT_NVDA)];
         let o = w.run("2026-12-11T15:30:00Z", &nvda(), &edgar(&good)).await;
-        assert_eq!(o.notice, Some(format!("{NT}: read")));
+        assert_eq!(o.doc, Some(format!("{NT}: read")));
         assert_eq!(o.deadlines, 1);
         let d = w.deadline("10-Q", "2026-10-25").unwrap();
         assert_eq!(d.due_date, "2026-12-04");
@@ -925,15 +1091,19 @@ mod tests {
         assert_eq!(
             w.alerts(),
             vec![(
-                "track-notice-failed:NVDA:2026-12-11".to_string(),
+                "track-read-failed:NVDA:2026-12-11".to_string(),
                 "error".to_string()
             )]
         );
-        // Not tried again.
+        // Not tried again: the next check goes on to an 8-K.
         let e = edgar(&bad);
         let o = w.run("2026-12-11T15:45:00Z", &nvda(), &e).await;
-        assert_eq!(o.notice, None);
-        assert_eq!(sent(&e), [NVDA_URL]);
+        assert!(o
+            .doc
+            .as_deref()
+            .is_some_and(|d| !d.starts_with(NT) && d.ends_with(": read")));
+        assert_eq!(sent(&e).len(), 2);
+        assert!(!sent(&e).contains(&NT_URL.to_string()));
         assert!(w.ts.state.borrow().notices.is_empty());
     }
 
@@ -957,14 +1127,14 @@ mod tests {
         // No fourth read; the notice is given up with one alert, and the
         // rest of the check still runs (the missing deadline row is back).
         assert_eq!(sent(&e), [NVDA_URL]);
-        assert_eq!(o.notice, Some(format!("{NT}: failed")));
+        assert_eq!(o.doc, Some(format!("{NT}: failed")));
         let nt = w.ts.state.borrow().filing(NT).cloned().unwrap();
         assert_eq!((nt.read_state.as_str(), nt.attempts), ("failed", 3));
         assert!(w.deadline("10-K", "2027-01-31").is_some());
         assert_eq!(
             w.alerts(),
             vec![(
-                "track-notice-failed:NVDA:2026-12-11".to_string(),
+                "track-read-failed:NVDA:2026-12-11".to_string(),
                 "error".to_string()
             )]
         );
@@ -982,7 +1152,7 @@ mod tests {
         ] {
             let o = w.run(at, &nvda(), &edgar(&refused)).await;
             assert!(o.throttled);
-            assert_eq!(o.notice, Some(format!("{NT}: retry")));
+            assert_eq!(o.doc, Some(format!("{NT}: retry")));
         }
         let nt = w.ts.state.borrow().filing(NT).cloned().unwrap();
         assert_eq!((nt.read_state.as_str(), nt.attempts), ("pending", 0));
@@ -993,7 +1163,7 @@ mod tests {
         // Once EDGAR answers, it is read.
         let good = [(NVDA_URL, 200, NVDA), (NT_URL, 200, NT_NVDA)];
         let o = w.run("2026-12-11T16:00:00Z", &nvda(), &edgar(&good)).await;
-        assert_eq!(o.notice, Some(format!("{NT}: read")));
+        assert_eq!(o.doc, Some(format!("{NT}: read")));
     }
 
     #[tokio::test]
@@ -1004,7 +1174,7 @@ mod tests {
             (NT_URL, 200, "<p>Please see the attached.</p>"),
         ]);
         let o = w.run(NOW, &nvda(), &e).await;
-        assert_eq!(o.notice, Some(format!("{NT}: unread")));
+        assert_eq!(o.doc, Some(format!("{NT}: unread")));
         let st = w.ts.state.borrow().clone();
         assert_eq!(st.filing(NT).unwrap().read_state, "read");
         assert_eq!(
@@ -1023,7 +1193,7 @@ mod tests {
         );
         assert_eq!(
             w.alerts(),
-            vec![(format!("track-notice-unread:{NT}"), "warn".to_string())]
+            vec![(format!("track-unread:{NT}"), "warn".to_string())]
         );
     }
 

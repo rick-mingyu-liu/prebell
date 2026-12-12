@@ -1,6 +1,8 @@
-//! Persistence for Rick's watchlist: the three tables of
+//! Persistence for Rick's watchlist: the tables of
 //! `migrations/0010_tracked.sql`, column for column. A check reads the whole
-//! (small) state once and writes its changes as one batch. The generator
+//! (small) state once and writes its changes as one batch. An 8-K's text
+//! (`tracked_texts`) is only ever written: the check has no use for it, so
+//! it is not part of the state it reads. The generator
 //! implements this on D1; `MemTrackStore` serves tests.
 
 use std::cell::{Cell, RefCell};
@@ -39,6 +41,15 @@ pub struct NoticeRow {
     pub change_expected: Option<bool>,
     pub reason: Option<String>,
     pub reason_cut: bool,
+}
+
+/// `tracked_texts` row: an 8-K's item text, word for word.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TextRow {
+    pub accession: String,
+    pub ticker: String,
+    pub body: String,
+    pub body_cut: bool,
 }
 
 /// `tracked_deadlines` row.
@@ -111,6 +122,7 @@ impl TrackState {
 pub struct TrackWrite {
     pub filings: Vec<FilingRow>,
     pub notices: Vec<NoticeRow>,
+    pub texts: Vec<TextRow>,
     pub drop_deadlines: Vec<(String, String, String)>,
     pub deadlines: Vec<DeadlineRow>,
 }
@@ -119,6 +131,7 @@ impl TrackWrite {
     pub fn is_empty(&self) -> bool {
         self.filings.is_empty()
             && self.notices.is_empty()
+            && self.texts.is_empty()
             && self.drop_deadlines.is_empty()
             && self.deadlines.is_empty()
     }
@@ -126,7 +139,8 @@ impl TrackWrite {
 
 #[async_trait(?Send)]
 pub trait TrackStore {
-    /// Every row of the three tables (D1: one batch of three reads).
+    /// Every row of the three tables a check reads (D1: one batch of three
+    /// reads).
     async fn track_state(&self) -> Result<TrackState, String>;
     /// Deletes and upserts, as one batch (D1: one transaction).
     async fn track_write(&self, w: &TrackWrite) -> Result<(), String>;
@@ -136,6 +150,8 @@ pub trait TrackStore {
 #[derive(Default)]
 pub struct MemTrackStore {
     pub state: RefCell<TrackState>,
+    /// `tracked_texts`, which the state does not carry.
+    pub texts: RefCell<Vec<TextRow>>,
     /// Calls made (each one D1 query or batch in the generator).
     pub calls: Cell<usize>,
     /// When set, every call fails with this message (a missing table).
@@ -164,6 +180,10 @@ impl TrackStore for MemTrackStore {
             return Err(e.clone());
         }
         self.state.borrow_mut().apply(w);
+        let mut texts = self.texts.borrow_mut();
+        for r in &w.texts {
+            upsert(&mut texts, r, |x| x.accession == r.accession);
+        }
         Ok(())
     }
 }

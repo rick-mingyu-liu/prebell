@@ -45,6 +45,17 @@ CREATE TABLE tracked_notices (
 );
 CREATE INDEX idx_tracked_notices_ticker ON tracked_notices(ticker);
 
+-- An 8-K's own words: its item sections, from the first "Item N.NN" heading to the signature, without the
+-- exhibit list. Plain text, one paragraph a line. Only 8-Ks filed in the 120 days before they were first seen
+-- have a row.
+CREATE TABLE tracked_texts (
+  accession TEXT PRIMARY KEY,
+  ticker TEXT NOT NULL,
+  body TEXT NOT NULL,
+  -- 1 when the item text ran past the cap and was cut at a line end.
+  body_cut INTEGER NOT NULL DEFAULT 0 CHECK (body_cut IN (0, 1))
+);
+
 -- When each quarterly and annual report is due under the SEC's form instructions, and how it was met. A rule,
 -- never a company's own announcement.
 CREATE TABLE tracked_deadlines (

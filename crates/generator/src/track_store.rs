@@ -1,6 +1,6 @@
 //! `TrackStore` on D1. Column names follow `migrations/0010_tracked.sql`.
-//! The state is one batch of three reads and a write is one batch (one
-//! transaction). Read failures are returned as `Err`, never as no rows.
+//! The state is one batch of three reads (`tracked_texts` is written, never
+//! read here) and a write is one batch (one transaction). Read failures are returned as `Err`, never as no rows.
 
 use async_trait::async_trait;
 use prebell_core::track::store::{
@@ -65,6 +65,7 @@ const FILING_COLS: &str = "accession, ticker, cik, form, items, filing_date, acc
      index_url, doc_url, read_state, attempts, first_seen_at";
 const NOTICE_COLS: &str = "accession, ticker, late_form, period_end, seeks_extension, \
      change_expected, reason, reason_cut";
+const TEXT_COLS: &str = "accession, ticker, body, body_cut";
 const DEADLINE_COLS: &str = "ticker, form, period_end, due_date, rule_days, filer, extended_due, \
      notice_accession, filed_accession, filed_date, updated_at";
 
@@ -205,6 +206,18 @@ impl TrackStore for D1Store {
                 ],
             )?;
         }
+        let sql = upsert("tracked_texts", TEXT_COLS, &["accession"]);
+        for t in &w.texts {
+            add(
+                &sql,
+                &[
+                    s(&t.accession),
+                    s(&t.ticker),
+                    s(&t.body),
+                    int(i64::from(t.body_cut)),
+                ],
+            )?;
+        }
         // Deletes before upserts, as `TrackState::apply` does.
         for (ticker, form, period_end) in &w.drop_deadlines {
             add(
@@ -268,6 +281,7 @@ mod tests {
         for (table, cols) in [
             ("tracked_filings", FILING_COLS),
             ("tracked_notices", NOTICE_COLS),
+            ("tracked_texts", TEXT_COLS),
             ("tracked_deadlines", DEADLINE_COLS),
         ] {
             let body = SQL

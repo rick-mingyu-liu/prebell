@@ -141,6 +141,8 @@ export interface TrackedFiling {
   indexUrl: string | null;
   /** Set for a late-filing notice once read. */
   notice: TrackedNotice | null;
+  /** An 8-K's item text, the company's own words, lines separated by "\n". Plain text. Null when not read. */
+  text: { body: string; cut: boolean } | null;
   /** The deadline row this filing met (a 10-Q or 10-K) or covers (a late-filing notice). */
   deadline: TrackedDeadline | null;
   /** PreBell's earnings check for this accession, when one is published in the page's language. */
@@ -267,6 +269,8 @@ interface FilingRow {
   change_expected: unknown;
   reason: unknown;
   reason_cut: unknown;
+  body: unknown;
+  body_cut: unknown;
 }
 
 export function toFiling(r: FilingRow, deadlines: TrackedDeadline[]): TrackedFiling | null {
@@ -276,6 +280,7 @@ export function toFiling(r: FilingRow, deadlines: TrackedDeadline[]): TrackedFil
   const acceptedAt = instant(r.accepted_at);
   if (!accession || !ticker || !form || !acceptedAt) return null;
   const slug = str(r.post_slug);
+  const body = str(r.body);
   const notice: TrackedNotice | null = str(r.n_accession)
     ? {
         lateForm: str(r.late_form),
@@ -296,6 +301,7 @@ export function toFiling(r: FilingRow, deadlines: TrackedDeadline[]): TrackedFil
     period: date(r.period),
     indexUrl: secUrl(r.index_url),
     notice,
+    text: body ? { body, cut: r.body_cut === 1 } : null,
     deadline:
       deadlines.find((d) => d.filedAccession === accession) ??
       (NOTICE_FORMS.includes(form) ? (deadlines.find((d) => d.noticeAccession === accession) ?? null) : null),
@@ -349,8 +355,8 @@ const POST_FOR_ACCESSION = `(SELECT MIN(p.slug) FROM earnings_filings ef
 
 /**
  * The latest 40 filings by acceptance, plus any late-filing notice accepted since `noticesSince` (for the
- * companies' flags; older than the 40 only when a company files a great deal), each with its notice and its
- * earnings check: one read. `+ticker` keeps SQLite off the ticker index, so both parts walk the acceptance index
+ * companies' flags; older than the 40 only when a company files a great deal), each with its notice, its 8-K
+ * text and its earnings check: one read. `+ticker` keeps SQLite off the ticker index, so both parts walk the acceptance index
  * (newest first, stopping at 40) instead of reading every tracked filing and sorting.
  */
 async function readFilings(db: D1Like, lang: Lang, noticesSince: string): Promise<FilingRow[]> {
@@ -360,7 +366,7 @@ async function readFilings(db: D1Like, lang: Lang, noticesSince: string): Promis
       `SELECT f.accession, f.ticker, f.form, f.items, f.filing_date, f.accepted_at, f.period, f.index_url,
          ${POST_FOR_ACCESSION} AS post_slug,
          n.accession AS n_accession, n.late_form, n.period_end, n.seeks_extension, n.change_expected, n.reason,
-         n.reason_cut
+         n.reason_cut, x.body, x.body_cut
        FROM (
          SELECT accession FROM (
            SELECT accession FROM tracked_filings WHERE +ticker IN (${tickers})
@@ -371,6 +377,7 @@ async function readFilings(db: D1Like, lang: Lang, noticesSince: string): Promis
        ) k
        CROSS JOIN tracked_filings f ON f.accession = k.accession
        LEFT JOIN tracked_notices n ON n.accession = f.accession
+       LEFT JOIN tracked_texts x ON x.accession = f.accession
        ORDER BY f.accepted_at DESC, f.accession DESC`,
     )
     .bind(lang, ...TRACKED_TICKERS, noticesSince, ...TRACKED_TICKERS)
