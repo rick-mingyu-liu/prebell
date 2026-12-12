@@ -401,62 +401,65 @@ pub async fn check_tick(
         .max_by(|a, b| a.accepted_at.cmp(&b.accepted_at))
         .cloned();
     if let Some(mut f) = pending {
-        // This read's attempt is written first, so a read killed for CPU
-        // still counts toward `MAX_READ_ATTEMPTS`.
-        f.attempts += 1;
-        set_filing(&mut w, &f);
-        ts.track_write(&w).await?;
-        w = TrackWrite::default();
-        let url = f.doc_url.clone().unwrap_or_default();
-        match src.notice_text(&url).await {
-            Ok(text) => {
-                let n = notice::read(&text);
-                f.read_state = "read".into();
-                if n.is_empty() {
-                    out.notice = Some(format!("{}: unread", f.accession));
-                    let key = format!("track-notice-unread:{}", f.accession);
-                    if !store.has_alert(&key).await? {
-                        let msg = format!(
-                            "Watchlist: the {} that {} filed on {} is not in a shape the reader knows; the page shows it without its period or reason",
-                            f.form, f.ticker, f.filing_date
-                        );
-                        store.add_alert(&key, "warn", &msg).await?;
+        if f.attempts >= MAX_READ_ATTEMPTS {
+            // Every earlier read began and none finished (the invocation
+            // was killed, for CPU or a crash): no further read, so the rest
+            // of this check is not lost to it again.
+            out.errors.push(format!(
+                "{}: notice {}: {} reads began and none finished",
+                f.ticker, f.accession, f.attempts
+            ));
+            give_up(now, &mut f, "none of its reads finished", store, &mut out).await?;
+        } else {
+            // This read's attempt is written first, so a read killed for
+            // CPU still counts toward `MAX_READ_ATTEMPTS`.
+            f.attempts += 1;
+            set_filing(&mut w, &f);
+            ts.track_write(&w).await?;
+            w = TrackWrite::default();
+            let url = f.doc_url.clone().unwrap_or_default();
+            match src.notice_text(&url).await {
+                Ok(text) => {
+                    let n = notice::read(&text);
+                    f.read_state = "read".into();
+                    if n.is_empty() {
+                        out.notice = Some(format!("{}: unread", f.accession));
+                        let key = format!("track-notice-unread:{}", f.accession);
+                        if !store.has_alert(&key).await? {
+                            let msg = format!(
+                                "Watchlist: the {} that {} filed on {} is not in a shape the reader knows; the page shows it without its period or reason",
+                                f.form, f.ticker, f.filing_date
+                            );
+                            store.add_alert(&key, "warn", &msg).await?;
+                        }
+                    } else {
+                        out.notice = Some(format!("{}: read", f.accession));
                     }
-                } else {
-                    out.notice = Some(format!("{}: read", f.accession));
+                    w.notices.push(NoticeRow {
+                        accession: f.accession.clone(),
+                        ticker: f.ticker.clone(),
+                        late_form: notice::late_form(&f.form).map(String::from),
+                        period_end: n.period_end.map(ymd),
+                        seeks_extension: n.seeks_extension,
+                        change_expected: n.change_expected,
+                        reason: n.reason,
+                        reason_cut: n.reason_cut,
+                    });
                 }
-                w.notices.push(NoticeRow {
-                    accession: f.accession.clone(),
-                    ticker: f.ticker.clone(),
-                    late_form: notice::late_form(&f.form).map(String::from),
-                    period_end: n.period_end.map(ymd),
-                    seeks_extension: n.seeks_extension,
-                    change_expected: n.change_expected,
-                    reason: n.reason,
-                    reason_cut: n.reason_cut,
-                });
-            }
-            Err(e) => {
-                out.throttled = matches!(e, ProviderError::Http(403 | 429));
-                out.errors
-                    .push(format!("{}: notice {}: {e}", f.ticker, f.accession));
-                if f.attempts >= MAX_READ_ATTEMPTS {
-                    f.read_state = "failed".into();
-                    out.notice = Some(format!("{}: failed", f.accession));
-                    let msg = format!(
-                        "Watchlist: gave up reading the {} that {} filed on {} after {} tries: {e}",
-                        f.form, f.ticker, f.filing_date, f.attempts
-                    );
-                    alert_once_today(
-                        now,
-                        &format!("track-notice-failed:{}", f.ticker),
-                        "error",
-                        &msg,
-                        store,
-                    )
-                    .await?;
-                } else {
-                    out.notice = Some(format!("{}: retry", f.accession));
+                Err(e) => {
+                    out.errors
+                        .push(format!("{}: notice {}: {e}", f.ticker, f.accession));
+                    if matches!(e, ProviderError::Http(403 | 429)) {
+                        // EDGAR refusing requests says nothing about this
+                        // document: the try is not counted.
+                        out.throttled = true;
+                        f.attempts -= 1;
+                        out.notice = Some(format!("{}: retry", f.accession));
+                    } else if f.attempts >= MAX_READ_ATTEMPTS {
+                        give_up(now, &mut f, &e.to_string(), store, &mut out).await?;
+                    } else {
+                        out.notice = Some(format!("{}: retry", f.accession));
+                    }
                 }
             }
         }
@@ -490,6 +493,31 @@ pub async fn check_tick(
         ts.track_write(&w).await?;
     }
     Ok(out)
+}
+
+/// Marks a notice as given up, with one alert a day per company.
+async fn give_up(
+    now: DateTime<Utc>,
+    f: &mut FilingRow,
+    why: &str,
+    store: &dyn Store,
+    out: &mut CheckOutcome,
+) -> Result<(), String> {
+    f.read_state = "failed".into();
+    out.notice = Some(format!("{}: failed", f.accession));
+    let msg = format!(
+        "Watchlist: gave up reading the {} that {} filed on {} after {} tries: {why}",
+        f.form, f.ticker, f.filing_date, f.attempts
+    );
+    alert_once_today(
+        now,
+        &format!("track-notice-failed:{}", f.ticker),
+        "error",
+        &msg,
+        store,
+    )
+    .await?;
+    Ok(())
 }
 
 fn set_filing(w: &mut TrackWrite, f: &FilingRow) {
@@ -907,6 +935,65 @@ mod tests {
         assert_eq!(o.notice, None);
         assert_eq!(sent(&e), [NVDA_URL]);
         assert!(w.ts.state.borrow().notices.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_notice_whose_reads_were_all_killed_is_given_up_without_another_read() {
+        let w = world();
+        let routes = [(NVDA_URL, 200, NVDA), (NT_URL, 200, NT_NVDA)];
+        w.run(NOW, &nvda(), &edgar(&routes)).await;
+        // As three killed invocations leave it: three attempts written,
+        // nothing read, and the deadline row never given its extension.
+        {
+            let mut st = w.ts.state.borrow_mut();
+            let f = st.filings.iter_mut().find(|f| f.accession == NT).unwrap();
+            f.read_state = "pending".into();
+            f.attempts = 3;
+            st.notices.clear();
+            st.deadlines.retain(|d| d.period_end != "2027-01-31");
+        }
+        let e = edgar(&routes);
+        let o = w.run("2026-12-11T15:15:00Z", &nvda(), &e).await;
+        // No fourth read; the notice is given up with one alert, and the
+        // rest of the check still runs (the missing deadline row is back).
+        assert_eq!(sent(&e), [NVDA_URL]);
+        assert_eq!(o.notice, Some(format!("{NT}: failed")));
+        let nt = w.ts.state.borrow().filing(NT).cloned().unwrap();
+        assert_eq!((nt.read_state.as_str(), nt.attempts), ("failed", 3));
+        assert!(w.deadline("10-K", "2027-01-31").is_some());
+        assert_eq!(
+            w.alerts(),
+            vec![(
+                "track-notice-failed:NVDA:2026-12-11".to_string(),
+                "error".to_string()
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn sec_refusing_a_notice_does_not_count_as_a_try() {
+        let w = world();
+        let refused = [(NVDA_URL, 200, NVDA), (NT_URL, 429, "slow down")];
+        for at in [
+            NOW,
+            "2026-12-11T15:15:00Z",
+            "2026-12-11T15:30:00Z",
+            "2026-12-11T15:45:00Z",
+        ] {
+            let o = w.run(at, &nvda(), &edgar(&refused)).await;
+            assert!(o.throttled);
+            assert_eq!(o.notice, Some(format!("{NT}: retry")));
+        }
+        let nt = w.ts.state.borrow().filing(NT).cloned().unwrap();
+        assert_eq!((nt.read_state.as_str(), nt.attempts), ("pending", 0));
+        assert_eq!(
+            w.alerts(),
+            vec![("sec-throttled:2026-12-11".to_string(), "error".to_string())]
+        );
+        // Once EDGAR answers, it is read.
+        let good = [(NVDA_URL, 200, NVDA), (NT_URL, 200, NT_NVDA)];
+        let o = w.run("2026-12-11T16:00:00Z", &nvda(), &edgar(&good)).await;
+        assert_eq!(o.notice, Some(format!("{NT}: read")));
     }
 
     #[tokio::test]

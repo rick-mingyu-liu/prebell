@@ -226,7 +226,9 @@ with their earnings dates, and "No filings tracked yet."
 - Before migration 0010 the check marks the company checked and says so in its log line, with no
   alert. A 403/429 from EDGAR raises the shared `sec-throttled` alert once a day.
 - A notice that cannot be fetched after 3 tries is marked `failed` with one `track-notice-failed`
-  alert; its row still shows, from the form code alone. A notice that is fetched but whose shape the
+  alert; its row still shows, from the form code alone. A try is counted before the read, so a
+  read that is killed counts; after 3 such tries no further read is made. A 403/429 from EDGAR is
+  not counted as a try. A notice that is fetched but whose shape the
   reader does not know is `read` with NULL columns and one `track-notice-unread` warning.
 
 ## 7. Not in this part
