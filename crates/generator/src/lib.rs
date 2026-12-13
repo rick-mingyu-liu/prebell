@@ -25,7 +25,7 @@ use prebell_core::events::watch::StoreWatch;
 use prebell_core::insight::step::{self as insight_step, Tick};
 use prebell_core::ipo;
 use prebell_core::ipo::store::IpoStore;
-use prebell_core::jobs::{redact, run_job, InsightError, JobRunner};
+use prebell_core::jobs::{redact, run_job, track_summary_after_check, InsightError, JobRunner};
 use prebell_core::llm::{api_key_var, llm_from_env, unknown_provider};
 use prebell_core::providers::CountingHttp;
 use prebell_core::providers::LlmProvider;
@@ -182,6 +182,49 @@ impl Runner<'_> {
             secrets.extend_from_slice(other_secrets);
             redact(&e.to_string(), &secrets)
         })
+    }
+
+    /// The writer and judge of a model step (`cfg`'s providers and models,
+    /// effort low) and their keys, for redaction. `Ok(Err(var))` when a key
+    /// is not set: the step skips, never falling back to another provider.
+    #[allow(clippy::type_complexity)]
+    fn models(
+        &self,
+        cfg: &insight_step::Config,
+    ) -> std::result::Result<
+        std::result::Result<
+            (Box<dyn LlmProvider>, Box<dyn LlmProvider>, [String; 2]),
+            &'static str,
+        >,
+        InsightError,
+    > {
+        let env = self.env;
+        let key = |provider: &str| -> (&'static str, String) {
+            let var = api_key_var(provider).unwrap_or("ANTHROPIC_API_KEY");
+            let v = env.secret(var).map(|v| v.to_string()).unwrap_or_default();
+            (var, v)
+        };
+        let (writer_var, writer_key) = key(cfg.writer);
+        let (judge_var, judge_key) = key(cfg.judge);
+        for (var, k) in [(writer_var, &writer_key), (judge_var, &judge_key)] {
+            if k.is_empty() {
+                return Ok(Err(var));
+            }
+        }
+        let build = |provider: &str, model: &str, k: String| {
+            llm_from_env(
+                provider,
+                self.http.clone(),
+                k,
+                Some(model.to_string()),
+                Some(insight_step::EFFORT.to_string()),
+                |m| console_warn!("{m}"),
+            )
+            .map_err(|e| InsightError::Config(redact(&e.to_string(), &[&writer_key, &judge_key])))
+        };
+        let writer = build(cfg.writer, cfg.writer_model, writer_key.clone())?;
+        let judge = build(cfg.judge, cfg.judge_model, judge_key.clone())?;
+        Ok(Ok((writer, judge, [writer_key, judge_key])))
     }
 
     /// EDGAR as `SEC_CONTACT`; SEC blocks anonymous clients, so the
@@ -524,7 +567,17 @@ impl JobRunner for Runner<'_> {
                         for e in &o.errors {
                             console_warn!("track check: {e}");
                         }
-                        Ok((format!("{o:?}"), false))
+                        // Watchlist summaries, only while TRACK_SUMMARY_MODE
+                        // is shadow (off: nothing is read or queued).
+                        let read = o.doc.as_deref().is_some_and(|d| d.ends_with(": read"));
+                        let line = format!("{o:?}");
+                        Ok((
+                            match track_summary_after_check(t, self, store, store, read).await {
+                                Some(note) => format!("{line}; {note}"),
+                                None => line,
+                            },
+                            false,
+                        ))
                     }
                     // Before migration 0010: no alert, marked for 15 minutes.
                     Err(e) if track::missing_table(&e) => {
@@ -608,34 +661,15 @@ impl JobRunner for Runner<'_> {
             text(env, "INSIGHT_MONTHLY_CALLS").as_deref(),
         )
         .map_err(InsightError::Config)?;
-        let key = |provider: &str| -> (&'static str, String) {
-            let var = api_key_var(provider).unwrap_or("ANTHROPIC_API_KEY");
-            let v = env.secret(var).map(|v| v.to_string()).unwrap_or_default();
-            (var, v)
-        };
-        let (writer_var, writer_key) = key(cfg.writer);
-        let (judge_var, judge_key) = key(cfg.judge);
-        for (var, k) in [(writer_var, &writer_key), (judge_var, &judge_key)] {
-            if k.is_empty() {
+        let (writer, judge, keys) = match self.models(&cfg)? {
+            Ok(m) => m,
+            Err(var) => {
                 return Ok(Tick {
                     line: format!("insight: secret {var} is not set; skipped"),
                     follow_up: false,
-                });
+                })
             }
-        }
-        let build = |provider: &str, model: &str, k: String| {
-            llm_from_env(
-                provider,
-                self.http.clone(),
-                k,
-                Some(model.to_string()),
-                Some(insight_step::EFFORT.to_string()),
-                |m| console_warn!("{m}"),
-            )
-            .map_err(|e| InsightError::Config(redact(&e.to_string(), &[&writer_key, &judge_key])))
         };
-        let writer = build(cfg.writer, cfg.writer_model, writer_key.clone())?;
-        let judge = build(cfg.judge, cfg.judge_model, judge_key.clone())?;
         // A cron sweep (it carries the firing time) leaves a record another
         // message touched within the lease to that message.
         insight_step::insight_tick(
@@ -647,7 +681,7 @@ impl JobRunner for Runner<'_> {
             self.fired.is_some(),
         )
         .await
-        .map_err(|e| InsightError::Failed(redact(&e, &[&writer_key, &judge_key])))
+        .map_err(|e| InsightError::Failed(redact(&e, &[&keys[0], &keys[1]])))
     }
 
     async fn queue_insight(&self) -> std::result::Result<(), String> {
@@ -657,6 +691,54 @@ impl JobRunner for Runner<'_> {
             .map_err(|e| e.to_string())?
             .send(Job {
                 job: "insight".into(),
+                at: None,
+            })
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    fn track_summary_mode(&self) -> Option<String> {
+        text(self.env, "TRACK_SUMMARY_MODE")
+    }
+
+    /// One watchlist summary, as the insight step builds its models: own
+    /// settings and key, a missing key skips before anything is read.
+    async fn track_summary(&self) -> std::result::Result<Tick, InsightError> {
+        let env = self.env;
+        let cfg = track::summary::config(
+            text(env, "TRACK_SUMMARY_WRITER_PROVIDER").as_deref(),
+            text(env, "TRACK_SUMMARY_JUDGE_PROVIDER").as_deref(),
+            text(env, "TRACK_SUMMARY_MONTHLY_CALLS").as_deref(),
+        )
+        .map_err(InsightError::Config)?;
+        let (writer, judge, keys) = match self.models(&cfg)? {
+            Ok(m) => m,
+            Err(var) => {
+                return Ok(Tick {
+                    line: format!("track:summary: secret {var} is not set; skipped"),
+                    follow_up: false,
+                })
+            }
+        };
+        track::summary::summary_tick(
+            now(env),
+            self.store,
+            self.store,
+            writer.as_ref(),
+            judge.as_ref(),
+            &cfg,
+        )
+        .await
+        .map_err(|e| InsightError::Failed(redact(&e, &[&keys[0], &keys[1]])))
+    }
+
+    async fn queue_track_summary(&self) -> std::result::Result<(), String> {
+        self.store.insight_op();
+        self.env
+            .queue(queue_for("track:summary"))
+            .map_err(|e| e.to_string())?
+            .send(Job {
+                job: "track:summary".into(),
                 at: None,
             })
             .await
@@ -701,7 +783,7 @@ async fn queue(batch: MessageBatch<Job>, env: Env, _ctx: Context) -> Result<()> 
         // the Free plan's 50 like its fetch.
         let insight = store.reset_insight_ops();
         // Every other job's line stays as it was.
-        if job == "insight" {
+        if job == "insight" || job == "track:summary" {
             console_log!(
                 "subrequests={} d1={d1} insight_ops={insight} job={job}",
                 http.count()

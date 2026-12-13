@@ -8,10 +8,12 @@ use chrono::{DateTime, Utc};
 
 use crate::clock::et;
 use crate::cover::card::wants_card;
+use crate::earnings::store::EarningsStore;
 use crate::insight::step::{self, Mode, Tick};
 use crate::run::TickOutcome;
 use crate::schedule::{ContentJob, EarningsStep, JobKind};
 use crate::store::Store;
+use crate::track::summary;
 
 /// What the Worker supplies to run a job.
 #[async_trait(?Send)]
@@ -36,6 +38,14 @@ pub trait JobRunner {
     async fn insight(&self) -> Result<Tick, InsightError>;
     /// Sends an `insight` message now.
     async fn queue_insight(&self) -> Result<(), String>;
+    /// The raw `TRACK_SUMMARY_MODE` setting (`None` when unset). No I/O:
+    /// with the mode off nothing else of the summary step runs.
+    fn track_summary_mode(&self) -> Option<String>;
+    /// One `track:summary` message in shadow mode
+    /// (`track::summary::summary_tick`).
+    async fn track_summary(&self) -> Result<Tick, InsightError>;
+    /// Sends a `track:summary` message now.
+    async fn queue_track_summary(&self) -> Result<(), String>;
 }
 
 /// Why an `insight` message did nothing.
@@ -104,6 +114,67 @@ async fn insight_job(
     }
 }
 
+/// One `track:summary` message: nothing at all while the mode is off. A
+/// message that finished a filing while another waits queues one more and
+/// marks it (kv `track_summary_queued`).
+async fn track_summary_job(
+    now: DateTime<Utc>,
+    job: &str,
+    store: &dyn Store,
+    runner: &dyn JobRunner,
+) -> Result<String, String> {
+    match summary::mode(runner.track_summary_mode().as_deref()) {
+        Ok(Mode::Off) => Ok(format!("job {job}: TRACK_SUMMARY_MODE is off; skipped")),
+        Err(e) => Err(config_error(now, "track-summary", &e, store).await),
+        Ok(Mode::Shadow) => match runner.track_summary().await {
+            Ok(t) if t.follow_up => Ok(format!(
+                "job {job}: {}; {}",
+                t.line,
+                queue_summary(now, runner, store).await
+            )),
+            Ok(t) => Ok(format!("job {job}: {}", t.line)),
+            Err(InsightError::Config(e)) => {
+                Err(config_error(now, "track-summary", &e, store).await)
+            }
+            Err(InsightError::Failed(e)) => Err(format!("job {job}: {e}")),
+        },
+    }
+}
+
+/// Sends a `track:summary` message and marks when; the log note.
+async fn queue_summary(now: DateTime<Utc>, runner: &dyn JobRunner, store: &dyn Store) -> String {
+    if let Err(e) = runner.queue_track_summary().await {
+        return format!("track:summary queue failed: {e}");
+    }
+    let at = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    match store.kv_set(summary::KV_QUEUED, &at, &at).await {
+        Ok(()) => "track:summary queued".into(),
+        Err(e) => format!("track:summary queued; mark failed: {e}"),
+    }
+}
+
+/// After a `track:check` that ran (`read_doc`: it read a document), the
+/// note for its log line: a `track:summary` message queued in shadow mode
+/// when `summary::queue_due`. Off is `None`, with no read and no send; a bad
+/// mode is alerted once a day (`config:track-summary`) and sends nothing.
+pub async fn track_summary_after_check(
+    now: DateTime<Utc>,
+    runner: &dyn JobRunner,
+    store: &dyn Store,
+    es: &dyn EarningsStore,
+    read_doc: bool,
+) -> Option<String> {
+    match summary::mode(runner.track_summary_mode().as_deref()) {
+        Ok(Mode::Off) => None,
+        Err(e) => Some(config_error(now, "track-summary", &e, store).await),
+        Ok(Mode::Shadow) => Some(match summary::queue_due(read_doc, es, now).await {
+            Ok(true) => queue_summary(now, runner, store).await,
+            Ok(false) => "track:summary queued within the hour; not queued".into(),
+            Err(e) => format!("track:summary: {e}"),
+        }),
+    }
+}
+
 /// Alert text is at most this many characters.
 const MAX_ALERT_CHARS: usize = 300;
 
@@ -158,6 +229,7 @@ pub async fn run_job(
             .map(|line| format!("job {job}: {line}"))
             .map_err(|e| format!("job {job}: {e}")),
         Some(JobKind::Insight) => insight_job(now, job, store, runner).await,
+        Some(JobKind::TrackSummary) => track_summary_job(now, job, store, runner).await,
         None => Err(format!("job {job}: unknown job, dropped")),
     }
 }
@@ -226,6 +298,11 @@ mod tests {
         static MODE: RefCell<Option<String>> = const { RefCell::new(None) };
         static INSIGHT: RefCell<Option<Result<Tick, InsightError>>> = const { RefCell::new(None) };
         static QUEUED_INSIGHT: RefCell<usize> = const { RefCell::new(0) };
+        /// `TRACK_SUMMARY_MODE`, what the next `track_summary` returns
+        /// (`None`: it must not run), and the `track:summary` messages sent.
+        static SUMMARY_MODE: RefCell<Option<String>> = const { RefCell::new(None) };
+        static SUMMARY: RefCell<Option<Result<Tick, InsightError>>> = const { RefCell::new(None) };
+        static QUEUED_SUMMARY: RefCell<usize> = const { RefCell::new(0) };
     }
     #[async_trait(?Send)]
     impl JobRunner for FakeRunner {
@@ -266,6 +343,158 @@ mod tests {
             QUEUED_INSIGHT.with(|q| *q.borrow_mut() += 1);
             Ok(())
         }
+        fn track_summary_mode(&self) -> Option<String> {
+            SUMMARY_MODE.with(|m| m.borrow().clone())
+        }
+        async fn track_summary(&self) -> Result<Tick, InsightError> {
+            SUMMARY
+                .with(|i| i.borrow().clone())
+                .expect("the summary step must not run")
+        }
+        async fn queue_track_summary(&self) -> Result<(), String> {
+            QUEUED_SUMMARY.with(|q| *q.borrow_mut() += 1);
+            Ok(())
+        }
+    }
+    fn set_summary(mode: Option<&str>, tick: Option<Result<Tick, InsightError>>) {
+        SUMMARY_MODE.with(|x| *x.borrow_mut() = mode.map(String::from));
+        SUMMARY.with(|x| *x.borrow_mut() = tick);
+        QUEUED_SUMMARY.with(|q| *q.borrow_mut() = 0);
+    }
+    fn queued_summary() -> usize {
+        QUEUED_SUMMARY.with(|q| *q.borrow())
+    }
+    fn es(base: &std::rc::Rc<MemStore>) -> crate::earnings::store::MemEarningsStore {
+        crate::earnings::store::MemEarningsStore::new(base.clone())
+    }
+
+    /// `TRACK_SUMMARY_MODE` unset (as shipped) or `off`: a `track:summary`
+    /// message runs nothing and reads nothing, and a check queues none and
+    /// reads nothing for it, whether it read a document or not.
+    #[tokio::test]
+    async fn with_summaries_off_nothing_of_them_runs() {
+        let now = utc("2026-12-11T15:00:00Z");
+        for mode in [None, Some("off")] {
+            set_summary(mode, None);
+            let base = std::rc::Rc::new(MemStore::default());
+            let e = es(&base);
+            let r = ok_runner();
+            // `track_summary` would panic if the step ran.
+            assert_eq!(
+                run_job(now, "track:summary", &*base, &r).await,
+                Ok("job track:summary: TRACK_SUMMARY_MODE is off; skipped".to_string())
+            );
+            for read in [true, false] {
+                assert_eq!(
+                    track_summary_after_check(now, &r, &*base, &e, read).await,
+                    None
+                );
+            }
+            assert_eq!(queued_summary(), 0);
+            assert_eq!(e.calls.get(), 0);
+            assert!(e.kv.borrow().is_empty() && base.kv.borrow().is_empty());
+            assert!(base.alerts.borrow().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bad_summary_mode_is_alerted_once_a_day_and_queues_nothing() {
+        let now = utc("2026-12-11T15:00:00Z");
+        set_summary(Some("on"), None);
+        let base = std::rc::Rc::new(MemStore::default());
+        let e = es(&base);
+        let r = ok_runner();
+        let line = run_job(now, "track:summary", &*base, &r).await.unwrap_err();
+        assert!(
+            line.contains("config error (alerted): unknown TRACK_SUMMARY_MODE: on"),
+            "{line}"
+        );
+        let note = track_summary_after_check(now, &r, &*base, &e, true)
+            .await
+            .unwrap();
+        assert!(note.contains("already alerted today"), "{note}");
+        let a = base.alerts.borrow();
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].0, "config:track-summary:2026-12-11");
+        assert_eq!(queued_summary(), 0);
+        assert_eq!(e.calls.get(), 0);
+    }
+
+    #[tokio::test]
+    async fn in_shadow_a_check_queues_a_summary_after_a_read_or_hourly() {
+        let now = utc("2026-12-11T15:00:00Z");
+        set_summary(Some("shadow"), None);
+        let base = std::rc::Rc::new(MemStore::default());
+        let e = es(&base);
+        let r = ok_runner();
+        // Never queued: due.
+        let note = track_summary_after_check(now, &r, &*base, &e, false).await;
+        assert_eq!(note.as_deref(), Some("track:summary queued"));
+        assert_eq!(base.kv.borrow()[summary::KV_QUEUED], "2026-12-11T15:00:00Z");
+        // The mark is the shared kv row: the earnings store reads it.
+        e.kv.borrow_mut()
+            .insert(summary::KV_QUEUED.into(), "2026-12-11T15:00:00Z".into());
+        let later = utc("2026-12-11T15:30:00Z");
+        let note = track_summary_after_check(later, &r, &*base, &e, false).await;
+        assert_eq!(
+            note.as_deref(),
+            Some("track:summary queued within the hour; not queued")
+        );
+        // A read document queues one whatever the mark.
+        let note = track_summary_after_check(later, &r, &*base, &e, true).await;
+        assert_eq!(note.as_deref(), Some("track:summary queued"));
+        assert_eq!(queued_summary(), 2);
+    }
+
+    #[tokio::test]
+    async fn in_shadow_a_summary_message_runs_and_queues_the_next_when_one_waits() {
+        let now = utc("2026-12-11T15:00:00Z");
+        let s = MemStore::default();
+        let r = ok_runner();
+        set_summary(
+            Some("shadow"),
+            Some(Ok(Tick {
+                line: "a: passed".into(),
+                follow_up: true,
+            })),
+        );
+        assert_eq!(
+            run_job(now, "track:summary", &s, &r).await,
+            Ok("job track:summary: a: passed; track:summary queued".to_string())
+        );
+        assert_eq!(queued_summary(), 1);
+        assert_eq!(s.kv.borrow()[summary::KV_QUEUED], "2026-12-11T15:00:00Z");
+        set_summary(
+            Some("shadow"),
+            Some(Ok(Tick {
+                line: "b: pending".into(),
+                follow_up: false,
+            })),
+        );
+        assert_eq!(
+            run_job(now, "track:summary", &s, &r).await,
+            Ok("job track:summary: b: pending".to_string())
+        );
+        assert_eq!(queued_summary(), 0);
+        set_summary(
+            Some("shadow"),
+            Some(Err(InsightError::Config(
+                "unknown TRACK_SUMMARY_JUDGE_PROVIDER: x".into(),
+            ))),
+        );
+        let line = run_job(now, "track:summary", &s, &r).await.unwrap_err();
+        assert!(
+            line.starts_with("job track-summary: config error (alerted)"),
+            "{line}"
+        );
+        set_summary(
+            Some("shadow"),
+            Some(Err(InsightError::Failed("d1 down".into()))),
+        );
+        assert_eq!(
+            run_job(now, "track:summary", &s, &r).await,
+            Err("job track:summary: d1 down".to_string())
+        );
     }
     fn set_mode(m: Option<&str>) {
         MODE.with(|x| *x.borrow_mut() = m.map(String::from));
