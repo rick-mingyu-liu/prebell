@@ -360,10 +360,13 @@ fn quote_refusal(text: &str, quote: &str) -> Option<String> {
 }
 
 /// A `CONDITIONS` word (or a "n't" form) among the last `CONDITION_WORDS`
-/// words of `before` back to the start of its clause (a `.`, `!`, `?`, `;`
-/// or `:` ends the look-back; a comma does not). The month "May" (a
-/// capital, a day after it) is not "may". A `CLAUSE_OPENERS` word ends
-/// it too, as does `quote` opening with one.
+/// words of `before` back to the start of its clause (a `.`, `!`, `?` or
+/// `;` ends the look-back; a comma or a colon does not). The month "May"
+/// (a capital, a day after it) is not "may". A `CLAUSE_OPENERS` word ends
+/// it too, as does `quote` opening with one: what stands before "because"
+/// belongs to the main clause ("did not file because it expects ..."),
+/// unless it negates the opener itself ("is not due to ...", "not because
+/// ..."), which is then the word returned.
 fn condition_before(before: &str, quote: &str) -> Option<String> {
     let opener = |w: &str, next: Option<&str>| {
         let w = w.to_lowercase();
@@ -371,14 +374,28 @@ fn condition_before(before: &str, quote: &str) -> Option<String> {
             && (!matches!(w.as_str(), "due" | "owing")
                 || next.is_some_and(|n| n.eq_ignore_ascii_case("to")))
     };
+    let clean = |w: &str| {
+        w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
+            .to_lowercase()
+    };
+    // The word right before an opener, when it negates it.
+    let negates = |w: Option<&str>| {
+        w.map(clean)
+            .filter(|w| matches!(w.as_str(), "not" | "never" | "no") || w.ends_with("n't"))
+    };
+    let mut words = before.split_whitespace().rev();
     let mut q = quote.split_whitespace();
     if q.next().is_some_and(|w| opener(w, q.clone().next())) {
-        return None;
+        return negates(words.next());
     }
     let mut after: Option<&str> = None;
-    for w in before.split_whitespace().rev().take(CONDITION_WORDS) {
-        if w.ends_with(['.', '!', '?', ';', ':']) || opener(w, after) {
+    for _ in 0..CONDITION_WORDS {
+        let w = words.next()?;
+        if w.ends_with(['.', '!', '?', ';']) {
             return None;
+        }
+        if opener(w, after) {
+            return negates(words.next());
         }
         let month =
             w == "May" && after.is_some_and(|a| a.starts_with(|c: char| c.is_ascii_digit()));
@@ -386,9 +403,7 @@ fn condition_before(before: &str, quote: &str) -> Option<String> {
         if month {
             continue;
         }
-        let w = w
-            .trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
-            .to_lowercase();
+        let w = clean(w);
         if CONDITIONS.contains(&w.as_str()) || w.ends_with("n't") {
             return Some(w);
         }
@@ -922,6 +937,20 @@ mod tests {
             let s = SummarySource { text: text.into(), ..src() };
             let p = point(q, "The company says it will pay a special dividend.", "Calder Ridge称，公司将派发特别股息。");
             assert!(has(&check(&p, &s, "Calder Ridge", &[]), "just before it"), "{text}");
+        }
+        // A negation of the opener itself is seen (the third review's
+        // probes), whether the quote starts at the opener or after it. A
+        // colon does not end the look-back.
+        for (text, q) in [
+            ("The delay is not due to any disagreement with the Company's auditors.", "any disagreement with the Company's auditors"),
+            ("The delay is not due to any disagreement with the Company's auditors.", "due to any disagreement with the Company's auditors"),
+            ("The filing is late not because the auditors resigned but because of a systems change.", "because the auditors resigned but"),
+            ("The delay isn't because the auditors resigned.", "the auditors resigned"),
+            ("The Company does not expect the following: a restatement of its previously issued financial statements.", "a restatement of its previously issued financial statements"),
+        ] {
+            let s = SummarySource { text: text.into(), ..src() };
+            let p = point(q, "The company says the delay is due to its auditors.", "Calder Ridge称，延迟是由于审计师。");
+            assert!(has(&check(&p, &s, "Calder Ridge", &[]), "just before it"), "{text} / {q}");
         }
         for (text, q) in [
             ("The report could not be filed within the prescribed time period, due to difficulties finalizing the materials required.", "due to difficulties finalizing the materials required"),

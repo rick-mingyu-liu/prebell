@@ -50,12 +50,16 @@ Rules every point must meet, checked by code before the judge sees it
      is a letter or digit, or a `$`, `.` or `,` joined to a digit, or when the character after it
      is a letter or digit, or a `.` or `,` followed by a digit ("50 million" out of "$250
      million"). A sentence's period right after it is fine;
-   - none of the words before it back to the start of its clause (at most 8; a `.`, `!`, `?`,
-     `;` or `:` ends the clause, a comma does not, and so do because, although, though, whereas,
-     due to and owing to, also when the quote opens with one) is not, no, never, if, unless, may,
+   - none of the words before it back to the start of its clause (at most 8; a `.`, `!`, `?`
+     or `;` ends the clause, a comma or a colon does not) is not, no, never, if, unless, may,
      might, whether, neither, nor or a "n't" form ("expect to restate" out of "does not at this
      time expect to restate"; "the Company will pay" out of "If approved by shareholders, the
-     Company will pay"). The month "May" before a day is not "may".
+     Company will pay"). The month "May" before a day is not "may". The look-back also ends at
+     because, although, though, whereas, due to and owing to (and when the quote opens with
+     one), since what stands before them belongs to the main clause ("did not file because it
+     needs more time"); but a not, no, never or "n't" form directly before such a word negates
+     it and refuses the quote ("is not due to any disagreement", "not because the auditors
+     resigned").
 2. **Numbers.** Every number in `en` and in `zh` is in the point's quote as the same figure,
    never rounded or changed (`numbers`, plus an exact-value pass: "$0.25 billion" for "$250
    million" passes, "$0.3 billion" does not). A date or a year may come from anywhere in the
