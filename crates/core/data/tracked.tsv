@@ -1,0 +1,16 @@
+# Rick's watchlist: the companies whose SEC filings and deadlines PreBell follows closely
+# (docs/runbook.md, "Rick's watchlist"; contract docs/superpowers/specs/2026-12-11-watchlist-contract.md).
+# One line per company, tab-separated, at most 12 rows. The page lists them in this order.
+# ticker: must be on the earnings watchlist (watchlist.tsv) with the same cik.
+# filer: large | accelerated | other. The box checked on the cover of the company's latest 10-Q or
+#   10-K. It sets the SEC deadline rule (10-Q: 40 days for large and accelerated, 45 for other;
+#   10-K: 60 / 75 / 90). Used only when EDGAR's own "category" for the company is not one of the
+#   three it is known to send; check it again at each 10-K.
+# fiscal: month-end:MM (the fiscal year ends on the last day of month MM; quarters end on month ends)
+#   or last-sunday:MM (a 52/53-week year that ends on the last Sunday of month MM; quarters are 13
+#   weeks apart).
+# ticker	cik	filer	fiscal	notes
+NVDA	1045810	large	last-sunday:01	10-Q for the quarter ended 2026-10-25: "Large accelerated filer" checked; fiscal year ends on the last Sunday of January
+TSLA	1318605	large	month-end:12	10-Q for the quarter ended 2026-09-30: "Large accelerated filer" checked
+META	1326801	large	month-end:12	10-Q for the quarter ended 2026-09-30: "Large accelerated filer" checked
+SPCX	1181412	other	month-end:12	10-Q for the quarter ended 2026-09-30: "Non-accelerated filer" checked (a new registrant; expect a change after its first 10-K)

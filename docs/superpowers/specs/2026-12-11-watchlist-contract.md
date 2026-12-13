@@ -1,0 +1,274 @@
+# Rick's watchlist: design and data contract
+
+Date: 2026-12-11. Owner's request, 2026-12-11: "we should also have a page for the selected stocks
+tracking. but for now, we can just build one for me ... the info we want are from nvda, tsla, spcx,
+meta. i think currently, our web is way too general. and also, it did not keep track of a lot of
+info like the 10q of [nvda] and the delay of that message ... we also want the calender for those.
+and the analysis of those docs."
+
+What he saw: Nvidia filed a late-filing notice (NT 10-Q) on 2026-12-04 and the 10-Q itself on
+2026-12-09, and PreBell showed neither, because the generator reads only 8-K Item 2.02 results
+releases.
+
+Rick's choices the same day: the page is "Rick's watchlist" at `/en/watchlist` and `/zh/watchlist`
+("Rick's picks" can read as recommendations), and it ships "Unlisted first": no masthead link, not
+in the sitemap, `noindex`.
+
+## 1. What ships, in two parts
+
+1. **Tracking, page and calendar (this contract).** Written by code, no model. Every filing that
+   matters from the tracked companies, the late-filing notice read by code, the SEC deadline for
+   each quarterly and annual report, and one page that shows them with the earnings dates PreBell
+   already keeps.
+2. **Analysis of the filings: not built.** What a model would add (a summary, a Chinese rendering,
+   a read of a 10-Q's sections) spends API credit and has more than one possible shape, so its
+   shape and spend are Rick's call before anything is written. Part 1 shows the filings' own words
+   (a late notice's reason, an 8-K's item text) and nothing of PreBell's own about them.
+
+## 2. The list
+
+`crates/core/data/tracked.tsv`, one row per company, at most 12:
+
+| column | meaning |
+| --- | --- |
+| `ticker` | the page's symbol; must be on the earnings watchlist (`watchlist.tsv`) |
+| `cik` | SEC CIK |
+| `filer` | `large`, `accelerated` or `other`: the box the company checks on the cover of its latest 10-Q or 10-K. It sets the deadline rule only when EDGAR's submissions JSON gives no size class: the check reads EDGAR's `category` ("Large accelerated filer", "Accelerated filer", "Non-accelerated filer") at every run and that wins |
+| `fiscal` | `month-end:<MM>` (fiscal year ends on the last day of month MM, quarters on calendar month ends) or `last-sunday:<MM>` (a 52/53-week year ending on the last Sunday of month MM, quarters 13 weeks apart) |
+| `notes` | where the two columns above were read |
+
+At launch: NVDA (large, last-sunday:01), TSLA, META (large, month-end:12), SPCX (other, month-end:12).
+
+## 3. The check (`track:check`)
+
+No new cron. An earnings poll queues one `track:check` message (on `prebell-earnings`, so EDGAR is
+never read by two jobs at once) when `TRACK_ENABLED` is exactly `"true"`, the poll is inside the
+earnings window, and the company checked longest ago was checked 15 or more minutes ago. One
+message checks **one** company, the stalest: one EDGAR request for its submissions JSON
+(`data.sec.gov/submissions/CIK##########.json`), at most one more for a document to read: a
+late-filing notice before an 8-K, the newest first. With four companies each is checked about
+every 20 minutes.
+
+- **Forms kept** (anything else, such as Forms 3/4/144 and prospectus supplements, is not stored):
+  `10-K`, `10-K/A`, `10-KT`, `10-Q`, `10-Q/A`, `10-QT`, `NT 10-K`, `NT 10-Q`, `8-K`, `8-K/A`,
+  `DEF 14A`, `DEFM14A`, `DEF 14C`, `PRE 14A`, `PRE 14C`, `S-1`, `S-3`, `S-3ASR`, `S-4`.
+- **How far back**: filings whose filing date is within the last 400 days.
+- **Late-filing notice**: an `NT 10-K` or `NT 10-Q` is stored `pending` and its document (Form
+  12b-25) is read by code, at most 3 tries: which report is late, the period it covers, whether the
+  Part II box is checked (the company says it will file within the extension), Part IV (3) (whether
+  it expects a significant change in results), and Part III, the company's stated reason, kept
+  word for word from its start to at most 6,000 characters (cut at a paragraph end, or within one
+  paragraph longer than that at a sentence or word end). The form's own instruction is left out.
+  So is a forward-looking statements notice, from its heading to the end of Part III; that does
+  not count as a cut.
+  The late report itself is the form code's (`NT 10-Q` is a late 10-Q). Boxes are read as ☒ ☑
+  `[X]` (checked) and ☐ □ `[ ]` (empty), and as þ ý / ¨, the boxes of a document set in Wingdings;
+  any other drawing of a box reads as unknown, never guessed. At most the first 128 KB of the
+  document is read.
+- **An 8-K's own text**: an `8-K` or `8-K/A` filed in the 120 days before it is first seen, whose
+  EDGAR item list names an item other than 9.01, is stored `pending` and its primary document is
+  read by code, at most 3 tries: its item sections from the first "Item N.NN" heading to the
+  signature, without Item 9.01 (the exhibit list), word for word, to at most 6,000 characters (cut
+  the same way as a notice's reason). A forward-looking statements notice is left out from its
+  heading to the next item heading. Where it closes the items (the signature or the exhibit list
+  follows) that does not count as a cut; where another item follows, what was left out cannot be
+  told from the notice and the text is marked as cut. Exhibits are not read. An older 8-K, or one
+  with only its exhibit list, is listed without its text.
+- **Deadlines**: for each tracked company, one row per 10-Q or 10-K it filed for a period that
+  ended in the last 400 days, and one row per report not yet filed: each period the `fiscal` rule
+  gives that ended in the last 400 days or ends in the next 100, is after the period of the
+  company's first stored report, and has no report on file. So a report still missing when a later
+  one is filed keeps its row (overdue), and a new registrant gets none for quarters before its
+  first report. A company with no report stored has no rows. A period is also not missing when an
+  amendment or a transition report (`10-Q/A`, `10-KT`) with that period is on file, or when an
+  original 10-Q or 10-K that EDGAR gives no period for was filed after it (it stands for the
+  latest period of its kind before the filing that has no report): those get no row of their own,
+  and none is shown as overdue for them. An amendment with no period covers nothing.
+  - Period ends of reports not yet filed come from the `fiscal` rule. If a filed report's period is
+    one the rule does not give, the rule is wrong for that company: the check writes no row for a
+    report not yet filed (a wrong one could read as overdue) and raises one `track-fiscal:<ticker>`
+    warning a day until `tracked.tsv` is fixed.
+  - A report already on file keeps the due date, days and size class its row was given; only a row
+    for a report not yet filed follows a change of size class.
+  - Due date: Form 10-Q General Instruction A.1 (40 days after the quarter for large accelerated and
+    accelerated filers, 45 for all others) and Form 10-K General Instruction A.(2) (60 days after
+    the year for large accelerated filers, 75 for accelerated filers, 90 for all others); a day
+    that is a Saturday, Sunday or federal holiday moves to the next business day.
+  - Extended date: only when a notice for that report has its Part II box checked and was filed
+    no later than one business day after the due date (Rule 12b-25(a)): the fifth calendar day
+    after the due date for a 10-Q, the fifteenth for a 10-K (Form 12b-25, Part II (b)), moved the
+    same way. With more than one notice for a report, the newest that gives the extension counts
+    and the row names it; if none does, the row names the newest notice.
+  - Checked on 2026-12-11 against every 10-Q and 10-K in the four companies' EDGAR histories (70
+    reports): each was filed on or before its computed due date except Nvidia's 10-Q for the
+    quarter ended 2026-10-25 (due 2026-12-04, notice 2026-12-04, extended to 2026-12-09, filed
+    2026-12-09).
+
+## 4. Tables (`migrations/0010_tracked.sql`)
+
+Written only by the generator. Every text column came from EDGAR and is rendered as plain text.
+
+### `tracked_filings`
+
+| column | notes |
+| --- | --- |
+| `accession` | primary key |
+| `ticker`, `cik` | from the list |
+| `form` | one of the forms kept |
+| `items` | an 8-K's item numbers, comma-separated, as EDGAR lists them (`2.02,9.01`); `''` otherwise |
+| `filing_date` | EDGAR's filing date, `YYYY-MM-DD` (an ET day; a filing accepted after 17:30 ET carries the next business day) |
+| `accepted_at` | when EDGAR accepted it, RFC 3339 UTC (`2026-12-09T21:41:29Z`). Order and show filings by this |
+| `period` | EDGAR's report date: the period end for a 10-Q/10-K, the event day for an 8-K; NULL when none |
+| `index_url` | the filing's index page on `https://www.sec.gov/` |
+| `doc_url` | the primary document on `https://www.sec.gov/`, or NULL |
+| `read_state`, `attempts` | the notice reader's bookkeeping; the site ignores them |
+| `first_seen_at` | when the check first stored it (RFC 3339 UTC) |
+
+### `tracked_notices` (one per `NT 10-K` / `NT 10-Q` once read)
+
+| column | notes |
+| --- | --- |
+| `accession` | the notice's filing |
+| `ticker` | |
+| `late_form` | the report that is late, from the notice's form code: `10-Q` or `10-K` |
+| `period_end` | `YYYY-MM-DD`; NULL when unread |
+| `seeks_extension` | 1: the Part II box is checked (the company says the report will be filed within the extension); 0: left empty; NULL: unread |
+| `change_expected` | 1 / 0 / NULL: Part IV (3), a significant change in results from a year earlier is expected |
+| `reason` | Part III from its start, the company's own words, one paragraph or bullet per line (`\n`); NULL when unread |
+| `reason_cut` | 1 when Part III ran past the 6,000-character cap and was cut |
+
+### `tracked_texts` (one per 8-K once read)
+
+| column | notes |
+| --- | --- |
+| `accession` | the 8-K's filing |
+| `ticker` | |
+| `body` | the item text, the company's own words, one paragraph per line (`\n`) |
+| `body_cut` | 1 when the filing's items have more than `body`: past the 6,000-character cap, or lines were left out between a forward-looking statements heading and a later item |
+
+### `tracked_deadlines` (primary key `ticker, form, period_end`)
+
+| column | notes |
+| --- | --- |
+| `form` | `10-Q` or `10-K` |
+| `period_end` | the quarter or fiscal year end |
+| `due_date` | the rule's date |
+| `rule_days` | 40, 45, 60, 75 or 90 |
+| `filer` | `large`, `accelerated`, `other` |
+| `extended_due`, `notice_accession` | set together when a notice with its box checked, filed in time, covers this report; `notice_accession` alone when a notice covers it without giving the extension |
+| `filed_accession`, `filed_date` | the report, once it is on file (both or neither) |
+
+States the site derives (today is the ET day):
+
+- **filed**: `filed_date` set. On time when `filed_date <= due_date`; within the extension when
+  `due_date < filed_date <= extended_due`; otherwise late.
+- **upcoming**: not filed and `today <= due_date`.
+- **extended**: not filed, `due_date < today`, and `today <= extended_due`.
+- **overdue**: not filed and past `due_date` (and past `extended_due` when there is one).
+
+## 5. The page (`/[locale]/watchlist`)
+
+Unlisted: `robots: { index: false }`, not in the sitemap, no masthead or footer link, no link from
+any other page. Both languages. The paper look of the rest of the site (no pills, no boxes).
+
+1. **Head**: "Rick's watchlist" / "Rick 的关注列表" and one line saying what the page is: the
+   companies Rick follows, their SEC filings and dates, not recommendations.
+2. **Companies**: one entry per tracked company in list order: logo (or ticker tile), name, ticker
+   linking to `/t/<ticker>`; the next report date from `earnings_calendar` with its
+   confirmed/unconfirmed mark; the next SEC deadline; and one flag line when a report is in the
+   extended or overdue state or a late-filing notice arrived in the last 30 days.
+3. **Dates ahead**: one list by date, from today for 120 days: earnings report dates
+   (`earnings_calendar`, not quarantined) and SEC deadlines of reports not yet filed (the extended
+   date when there is one). A deadline is labelled as an SEC deadline, never "confirmed".
+4. **Recent filings**: newest first by `accepted_at`, the latest 40. Each row: the ET day and time
+   EDGAR accepted it, the ticker, the form's label, and
+   - an 8-K's items by name (table below; `9.01` is not shown beside another item; an item not in
+     the table shows as "Item 6.01"), a link to PreBell's earnings check when one is published
+     for that accession (`earnings_filings.accession` → its run's post), and, when its text is
+     stored, "What the filing says" / "文件原文": the item text behind a disclosure, labelled as
+     quoted from the filing in the company's own words, with the filing link;
+   - a 10-Q or 10-K's period, and from its deadline row "Due Dec 4; filed Dec 9, within the
+     extension" (or on time: nothing more than the period; or late: "after the Dec 4 deadline");
+   - a late-filing notice's report and period, "says it will file by Dec 9, 2026" when its
+     deadline row has an extended date, "expects a significant change in results from a year
+     earlier" when `change_expected` is 1, and the stored reason behind a "The company's stated
+     reason" disclosure, as plain text, labelled as the filing's own words, with "(continues in
+     the filing)" when `reason_cut` is 1;
+   - a link to the filing's index page (only `https://www.sec.gov/`).
+
+With the tables missing (before migration 0010) or empty, the page still renders: the companies
+with their earnings dates, and "No filings tracked yet."
+
+### Form labels
+
+| form | EN | ZH |
+| --- | --- | --- |
+| `10-K` | Annual report (10-K) | 年度报告（10-K） |
+| `10-K/A` | Amended annual report (10-K/A) | 年度报告修订（10-K/A） |
+| `10-KT` | Transition report (10-KT) | 过渡期报告（10-KT） |
+| `10-Q` | Quarterly report (10-Q) | 季度报告（10-Q） |
+| `10-Q/A` | Amended quarterly report (10-Q/A) | 季度报告修订（10-Q/A） |
+| `10-QT` | Transition report (10-QT) | 过渡期报告（10-QT） |
+| `NT 10-K` | Late-filing notice for the annual report (NT 10-K) | 年度报告延期提交通知（NT 10-K） |
+| `NT 10-Q` | Late-filing notice for the quarterly report (NT 10-Q) | 季度报告延期提交通知（NT 10-Q） |
+| `8-K` | Current report (8-K) | 重大事项报告（8-K） |
+| `8-K/A` | Amended current report (8-K/A) | 重大事项报告修订（8-K/A） |
+| `DEF 14A` | Proxy statement (DEF 14A) | 股东大会委托书（DEF 14A） |
+| `DEFM14A` | Merger proxy statement (DEFM14A) | 并购委托书（DEFM14A） |
+| `DEF 14C` | Information statement (DEF 14C) | 信息说明书（DEF 14C） |
+| `PRE 14A` | Preliminary proxy statement (PRE 14A) | 初步委托书（PRE 14A） |
+| `PRE 14C` | Preliminary information statement (PRE 14C) | 初步信息说明书（PRE 14C） |
+| `S-1` | Registration statement (S-1) | 注册声明（S-1） |
+| `S-3` | Shelf registration statement (S-3) | 储架注册声明（S-3） |
+| `S-3ASR` | Automatic shelf registration statement (S-3ASR) | 自动储架注册声明（S-3ASR） |
+| `S-4` | Registration statement for a merger or exchange (S-4) | 并购或换股注册声明（S-4） |
+
+### 8-K items (Form 8-K's own headings, shortened)
+
+| item | EN | ZH |
+| --- | --- | --- |
+| 1.01 | Entered a material agreement | 签订重大协议 |
+| 1.02 | Ended a material agreement | 终止重大协议 |
+| 1.03 | Bankruptcy or receivership | 破产或接管 |
+| 1.05 | Material cybersecurity incident | 重大网络安全事件 |
+| 2.01 | Completed an acquisition or sale of assets | 完成资产收购或出售 |
+| 2.02 | Results of operations | 经营业绩 |
+| 2.03 | Took on a material financial obligation | 新增重大债务 |
+| 2.04 | Event that accelerates a financial obligation | 触发债务加速到期的事件 |
+| 2.05 | Exit or restructuring costs | 退出或重组费用 |
+| 2.06 | Material impairment | 重大减值 |
+| 3.01 | Delisting notice or listing-rule failure | 退市通知或未满足上市规则 |
+| 3.02 | Unregistered sale of shares | 未注册股票发售 |
+| 3.03 | Change to shareholders' rights | 股东权利变更 |
+| 4.01 | Change of auditor | 更换审计师 |
+| 4.02 | Earlier financial statements should not be relied on | 此前财务报表不应再被依赖 |
+| 5.01 | Change in control | 控制权变更 |
+| 5.02 | Director or officer change, or executive pay | 董事或高管变动、高管薪酬 |
+| 5.03 | Charter or bylaw amendment, or fiscal year change | 章程修订或财年变更 |
+| 5.05 | Code of ethics change or waiver | 道德准则修订或豁免 |
+| 5.07 | Shareholder vote results | 股东投票结果 |
+| 7.01 | Regulation FD disclosure | 公平披露（Regulation FD） |
+| 8.01 | Other events | 其他事项 |
+| 9.01 | Financial statements and exhibits | 财务报表及附件 |
+
+## 6. Flag, cost, failure
+
+- `TRACK_ENABLED` in `crates/generator/wrangler.toml`: on only when exactly `"true"`. Off means no
+  `track:check` is queued and nothing is read; the page keeps showing what is stored.
+- Per message: at most 2 EDGAR requests and 5 D1 queries (the state read as one batch, the marks
+  read and written, the document's attempt and the final write), plus 2 for each alert raised (at
+  most 3 alerts) and one mark read in the poll. No model, no search, no R2.
+- Before migration 0010 the check marks the company checked and says so in its log line, with no
+  alert. A 403/429 from EDGAR raises the shared `sec-throttled` alert once a day.
+- A notice or an 8-K that cannot be fetched after 3 tries is marked `failed` with one
+  `track-read-failed:<accession>` alert; its row still shows, from the form code alone. A try is counted before the read, so a
+  read that is killed counts; after 3 such tries no further read is made. A 403/429 from EDGAR is
+  not counted as a try. A notice that is fetched but whose shape the
+  reader does not know is `read` with NULL columns, an 8-K without an item heading is `read` with
+  no text row, each with one `track-unread` warning.
+
+## 7. Not in this part
+
+Insider transactions (Forms 3/4/144), the company's own 13F, prospectus supplements, annual
+meeting dates, a filings section on the public ticker pages (waits for the page to go public), a
+second person's list, and any model analysis (not built; Rick's call).

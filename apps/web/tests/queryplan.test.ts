@@ -7,6 +7,8 @@ import { prepareCall, type ToolContext } from "../src/lib/mcptools";
 import { getLatestPost, listPosts, type D1Like } from "../src/lib/posts";
 import { migrations } from "./d1";
 import { bucket, FRIDAY, objects, seed } from "./mcpseed";
+import { loadWatchlist } from "../src/lib/tracked";
+import { SEED as TRACKED, TODAY } from "./trackedseed";
 
 /**
  * Guards against queries whose cost grows with the archive: the newest brief must be found by walking
@@ -148,5 +150,45 @@ describe.each([false, true])("IPO query plans (ANALYZE: %s)", (analyze) => {
     await listIpoSlugs(db);
     expect(plans).toHaveLength(1);
     expect(plans[0].sql).toMatch(/LIMIT 200$/);
+  });
+});
+
+/**
+ * Rick's watchlist is three reads, each on a key or an index: the earnings dates by the calendar's key or date index,
+ * the latest filings walking the acceptance index backwards (stopping at 40) and the recent notices by a range on it,
+ * each filing's notice, 8-K text and earnings check by primary key. Only the deadline rows may be read whole: a few per tracked
+ * company (at most 12), every one of which the page needs.
+ */
+const TRACKED_BULK = `${TRACKED}
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 600)
+INSERT INTO tracked_filings (accession, ticker, cik, form, items, filing_date, accepted_at, period, index_url, read_state, first_seen_at)
+SELECT printf('0009999999-25-%06d', i), CASE i % 4 WHEN 0 THEN 'NVDA' WHEN 1 THEN 'TSLA' WHEN 2 THEN 'META' ELSE 'SPCX' END, 1,
+  CASE WHEN i % 50 = 0 THEN 'NT 10-Q' ELSE '8-K' END, '8.01', date('2025-01-01', '+' || (i / 2) || ' days'),
+  strftime('%Y-%m-%dT%H:%M:%SZ', '2025-01-01', '+' || (i * 12) || ' hours'), NULL, 'https://www.sec.gov/x', 'none', '2025-01-01T00:00:00Z'
+FROM n;
+WITH RECURSIVE n(i) AS (SELECT 50 UNION ALL SELECT i + 50 FROM n WHERE i < 600)
+INSERT INTO tracked_notices (accession, ticker, late_form, period_end, seeks_extension, change_expected, reason, reason_cut)
+SELECT printf('0009999999-25-%06d', i), 'NVDA', '10-Q', NULL, 1, 0, 'x', 0 FROM n;
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 600)
+INSERT INTO tracked_texts (accession, ticker, body, body_cut)
+SELECT printf('0009999999-25-%06d', i), 'NVDA', 'Item 8.01 Other Events.', 0 FROM n WHERE i % 50 <> 0;`;
+
+describe.each([false, true])("watchlist query plans (ANALYZE: %s)", (analyze) => {
+  it("reads each table by its key or index; only the tracked companies' deadline rows whole", async () => {
+    const { db, plans } = planning(database(analyze, TRACKED_BULK));
+    await loadWatchlist(db, "en", TODAY);
+    expect(plans).toHaveLength(3);
+    const plan = (table: string) => plans.find((p) => new RegExp(`FROM ${table}\\b`).test(p.sql))!.plan;
+    expect(plan("earnings_calendar")).toMatch(/SEARCH earnings_calendar USING INDEX/);
+    const filings = plans.find((p) => p.sql.includes("FROM tracked_filings"))!.plan;
+    expect(filings).toMatch(/SCAN tracked_filings USING INDEX idx_tracked_filings_accepted/);
+    expect(filings).toMatch(/SEARCH tracked_filings USING INDEX idx_tracked_filings_accepted \(accepted_at>\?\)/);
+    expect(filings).toMatch(/SEARCH f USING INDEX sqlite_autoindex_tracked_filings_1 \(accession=\?\)/);
+    expect(filings).toMatch(/SEARCH n USING INDEX sqlite_autoindex_tracked_notices_1 \(accession=\?\)/);
+    expect(filings).toMatch(/SEARCH x USING INDEX sqlite_autoindex_tracked_texts_1 \(accession=\?\)/);
+    // The earnings check: earnings_filings by its key (SQLite names the index only without statistics).
+    expect(filings).toMatch(/SEARCH ef\b/);
+    expect(filings).not.toMatch(/SCAN (tracked_filings|f|n|x|ef|p|en|t)\b(?! USING INDEX idx_tracked_filings_accepted)/);
+    for (const p of plans) expect(p.plan, p.sql).not.toMatch(/SCAN (earnings_calendar|tracked_notices|tracked_texts|posts|post_translations)\b/);
   });
 });

@@ -168,6 +168,22 @@ impl<H: Http, T: Timer> Edgar<H, T> {
         self.fetch_max(url, prefix, MAX_BYTES).await
     }
 
+    /// A filed document's HTML as sent, its first `max` bytes at most, for a
+    /// reader that makes its own text (`track::notice`). Only from the
+    /// archives.
+    pub(crate) async fn document_html(
+        &self,
+        url: &str,
+        max: usize,
+    ) -> Result<String, ProviderError> {
+        if !url.starts_with(ARCHIVES) {
+            return Err(ProviderError::Parse(format!(
+                "not an EDGAR archive url: {url}"
+            )));
+        }
+        Ok(self.fetch_max(url, true, max).await?.body)
+    }
+
     /// The reply, when its status is 200.
     async fn fetch_max(
         &self,

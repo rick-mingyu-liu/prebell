@@ -614,6 +614,46 @@ From the repository root: `tools/insight-trial/fetch-shadow.sh <first shadow day
 
 Set `INSIGHTS_MODE = "off"` (or delete the line) and deploy. Messages already queued then return without reading anything; stored records stay in R2.
 
+## Rick's watchlist
+
+`/en/watchlist` and `/zh/watchlist`: the companies in `crates/core/data/tracked.tsv` (NVDA, TSLA, META, SPCX), every SEC filing of theirs that matters, the SEC deadline of each quarterly and annual report, and their earnings dates. Written by code; no model, no search. Unlisted (Rick, 2026-12-11): `noindex`, not in the sitemap, no link from any other page. Design and data contract: `docs/superpowers/specs/2026-12-11-watchlist-contract.md`.
+
+### What runs, and when
+
+- No new cron. While `TRACK_ENABLED` is `"true"`, an earnings poll inside the earnings window queues one `track:check` message (on `prebell-earnings`, so EDGAR is never read by it and a poll at once) when the company checked longest ago was checked 15 or more minutes ago. One message checks one company: with four, each is read about every 20 minutes.
+- A check is one EDGAR request (the company's submissions JSON, about 160 KB for Nvidia) and one more when a document is waiting to be read (a late-filing notice, `NT 10-Q` or `NT 10-K`, before an 8-K; one document a check, newest first); about 5 D1 queries (2 more for each alert raised). CPU, measured in V8 under Node on the Wasm build (`crates/core/examples/track-cpu.rs`, 2026-12-11): parsing Nvidia's submissions JSON is about 0.5 ms; reading its late notice is about 5 ms in a fresh instance (its patterns compile cold) and 1 ms after; reading an 8-K's item text is about 2 ms in a fresh instance. At most the first 128 KB of a document is read. That is far below what completes on the free plan (earnings polls at 84 to 179 ms, "Mover insights" below), and a notice is read once. **Not yet measured on Workers itself:** after the first deploy, capture `pnpm exec wrangler tail prebell-generator --format json` and read `cpuTime` and `outcome` on a `track:check` event. A read that is killed still counts as a try: after 3 the notice is given up with an alert and the rest of the check goes on.
+- It stores the filings of the last 400 days whose forms are kept (10-K, 10-Q, their amendments, NT notices, 8-K, proxy and registration statements; not Forms 3/4/144), reads a late notice by code (period, the Part II box, Part IV (3), and Part III word for word up to 6,000 characters), keeps the item text of each 8-K filed in the last 120 days word for word (`tracked_texts`: from the first "Item N.NN" heading to the signature, without the exhibit list, up to 6,000 characters), and recomputes the company's deadline rows (`tracked_deadlines`).
+- Deadlines are the SEC's rule, never the company's announcement: Form 10-Q 40 days after the quarter (45 for a non-accelerated filer), Form 10-K 60 / 75 / 90 days, moved to the next business day; a notice with its Part II box checked, filed no later than one business day after the due date, adds 5 calendar days (10-Q) or 15 (10-K). The size class comes from EDGAR's `category` at each check.
+
+### The switch
+
+`TRACK_ENABLED` in `crates/generator/wrangler.toml`; only exactly `"true"` is on. Off: no check is queued and EDGAR is not read for it; the page keeps showing what is stored. Before migration `0010_tracked.sql` is applied the check logs `track: tables missing (apply migration 0010); skipped` and does nothing, and the page shows the companies with their earnings dates and no filings.
+
+### Adding or changing a company
+
+Edit `crates/core/data/tracked.tsv` (at most 12 rows; the ticker must be on the earnings watchlist) and the same list in `apps/web/src/lib/tracked.ts` (`TRACKED_TICKERS`; a web test compares the two). `fiscal` is `month-end:<MM>` or `last-sunday:<MM>` (a 52/53-week year ending on the last Sunday of that month, as Nvidia's). Then run the core tests: add the company's past 10-Q and 10-K periods to `crates/core/tests/fixtures/edgar_track_report_history.tsv` so the fiscal rule is checked against what it really filed. Deploy the generator and the site.
+
+### Alerts
+
+- `sec-throttled` (error, once a day, shared with the earnings poll): EDGAR answered 403 or 429.
+- `track-read-failed:<accession>` (error, once): a late notice's or an 8-K's document could not be fetched in 3 checks, or 3 reads of it began and none finished (EDGAR refusing a request, 403/429, is not counted). The filing still shows, without its period and reason or without its text. To retry: `update tracked_filings set read_state = 'pending', attempts = 0 where accession = '<accession>'`.
+- `track-unread:<accession>` (warn, once): the document was fetched but is not in a shape the reader knows (a notice without the form's parts, an 8-K whose document has no item heading or no text under one though EDGAR lists an item other than 9.01). Same display. The readers' fixtures are five real notices and four real 8-Ks (`crates/core/tests/fixtures/edgar_track_nt10q_*.htm`, `edgar_track_8k_*.htm`); add the new one and extend `track/notice.rs` or `track/body.rs`.
+- `track-fiscal:<ticker>` (warn, once a day): a filed report's period is not one the company's `fiscal` rule gives. No upcoming deadline is shown for that company until `tracked.tsv` is fixed.
+- `config:track` (error, once a day): the check failed on configuration or D1.
+
+### Deploy
+
+Migration first (`cd crates/generator && pnpm exec wrangler d1 migrations apply prebell --remote`; it only adds four tables), then the generator, then the site. Within about 20 minutes of the first poll in the earnings window each company has its filings and Nvidia's late notice is read; the recent 8-Ks' texts follow one per check, so all are in after about two hours.
+
+### Known limits
+
+- Filings older than 400 days are not stored, and stored ones are never deleted.
+- The check runs only inside the earnings poll's window, so a filing accepted late at night shows the next morning.
+- A notice's Part III and an 8-K's item text name people when the company does. The page shows each only as the company's own words, behind a disclosure, with the link to the filing; PreBell adds no sentence of its own about it.
+- An 8-K's text is its own item sections only: a press release or agreement attached as an exhibit is not read.
+- No analysis of what a filing says: no model reads these filings. The page shows their own words only. What a model analysis would cover and cost is Rick's decision, not yet made.
+- A report 400 days past its period end leaves the page even if it was never filed.
+
 ## Logos
 
 Company logos (the white tag on earnings-check covers and the company cards on the earnings calendar) and partner logos are static files in `apps/web/public/logos/`, served as Workers static assets. Pages never fetch a logo from a third party. `apps/web/scripts/build-logos.mjs` (`pnpm logos` in `apps/web`) builds every file, the manifest `apps/web/src/lib/logos.generated.ts` (`COMPANY_LOGOS` ticker -> path with a `?v=` content hash, because `/logos/*` is served immutable for a year; `PARTNER_LOGOS` the same for partner marks; `COMPANY_LOGO_SIZES` ticker -> natural CSS size; read through `companyLogo()` and `companyLogoInfo()` in `src/lib/logos.ts`) and `apps/web/public/logos/LICENSES.md`. Never edit those by hand. It covers every row of `watchlist.tsv` (both tiers), so a rerun picks up new rows. Cards are wide, so a horizontal wordmark is preferred. For each ticker the script takes the first of:
