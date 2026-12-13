@@ -237,6 +237,10 @@ pub struct MemTrackStore {
     /// When set, every `SummaryStore` call fails with this message
     /// (migration 0011 not applied).
     pub summary_fail: Option<String>,
+    /// When set, the first `summary_write` whose record contains this text
+    /// stores the row and never returns: the message is killed right after
+    /// it (once; tests only).
+    pub summary_kill_after: RefCell<Option<String>>,
 }
 
 impl MemTrackStore {
@@ -335,6 +339,15 @@ impl SummaryStore for MemTrackStore {
         upsert(&mut self.summaries.borrow_mut(), row, |r| {
             r.accession == row.accession
         });
+        let kill = self
+            .summary_kill_after
+            .borrow()
+            .as_deref()
+            .is_some_and(|m| row.record.contains(m));
+        if kill {
+            self.summary_kill_after.borrow_mut().take();
+            std::future::pending::<()>().await;
+        }
         Ok(())
     }
     async fn kv_get(&self, key: &str) -> Result<Option<String>, String> {

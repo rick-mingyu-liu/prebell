@@ -238,7 +238,14 @@ impl Http for RecordingHttp {
                 read_usage(&self.model, &v, &mut call);
             }
         }
-        call.cost_usd = price_call(&self.model, &call, Utc::now());
+        // A call whose usage cannot be read (a network error after it was
+        // sent, a body that is not JSON) may still be billed: it is settled
+        // at its reserved worst case, never at 0.
+        call.cost_usd = if call.input_tokens + call.output_tokens > 0 {
+            price_call(&self.model, &call, Utc::now())
+        } else {
+            reserve
+        };
         self.budget.settle(reserve, &call, &self.model, &self.role);
         self.calls.borrow_mut().push(call);
         sent
@@ -317,6 +324,54 @@ mod tests {
         let again = Budget::new(1.0, ledger);
         assert!((again.spent.get() - 0.007).abs() < 1e-9);
         fs::remove_dir_all(d).unwrap();
+    }
+
+    /// An endpoint whose answer carries no usage: a body that is not JSON,
+    /// or a network error after sending.
+    struct Lost(bool);
+    #[async_trait(?Send)]
+    impl Http for Lost {
+        async fn get(&self, _: &str, _: &[(&str, &str)]) -> Result<HttpResp, ProviderError> {
+            unreachable!()
+        }
+        async fn post_json(
+            &self,
+            _: &str,
+            _: &[(&str, &str)],
+            _: &Value,
+        ) -> Result<HttpResp, ProviderError> {
+            if self.0 {
+                return Err(ProviderError::Network("connection reset".into()));
+            }
+            Ok(HttpResp {
+                status: 502,
+                body: "<html>Bad gateway</html>".into(),
+                set_cookie: None,
+                content_type: None,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_call_without_readable_usage_is_settled_at_its_worst_case() {
+        for network in [false, true] {
+            let d = dir(&format!("lost-{network}"));
+            let ledger = d.join("spend.jsonl");
+            let b = Rc::new(Budget::new(1.0, ledger.clone()));
+            let h = RecordingHttp::new(
+                Rc::new(Lost(network)),
+                "claude-sonnet-5-5",
+                "judge",
+                b.clone(),
+            );
+            let body = json!({"x": 1});
+            let _ = h.post_json("u", &[], &body).await;
+            let worst = estimate_usd("claude-sonnet-5-5", body.to_string().len());
+            assert!(worst > 0.15);
+            assert!((read_ledger(&ledger) - worst).abs() < 1e-12, "{network}");
+            assert!((b.spent.get() - worst).abs() < 1e-12);
+            fs::remove_dir_all(d).unwrap();
+        }
     }
 
     #[test]

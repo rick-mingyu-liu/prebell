@@ -569,10 +569,11 @@ impl JobRunner for Runner<'_> {
                         }
                         // Watchlist summaries, only while TRACK_SUMMARY_MODE
                         // is shadow (off: nothing is read or queued).
-                        let read = o.doc.as_deref().is_some_and(|d| d.ends_with(": read"));
                         let line = format!("{o:?}");
                         Ok((
-                            match track_summary_after_check(t, self, store, store, read).await {
+                            match track_summary_after_check(t, self, store, store, o.read_document)
+                                .await
+                            {
                                 Some(note) => format!("{line}; {note}"),
                                 None => line,
                             },

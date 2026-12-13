@@ -3,6 +3,7 @@ use crate::providers::ProviderError;
 use crate::store::MemStore;
 use crate::track::notice;
 use crate::track::store::{FilingRow, MemTrackStore, NoticeRow, TextRow};
+use async_trait::async_trait;
 use futures::FutureExt;
 use serde_json::json;
 use std::cell::{Cell, RefCell};
@@ -150,11 +151,34 @@ fn text_after_json() -> Answer {
 async fn run(ts: &MemTrackStore, alerts: &MemStore, w: &Llm, j: &Llm) -> Tick {
     summary_tick(now(), ts, alerts, w, j, &cfg()).await.unwrap()
 }
+/// One message that never returns (killed): true when it was killed.
+fn killed(ts: &MemTrackStore, alerts: &MemStore, w: &Llm, j: &Llm) -> bool {
+    let c = cfg();
+    Box::pin(summary_tick(now(), ts, alerts, w, j, &c))
+        .now_or_never()
+        .is_none()
+}
+/// Messages until `acc`'s row is final or one queues no other: every tick.
+async fn finish(ts: &MemTrackStore, alerts: &MemStore, w: &Llm, j: &Llm, acc: &str) -> Vec<Tick> {
+    let mut out = vec![];
+    for _ in 0..12 {
+        let t = run(ts, alerts, w, j).await;
+        let stop = !t.follow_up || ts.summary(acc).is_some_and(|r| r.state != "pending");
+        out.push(t);
+        if stop {
+            break;
+        }
+    }
+    out
+}
 fn record(ts: &MemTrackStore, acc: &str) -> Record {
     serde_json::from_str(&ts.summary(acc).unwrap().record).unwrap()
 }
 fn calls_used(ts: &MemTrackStore) -> Option<String> {
     ts.kv.borrow().get("track_summary_calls:2026-12").cloned()
+}
+fn label() -> String {
+    format!("track:summary {NT} (NVDA NT 10-Q of 2026-12-04)")
 }
 
 #[test]
@@ -186,7 +210,8 @@ fn mode_and_config() {
 }
 
 /// The real notice, a fake writer reply quoting it: the point naming the
-/// investigation passes only when it is attributed.
+/// investigation passes only when it is attributed. Two messages: the
+/// writer's reply is stored first, then checked and judged.
 #[tokio::test]
 async fn nvidias_notice_is_summarised_with_its_attributed_point() {
     let ts = world();
@@ -199,7 +224,32 @@ async fn nvidias_notice_is_summarised_with_its_attributed_point() {
     )]);
     let j = Llm::judge(vec![verdicts(&[1])]);
     let t = run(&ts, &alerts, &w, &j).await;
-    assert!(t.line.contains(&format!("track:summary {NT} (NVDA NT 10-Q of 2026-12-04): passed, 1 of 2 points passed, 2 model calls; try 1 of 3")), "{}", t.line);
+    assert_eq!(
+        t.line,
+        format!("{}: writer replied; checks queued; try 1 of 3", label())
+    );
+    assert!(t.follow_up);
+    let row = ts.summary(NT).unwrap();
+    assert_eq!(
+        (row.state.as_str(), row.attempts, row.calls),
+        ("pending", 1, 1)
+    );
+    let rec = record(&ts, NT);
+    assert_eq!(rec.stage, Stage::Replied);
+    assert!(rec.writer_reply.is_some() && rec.points.is_empty());
+    // The candidates, the month's count, the text, the claim, the try's
+    // write, the reply's write.
+    assert_eq!(ts.calls.get(), 6);
+    assert_eq!(j.calls.get(), 0);
+
+    let t = run(&ts, &alerts, &w, &j).await;
+    assert_eq!(
+        t.line,
+        format!(
+            "{}: passed, 1 of 2 points passed, 2 model calls; try 1 of 3",
+            label()
+        )
+    );
     // The 8-K waits.
     assert!(t.follow_up);
     let row = ts.summary(NT).unwrap();
@@ -213,10 +263,11 @@ async fn nvidias_notice_is_summarised_with_its_attributed_point() {
         vec![serde_json::from_value::<Point>(nvda_point()).unwrap()]
     );
     let rec = record(&ts, NT);
-    assert_eq!(rec.state, State::Passed);
+    assert_eq!((rec.state, rec.stage), (State::Passed, Stage::Done));
+    assert_eq!((rec.check_tries, rec.judge_tries), (1, 1));
     assert_eq!(
         (rec.writer_version.as_str(), rec.judge_version.as_str()),
-        ("summary-writer/v1", "summary-judge/v1")
+        ("summary-writer/v2", "summary-judge/v2")
     );
     assert_eq!(rec.writer_model, crate::claude::DEFAULT_MODEL);
     assert_eq!(rec.calls, 2);
@@ -236,9 +287,9 @@ async fn nvidias_notice_is_summarised_with_its_attributed_point() {
         .any(|r| r.starts_with("zh: not attributed")));
     assert!(rec.points[1].verdict.is_none() && !rec.points[1].passed);
     assert_eq!(calls_used(&ts).as_deref(), Some("2"));
-    // Candidates, the month's count, the text, the try, two claims, the
-    // final write: 7 D1 queries.
-    assert_eq!(ts.calls.get(), 7);
+    // The candidates, the text, the check try's write, the claim, the judge
+    // try's write, the reply's write, the final write: 7 more.
+    assert_eq!(ts.calls.get(), 13);
     assert!(alerts.alerts.borrow().is_empty());
 }
 
@@ -247,7 +298,8 @@ async fn nothing_to_summarise_costs_one_call_and_no_judge() {
     let ts = world();
     let w = Llm::writer(vec![Answer::Value(json!({"nothing": "only an exhibit"}))]);
     let j = Llm::judge(vec![]);
-    let t = run(&ts, &MemStore::default(), &w, &j).await;
+    let ticks = finish(&ts, &MemStore::default(), &w, &j, NT).await;
+    let t = ticks.last().unwrap();
     assert!(
         t.line
             .contains(": empty, 0 of 0 points passed, 1 model calls"),
@@ -271,7 +323,8 @@ async fn points_all_refused_by_code_cost_one_call() {
     bad["quote"] = json!("the Board commenced an investigation of the whole industry");
     let w = Llm::writer(vec![Answer::Value(json!({"points": [bad]}))]);
     let j = Llm::judge(vec![]);
-    let t = run(&ts, &MemStore::default(), &w, &j).await;
+    let ticks = finish(&ts, &MemStore::default(), &w, &j, NT).await;
+    let t = ticks.last().unwrap();
     assert!(
         t.line
             .contains(": refused, 0 of 1 points passed, 1 model calls"),
@@ -299,7 +352,7 @@ async fn more_than_four_points_have_their_extras_refused() {
     }
     let w = Llm::writer(vec![Answer::Value(json!({ "points": items }))]);
     let j = Llm::judge(vec![verdicts(&[1])]);
-    run(&ts, &MemStore::default(), &w, &j).await;
+    finish(&ts, &MemStore::default(), &w, &j, NT).await;
     let rec = record(&ts, NT);
     assert_eq!(rec.points.len(), 5);
     assert_eq!(
@@ -309,34 +362,70 @@ async fn more_than_four_points_have_their_extras_refused() {
     assert!(rec.points[0].passed);
 }
 
+/// A reply in neither shape ends its try (the checks read it, the writer
+/// is not paid again for it within the try); the next try is a new writer
+/// call made by a later message, and the record keeps why the first did not
+/// finish.
 #[tokio::test]
-async fn a_malformed_writer_reply_leaves_the_try_unfinished() {
+async fn a_malformed_writer_reply_ends_its_try() {
     let ts = world();
-    let w = Llm::writer(vec![Answer::Value(json!({"summary": "x"}))]);
-    let t = run(&ts, &MemStore::default(), &w, &Llm::judge(vec![])).await;
-    assert!(
-        t.line.contains(
-            ": pending, 0 of 0 points passed, 1 model calls; try 1 of 3; the reply has neither"
-        ),
-        "{}",
-        t.line
+    let alerts = MemStore::default();
+    let w = Llm::writer(vec![
+        Answer::Value(json!({"summary": "x"})),
+        Answer::Value(json!({"nothing": "only an exhibit"})),
+    ]);
+    let j = Llm::judge(vec![]);
+    run(&ts, &alerts, &w, &j).await;
+    let t = run(&ts, &alerts, &w, &j).await;
+    assert_eq!(
+        t.line,
+        format!(
+            "{}: try 1 of 3 did not finish: the reply has neither a \"points\" list nor \"nothing\"; a new try waits for a later message",
+            label()
+        )
     );
-    // Tried again by a later message, not at once.
     assert!(!t.follow_up);
     let row = ts.summary(NT).unwrap();
     assert_eq!(
         (row.state.as_str(), row.attempts, row.calls),
         ("pending", 1, 1)
     );
-    assert!(record(&ts, NT).writer_reply.is_some());
+    let rec = record(&ts, NT);
+    assert_eq!(rec.stage, Stage::Write);
+    assert!(rec.writer_reply.is_some());
+    // The new try.
+    finish(&ts, &alerts, &w, &j, NT).await;
+    let row = ts.summary(NT).unwrap();
+    assert_eq!(
+        (row.state.as_str(), row.attempts, row.calls),
+        ("empty", 2, 2)
+    );
+    assert_eq!(
+        record(&ts, NT).earlier,
+        ["try 1: the reply has neither a \"points\" list nor \"nothing\""]
+    );
 }
 
 #[tokio::test]
 async fn a_judge_reply_with_text_after_its_json_is_retried_once() {
     let ts = world();
+    let alerts = MemStore::default();
     let w = Llm::writer(vec![Answer::Value(json!({"points": [nvda_point()]}))]);
     let j = Llm::judge(vec![text_after_json(), verdicts(&[1])]);
-    let t = run(&ts, &MemStore::default(), &w, &j).await;
+    run(&ts, &alerts, &w, &j).await;
+    let t = run(&ts, &alerts, &w, &j).await;
+    assert!(
+        t.line.contains("text after the JSON object")
+            && t.line.ends_with("; judge retry queued; try 1 of 3"),
+        "{}",
+        t.line
+    );
+    assert!(t.follow_up);
+    let rec = record(&ts, NT);
+    assert_eq!((rec.stage, rec.judge_tries), (Stage::Checked, 1));
+    assert_eq!(ts.summary(NT).unwrap().calls, 2);
+    // The retry: the checks are not run again.
+    let t = run(&ts, &alerts, &w, &j).await;
     assert!(
         t.line
             .contains(": passed, 1 of 1 points passed, 3 model calls"),
@@ -344,24 +433,32 @@ async fn a_judge_reply_with_text_after_its_json_is_retried_once() {
         t.line
     );
     let rec = record(&ts, NT);
+    assert_eq!((rec.check_tries, rec.judge_tries), (1, 2));
     assert_eq!(rec.judge_errors.len(), 1);
-    assert!(rec.judge_errors[0].contains("text after the JSON object"));
     assert_eq!(calls_used(&ts).as_deref(), Some("3"));
 
-    // Twice unreadable: the try did not finish, nothing passed.
+    // Twice unreadable: the try is over, nothing passed.
     let ts = world();
     let w = Llm::writer(vec![Answer::Value(json!({"points": [nvda_point()]}))]);
     let j = Llm::judge(vec![text_after_json(), Answer::Value(json!({"ok": true}))]);
-    let t = run(&ts, &MemStore::default(), &w, &j).await;
+    for _ in 0..2 {
+        run(&ts, &alerts, &w, &j).await;
+    }
+    let t = run(&ts, &alerts, &w, &j).await;
     assert!(
-        t.line
-            .contains(": pending, 0 of 1 points passed, 3 model calls"),
+        t.line.ends_with(
+            "try 1 of 3 did not finish: the reply has no \"verdicts\" list; a new try waits for a later message"
+        ),
         "{}",
         t.line
     );
     let row = ts.summary(NT).unwrap();
-    assert_eq!((row.state.as_str(), row.points), ("pending", None));
-    assert_eq!(record(&ts, NT).judge_errors.len(), 2);
+    assert_eq!(
+        (row.state.as_str(), row.points, row.calls),
+        ("pending", None, 3)
+    );
+    let rec = record(&ts, NT);
+    assert_eq!((rec.judge_errors.len(), rec.judge_replies.len()), (2, 1));
     assert_eq!(j.calls.get(), 2);
 }
 
@@ -385,7 +482,7 @@ async fn the_judge_only_removes_points() {
         json!({"verdicts": [edited, no, ok_verdict(3)],
         "points": [{"quote": "x", "en": "An added point.", "zh": "新增"}]}),
     )]);
-    run(&ts, &MemStore::default(), &w, &j).await;
+    finish(&ts, &MemStore::default(), &w, &j, NT).await;
     let row = ts.summary(NT).unwrap();
     let points: Vec<Point> = serde_json::from_str(row.points.as_deref().unwrap()).unwrap();
     assert_eq!(points.len(), 1);
@@ -408,7 +505,7 @@ async fn with_one_call_left_nothing_starts_and_the_cap_is_alerted_once() {
         let t = run(&ts, &alerts, &w, &j).await;
         assert!(
             t.line.starts_with(
-                "track:summary: fewer than 2 of the monthly cap of 60 calls left; skipped"
+                "track:summary: fewer than 2 calls left (monthly cap of 60 calls); skipped"
             ),
             "{}",
             t.line
@@ -430,20 +527,66 @@ async fn with_one_call_left_nothing_starts_and_the_cap_is_alerted_once() {
     assert!(run(&ts, &alerts, &w, &j).await.line.contains("skipped"));
 }
 
+/// A judge retry the cap refuses waits for next month with its checked
+/// points kept; it counts no try (review nit 14).
+#[tokio::test]
+async fn a_try_stopped_by_the_cap_counts_no_attempt() {
+    let ts = world();
+    ts.kv
+        .borrow_mut()
+        .insert("track_summary_calls:2026-12".into(), "58".into());
+    let alerts = MemStore::default();
+    let w = Llm::writer(vec![Answer::Value(json!({"points": [nvda_point()]}))]);
+    let j = Llm::judge(vec![text_after_json(), verdicts(&[1])]);
+    run(&ts, &alerts, &w, &j).await;
+    run(&ts, &alerts, &w, &j).await;
+    for k in 0..2 {
+        let t = run(&ts, &alerts, &w, &j).await;
+        let want = format!(
+            "{}: the judge waits (monthly cap of 60 calls); skipped",
+            label()
+        );
+        assert!(t.line.starts_with(&want), "{}", t.line);
+        assert_eq!(
+            t.line.ends_with("; alerted track-summary-cap:2026-12"),
+            k == 0
+        );
+        assert!(!t.follow_up);
+    }
+    let row = ts.summary(NT).unwrap();
+    assert_eq!((row.attempts, row.calls), (1, 2));
+    let rec = record(&ts, NT);
+    assert_eq!((rec.stage, rec.judge_tries), (Stage::Checked, 1));
+    assert_eq!(calls_used(&ts).as_deref(), Some("60"));
+    // Next month the judge is called on the same checked points.
+    let jan: DateTime<Utc> = "2027-01-04T15:00:00Z".parse().unwrap();
+    let t = summary_tick(jan, &ts, &alerts, &w, &j, &cfg())
+        .await
+        .unwrap();
+    assert!(
+        t.line
+            .contains(": passed, 1 of 1 points passed, 3 model calls; try 1 of 3"),
+        "{}",
+        t.line
+    );
+    assert_eq!(j.calls.get(), 2);
+}
+
 #[tokio::test]
 async fn a_try_is_counted_before_the_writer_call_and_given_up_after_three() {
     let ts = world();
     let alerts = MemStore::default();
     let j = Llm::judge(vec![]);
-    // Two tries killed during the writer call: each counted.
+    // Two tries killed during the writer call: each counted, with its call.
     for k in 1..=2 {
-        let w = Llm::writer(vec![Answer::Hang]);
-        let c = cfg();
-        let f = summary_tick(now(), &ts, &alerts, &w, &j, &c);
-        assert!(Box::pin(f).now_or_never().is_none());
+        assert!(killed(&ts, &alerts, &Llm::writer(vec![Answer::Hang]), &j));
         let row = ts.summary(NT).unwrap();
-        assert_eq!((row.state.as_str(), row.attempts), ("pending", k));
-        assert_eq!(record(&ts, NT).note.as_deref(), Some("try started"));
+        assert_eq!(
+            (row.state.as_str(), row.attempts, row.calls),
+            ("pending", k, k)
+        );
+        let rec = record(&ts, NT);
+        assert_eq!((rec.stage, rec.calls, rec.attempt), (Stage::Write, 1, k));
     }
     // The third fails: given up, one alert.
     let w = Llm::writer(vec![Answer::Fail(ProviderError::Http(529))]);
@@ -451,11 +594,19 @@ async fn a_try_is_counted_before_the_writer_call_and_given_up_after_three() {
     assert!(t.line.contains(": failed, 0 of 0 points passed, 1 model calls; try 3 of 3; alerted track-summary-failed:0001045810-26-000095"), "{}", t.line);
     assert!(t.follow_up, "the 8-K waits");
     let row = ts.summary(NT).unwrap();
-    assert_eq!((row.state.as_str(), row.attempts), ("failed", 3));
-    assert!(record(&ts, NT)
-        .writer_error
-        .unwrap()
-        .contains("http status 529"));
+    assert_eq!(
+        (row.state.as_str(), row.attempts, row.calls),
+        ("failed", 3, 3)
+    );
+    let rec = record(&ts, NT);
+    assert!(rec.writer_error.unwrap().contains("http status 529"));
+    assert_eq!(
+        rec.earlier,
+        [
+            "try 1: the writer call never returned",
+            "try 2: the writer call never returned"
+        ]
+    );
     {
         let a = alerts.alerts.borrow();
         assert_eq!(a.len(), 1);
@@ -469,10 +620,7 @@ async fn a_try_is_counted_before_the_writer_call_and_given_up_after_three() {
     let ts = world();
     let alerts = MemStore::default();
     for _ in 0..3 {
-        let w = Llm::writer(vec![Answer::Hang]);
-        let c = cfg();
-        let f = summary_tick(now(), &ts, &alerts, &w, &j, &c);
-        assert!(Box::pin(f).now_or_never().is_none());
+        assert!(killed(&ts, &alerts, &Llm::writer(vec![Answer::Hang]), &j));
     }
     let t = run(&ts, &alerts, &Llm::writer(vec![]), &j).await;
     assert!(
@@ -483,8 +631,125 @@ async fn a_try_is_counted_before_the_writer_call_and_given_up_after_three() {
         t.line
     );
     assert_eq!(ts.summary(NT).unwrap().state, "failed");
-    // Its record keeps the last try's.
     assert_eq!(record(&ts, NT).attempt, 3);
+    assert_eq!(alerts.alerts.borrow().len(), 1);
+}
+
+/// The CPU ruling: a message killed right after the writer's reply is
+/// stored is redelivered and goes on from the stored reply; the writer is
+/// never paid twice.
+#[tokio::test]
+async fn a_kill_after_the_writer_reply_is_stored_never_repays_it() {
+    let ts = world();
+    let alerts = MemStore::default();
+    *ts.summary_kill_after.borrow_mut() = Some(r#""stage":"replied""#.into());
+    let w = Llm::writer(vec![Answer::Value(json!({"points": [nvda_point()]}))]);
+    assert!(killed(&ts, &alerts, &w, &Llm::judge(vec![])));
+    let row = ts.summary(NT).unwrap();
+    assert_eq!((row.attempts, row.calls), (1, 1));
+    assert_eq!(record(&ts, NT).stage, Stage::Replied);
+    // Redelivered: checked and judged from the stored reply.
+    let t = run(
+        &ts,
+        &alerts,
+        &Llm::writer(vec![]),
+        &Llm::judge(vec![verdicts(&[1])]),
+    )
+    .await;
+    assert!(
+        t.line
+            .contains(": passed, 1 of 1 points passed, 2 model calls"),
+        "{}",
+        t.line
+    );
+    assert_eq!(w.calls.get(), 1);
+    assert_eq!(calls_used(&ts).as_deref(), Some("2"));
+}
+
+/// The same for the judge: killed right after its reply is stored, the next
+/// message reads the stored verdicts; the judge is never paid twice.
+#[tokio::test]
+async fn a_kill_after_the_judge_reply_is_stored_never_repays_it() {
+    let ts = world();
+    let alerts = MemStore::default();
+    let w = Llm::writer(vec![Answer::Value(json!({"points": [nvda_point()]}))]);
+    let j = Llm::judge(vec![verdicts(&[1])]);
+    run(&ts, &alerts, &w, &j).await;
+    *ts.summary_kill_after.borrow_mut() = Some(r#""stage":"judged""#.into());
+    assert!(killed(&ts, &alerts, &w, &j));
+    let rec = record(&ts, NT);
+    assert_eq!((rec.stage, rec.judge_replies.len()), (Stage::Judged, 1));
+    let calls_before = ts.calls.get();
+    let t = run(&ts, &alerts, &Llm::writer(vec![]), &Llm::judge(vec![])).await;
+    assert!(
+        t.line
+            .contains(": passed, 1 of 1 points passed, 2 model calls"),
+        "{}",
+        t.line
+    );
+    // The verdicts alone: the candidates and the final write.
+    assert_eq!(ts.calls.get() - calls_before, 2);
+    assert_eq!(j.calls.get(), 1);
+    assert_eq!(calls_used(&ts).as_deref(), Some("2"));
+}
+
+/// Checks killed three times on a stored reply: the filing fails with no
+/// other call (a code-only step cannot run forever).
+#[tokio::test]
+async fn checks_killed_three_times_fail_the_filing_with_no_call() {
+    let ts = world();
+    let alerts = MemStore::default();
+    let w = Llm::writer(vec![Answer::Value(json!({"points": [nvda_point()]}))]);
+    let j = Llm::judge(vec![]);
+    run(&ts, &alerts, &w, &j).await;
+    for k in 1..=3 {
+        *ts.summary_kill_after.borrow_mut() = Some(format!("\"check_tries\":{k}"));
+        assert!(killed(&ts, &alerts, &w, &j), "{k}");
+    }
+    let t = run(&ts, &alerts, &w, &j).await;
+    assert!(t.line.contains(": failed, 0 of 0 points passed, 1 model calls; try 1 of 3; alerted track-summary-failed:"), "{}", t.line);
+    assert_eq!(
+        record(&ts, NT).note.as_deref(),
+        Some("the code checks never finished on the stored reply")
+    );
+    assert_eq!(calls_used(&ts).as_deref(), Some("1"));
+}
+
+/// The worst case: every judge call killed. 3 writer tries of 1 writer and
+/// 2 judge calls each, then `failed`: 9 calls, one a message at most.
+#[tokio::test]
+async fn a_filing_spends_at_most_nine_calls() {
+    let ts = world();
+    let alerts = MemStore::default();
+    let w = Llm::writer(
+        (0..3)
+            .map(|_| Answer::Value(json!({"points": [nvda_point()]})))
+            .collect(),
+    );
+    let j = Llm::judge((0..6).map(|_| Answer::Hang).collect());
+    let mut messages = 0;
+    while ts.summary(NT).is_none_or(|r| r.state == "pending") {
+        messages += 1;
+        assert!(messages < 30, "the filing never ended");
+        let used = calls_used(&ts)
+            .unwrap_or_default()
+            .parse::<u32>()
+            .unwrap_or(0);
+        let c = cfg();
+        let _ = Box::pin(summary_tick(now(), &ts, &alerts, &w, &j, &c)).now_or_never();
+        let after = calls_used(&ts)
+            .unwrap_or_default()
+            .parse::<u32>()
+            .unwrap_or(0);
+        assert!(after - used <= 1, "one call a message at most");
+    }
+    let row = ts.summary(NT).unwrap();
+    assert_eq!(
+        (row.state.as_str(), row.attempts, row.calls),
+        ("failed", 3, 9)
+    );
+    assert_eq!((w.calls.get(), j.calls.get()), (3, 6));
+    assert_eq!(calls_used(&ts).as_deref(), Some("9"));
     assert_eq!(alerts.alerts.borrow().len(), 1);
 }
 
@@ -518,19 +783,141 @@ async fn a_notice_first_then_the_newest_within_45_days() {
     let alerts = MemStore::default();
     let j = Llm::judge(vec![]);
     let mut order = vec![];
-    loop {
+    for _ in 0..10 {
         let w = Llm::writer(vec![Answer::Value(json!({"nothing": "x"}))]);
         let t = run(&ts, &alerts, &w, &j).await;
         if t.line == "track:summary: nothing to summarise" {
             assert!(!t.follow_up);
             break;
         }
-        order.push(t.line.split_whitespace().nth(1).unwrap().to_string());
-        assert_eq!(t.follow_up, order.len() < 3, "{}", t.line);
+        let acc = t.line.split_whitespace().nth(1).unwrap().to_string();
+        if t.line.contains(": writer replied") {
+            // Its checks come next, before any other filing.
+            assert!(t.follow_up);
+            order.push(acc);
+        } else {
+            assert_eq!(order.last(), Some(&acc), "{}", t.line);
+            assert!(t.line.contains(": empty"), "{}", t.line);
+            assert_eq!(t.follow_up, order.len() < 3, "{}", t.line);
+        }
     }
     assert_eq!(order, [NT, "k-new", K8]);
     // 44 days ago is in, 46 is out: on 2026-12-11 the window starts 2026-10-27.
     assert!(ts.summary("k-old").is_none() && ts.summary("k-none").is_none());
+}
+
+/// Runs in a child process (`each_stage_compiles_only_what_it_warmed`),
+/// where no other test has compiled anything yet.
+#[test]
+fn warm_probe() {
+    let Ok(stage) = std::env::var("SUMMARY_WARM_PROBE") else {
+        return;
+    };
+    let compiled = crate::insight::compiled;
+    let k8 = SummarySource {
+        ticker: "NVDA".into(),
+        form: "8-K".into(),
+        items: "5.02".into(),
+        filing_date: "2026-12-01".into(),
+        text: K8_TEXT.into(),
+        ..Default::default()
+    };
+    let point = serde_json::from_value::<Point>(nvda_point()).unwrap();
+    match stage.as_str() {
+        "write" | "judge" => {
+            // Prompts, the stored replies' JSON reads and the verdicts: no
+            // pattern at all.
+            write::prompt(&k8, "Nvidia");
+            write::parse(&json!({"points": [nvda_point()]})).unwrap();
+            judge::prompt(&k8, "Nvidia", &[point]);
+            let mut rec = Record::new(&k8, &cfg());
+            rec.points.push(PointRecord {
+                point: Some(serde_json::from_value(nvda_point()).unwrap()),
+                ..Default::default()
+            });
+            let v = judge::parse(&json!({"verdicts": [ok_verdict(1)]}), 1).unwrap();
+            apply_verdicts(&mut rec, &[0], v);
+            assert_eq!(compiled(), 0, "the {stage} stage compiled a pattern");
+        }
+        "check" => {
+            let nt = SummarySource {
+                ticker: "NVDA".into(),
+                form: "NT 10-Q".into(),
+                filing_date: "2026-12-04".into(),
+                period_end: Some("2026-10-25".into()),
+                text: nvda_reason(),
+                ..Default::default()
+            };
+            warm_check();
+            let c0 = compiled();
+            let lines = [
+                (EN, ZH),
+                (
+                    "Nvidia says it expects to file by December 9, 2026, for fiscal 2027 Q3.",
+                    "英伟达表示，预计于2026年12月9日前提交2027财年第三季度报告，涉及两名高管。",
+                ),
+                (
+                    "NVDA reported revenue of $57.0 billion, up 62%, and will buy back shares.",
+                    "文件显示，营收为570亿美元，增长62%，建议买入，股价将上涨。",
+                ),
+                (
+                    "According to the filing, three directors left last month.",
+                    "英伟达称，三名董事上月离职，金额为5百万美元。",
+                ),
+            ];
+            let mut n = 0;
+            for src in [&nt, &k8] {
+                for (en, zh) in lines {
+                    let p = Point {
+                        quote: QUOTE.into(),
+                        en: en.into(),
+                        zh: zh.into(),
+                    };
+                    check::check(&p, src, "Nvidia", &[]);
+                    let p = Point {
+                        quote: "the company appointed a new Chief Financial Officer".into(),
+                        en: en.into(),
+                        zh: zh.into(),
+                    };
+                    check::check(&p, src, "Nvidia", &[QUOTE]);
+                    n += 2;
+                }
+            }
+            assert!(n >= 16);
+            assert_eq!(
+                compiled(),
+                c0,
+                "the check stage compiled a pattern its warm missed"
+            );
+        }
+        other => panic!("unknown stage {other}"),
+    }
+}
+
+/// Each stage, in a fresh process: the check stage's `warm_check` compiles
+/// every pattern its checks use (none after it, so the judge call it pays
+/// for comes after all compiling), and the write, judge and verdict stages
+/// compile none.
+#[test]
+fn each_stage_compiles_only_what_it_warmed() {
+    let exe = std::env::current_exe().unwrap();
+    for s in ["write", "check", "judge"] {
+        let out = std::process::Command::new(&exe)
+            .args([
+                "--exact",
+                "track::summary::tests::warm_probe",
+                "--test-threads=1",
+            ])
+            .env("SUMMARY_WARM_PROBE", s)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+            "{s}: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }
 
 #[tokio::test]

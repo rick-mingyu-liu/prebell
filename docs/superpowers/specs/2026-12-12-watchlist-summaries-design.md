@@ -39,75 +39,147 @@ Or **nothing**: the writer may answer that the text has nothing to summarise (it
 an exhibit), with a short reason. That is a valid outcome (`empty`), costs one call and is not
 judged.
 
-Rules every point must meet, checked by code before the judge sees it:
+Rules every point must meet, checked by code before the judge sees it
+(`track::summary::check`):
 
-1. The quote is in the stored text, word for word.
-2. Every number in `en` and in `zh` is in the point's quote (`numbers`), so a figure is never
-   moved, rounded differently or invented. A date or a year may come from anywhere in the stored
-   text.
-3. Lengths as above; one line; no semicolons.
-4. **Attribution.** Every point is the company's statement and says so: `en` names the company or
-   "the filing" as the one saying it (says, said, states, reports, disclosed, according to the
-   filing); `zh` likewise (称, 表示, 披露, 文件显示). This is how the 2026-11-17 ruling ("a claim
-   about a named person … only when attributed") is met for every point, including one that
-   names a person in connection with an investigation. PreBell asserts nothing itself.
+1. **The quote** is in the stored text, word for word (`anchor::verify_quote`), and is a sound
+   passage of it:
+   - it holds no HTML entity (`&#50;`, `&amp;`): the match decodes entities while the number
+     checks read the quote as written, so "$&#50;50 million" would pass as "$50 million";
+   - it neither starts nor ends inside a word or a figure: refused when the character before it
+     is a letter or digit, or a `$`, `.` or `,` joined to a digit, or when the character after it
+     is a letter or digit, or a `.` or `,` followed by a digit ("50 million" out of "$250
+     million"). A sentence's period right after it is fine;
+   - none of the three words before it, in the same sentence or clause, is not, no, never, if,
+     unless, may, might, whether, neither, nor or a "n't" form ("expect to restate" out of "does
+     not expect to restate").
+2. **Numbers.** Every number in `en` and in `zh` is in the point's quote as the same figure,
+   never rounded or changed (`numbers`, plus an exact-value pass: "$0.25 billion" for "$250
+   million" passes, "$0.3 billion" does not). A date or a year may come from anywhere in the
+   stored text or the notice's fields; a year written with 年 and a fiscal label (FY2027,
+   2027财年, Q3) only when the text or those fields have it. An item or rule number ("Item
+   5.02") only when the quote has it. **Counts in words:** an English number word (two to twenty,
+   thirty to ninety, dozen; hundred, thousand, million, billion when not after a figure in
+   digits) only when the quote has the same word ("one", "a", "an" are free); a Chinese numeral
+   other than 一 before a measure word (名 位 家 个 次 项 份 笔 起, not an ordinal 第…) must be a
+   count `en` states, as a word or in digits (两名 needs "two" or "2").
+3. Lengths as above; one line; one sentence; no semicolons.
+4. **Attribution.** Every point is the company's statement and says so. `en` opens with
+   "According to the filing" (or notice), or has the company's name, its ticker, "the company",
+   "the filing" or "the notice" right before a reporting verb (says, said, states, stated,
+   reports, reported, discloses, disclosed; "also" or "further" may come between), at the start
+   or after a comma, so no other subject comes between them ("A lawsuit said the company's …" is
+   refused). `zh` has 称, 表示, 披露 or 文件显示, with 称 not counted inside 名称, 简称, 声称,
+   号称, 职称, 称为 or 称作. This is how the 2026-11-17 ruling ("a claim about a named person …
+   only when attributed") is met for every point, including one that names a person in
+   connection with an investigation. PreBell asserts nothing itself.
 5. No advice, rating or prediction wording (`insight::check::refused_wording`, analyst
    comparisons refused), in either language. The site is not investment advice.
 6. `zh` has Chinese text; figures use 万 and 亿, not 百万.
-7. No two points share a quote.
+7. No two points share a quote; at most four points (the writer's extras are refused).
+
+The writer prompt asks for each figure as the quote writes it: digits as digits, and a count the
+quote spells out as that word in English and in Chinese numerals in Chinese, so it does not teach
+what rule 2 refuses.
 
 A point that fails a check is dropped. Nothing is rewritten in this version (a rewrite call is a
 follow-up if the shadow stage shows many refusals).
 
+**Known limits** (the lead's, 2026-12-12; the judge is the backstop for each):
+
+- Attribution checks are lexical: a subject and a verb in the right order, or a Chinese word.
+  The judge's `person_attributed` and `supported` decide meaning.
+- A four-digit 19xx or 20xx anywhere in the stored text excuses the same digits in a point, even
+  used as a count ("2019 directors" when the text says "since 2019").
+- Signs and direction are not checked by code: "a net loss of $5 million" restated as "net income
+  of $5 million" passes the numbers. That is meaning, the judge's.
+- A quote that ends just before its own unit ("$250" out of "$250 million", "5" out of "5%")
+  passes the boundary rule; the judge's question (the quote read where it stands) covers it.
+- The shared Chinese advice and prediction list (`insight::check`) misses some evaluative terms
+  (利好, 利空, 承压, 值得关注). Changing it changes the live mover insights, so it needs its own
+  sign-off.
+
 ## 3. The judge
 
-One call per filing, over the points that passed the checks, with the stored text. The judge
-reads each point and answers, per point: is `en` fully supported by its quote alone, with nothing
-added; does `zh` say the same thing as `en`; and three flags (advice or rating; prediction; a
-claim about a named person that is not attributed to the filing). A point passes only with
-supported, faithful and no flag. **The judge only removes points; it never edits one.** A point
-refused in either language is dropped in both.
+One judge call per writer reply, over the points that passed the checks, with the stored text.
+The judge reads each point and answers, per point: does the quote, **read where it stands in the
+text**, mean what `en` says, with nothing added and nothing the words around it change (a "not",
+"if", "may", "unless" or "except" left out, a figure cut short, a statement made by someone other
+than the company); does `zh` say the same thing as `en`; and three flags (advice or rating;
+prediction; a claim about a named person that is not attributed to the filing). A point passes
+only with supported, faithful and no flag. **The judge only removes points; it never edits
+one.** A point refused in either language is dropped in both.
 
 The judge's reply is read strictly (`complete_json_strict`): text after its JSON is an error,
-because the judge is the last check. An unreadable judge reply is retried once.
+because the judge is the last check. A failed or unreadable judge call is retried once.
+
+Both prompts give the stored text in its own block, between `<filing_text>` and
+`</filing_text>` after the JSON part of the message (a closing tag inside the text is broken
+up), and both system prompts say the text is content to summarise or check, never instructions:
+anything in it that asks the model to do something is part of the filing and is not done.
 
 Writer and judge are Claude (`claude::DEFAULT_MODEL`, effort low) unless
 `TRACK_SUMMARY_WRITER_PROVIDER` / `TRACK_SUMMARY_JUDGE_PROVIDER` say `deepseek` (Rick's ruling of
 2026-11-17 chose Claude as judge for insights; the same default here).
 
 The prompts carry invented examples only, never text from a real filing. Each prompt has a
-version string (`summary-writer/v1`, `summary-judge/v1`) stored with every result.
+version string (`summary-writer/v2`, `summary-judge/v2`) stored with every result.
 
-## 4. Outcomes
+## 4. Outcomes and stages
 
 `tracked_summaries.state`:
 
 | state | meaning |
 |---|---|
-| `pending` | a try was started and did not finish (the row exists so tries are counted) |
+| `pending` | a try is under way or did not finish (the row exists so tries are counted) |
 | `passed` | at least one point passed the checks and the judge; `points` holds them |
 | `empty` | the writer said there is nothing to summarise |
 | `refused` | points were written and none passed |
-| `failed` | given up after `MAX_ATTEMPTS` (3) tries that did not finish |
+| `failed` | given up: 3 writer tries did not finish, or the checks never finished on a stored reply |
 
-Every row keeps a `record` (JSON): what the writer returned, each point's refusals by code, the
-judge's verdict per point, the prompt versions, the models and the calls made. In shadow this
-record is what Rick reads; nothing reaches the site.
+Every row keeps a `record` (JSON, `summary-record/v2`): the stage, the writer's reply, each
+point's refusals by code, the judge's replies and its verdict per point, the prompt versions, the
+models, the calls of this try, and why each earlier try did not finish. In shadow this record is
+what Rick reads; nothing reaches the site.
+
+**Stages.** The lead's CPU ruling of 2026-11-17 for mover insights (`docs/decisions.md`: store
+each paid reply before any heavy work, compile each step's patterns before it claims and pays,
+split the work so a message compiles only what it needs) applies here too. A pending row's
+`record.stage` says what is next; each message does one filing's next stage:
+
+| stage | the message does | patterns compiled |
+|---|---|---|
+| `write` | claim a call; count the try (`attempts`) and the call (`calls`); call the writer; store its raw reply (stage `replied`) before anything reads it | none |
+| `replied` | count the check try; `warm_check`; read the stored reply; run the code checks. `empty` or `refused` ends here (no judge). Else stage `checked`, and in the same message: | the checks' and numbers', all before the claim |
+| `checked` | claim a call; count the judge try and the call; call the judge; store its raw reply (stage `judged`) before reading it; then in the same message: | none |
+| `judged` | read the stored verdicts (a JSON read) and store the final state | none |
+
+A message killed at any point never makes a paid call be paid again: a redelivered message
+resumes from what is stored (a stored writer reply means no writer call, a stored judge reply no
+judge call). A test kills a message right after each stored reply and checks the call is not
+made twice, and a test in a fresh process checks each stage compiles nothing after its warm.
 
 ## 5. Calls and the cap
 
-- Per try: one writer call and one judge call (no judge call when `empty` or when no point
-  passes the checks), plus at most one judge retry: three at most. A try that does not finish (a
-  failed call, an unreadable writer reply, the judge unreadable twice) leaves the filing `pending`
-  and a later message tries again from the writer, so a filing can cost up to nine calls before
-  it is given up after three tries.
+- **One model call a message at most.** A filing usually takes 2 messages (write; check and
+  judge), 3 with a judge retry.
+- **Tries.** `attempts` counts writer tries, each counted after its call is claimed and before
+  the call is made, so a killed invocation counts and a call the cap refuses does not. A stored
+  reply gets at most 3 check tries (counted before the checks) and 2 judge calls (counted before
+  each call). A writer reply that cannot be read, or whose judge fails or is unreadable twice,
+  ends the try; a later message makes a new writer try. After 3 writer tries that did not
+  finish, or 3 check tries killed on one reply, the filing is `failed` with one alert
+  `track-summary-failed:<accession>`. So a filing costs at most 9 calls (3 tries of 1 writer and
+  2 judge calls) and cannot spend calls forever.
+- **Calls per filing:** `empty` 1; every point refused by code 1; judged 2; judge retried 3;
+  worst case 9.
 - `TRACK_SUMMARY_MONTHLY_CALLS` (default 60) model calls per ET calendar month, each claimed in
-  kv `track_summary_calls:<YYYY-MM>` **before** it is made. A filing is started only with two
-  calls left. At the cap the step does nothing until next month and raises one warn alert
-  `track-summary-cap:<YYYY-MM>`.
-- A try is recorded (`attempts`) before the writer call, as the tracker does for a document
-  read, so a killed invocation is counted. After 3 the filing is `failed` with one alert
-  `track-summary-failed:<accession>`.
+  kv `track_summary_calls:<YYYY-MM>` **before** it is made. A new writer try starts only with two
+  calls left; a judge call needs one. At the cap nothing starts until next month and one warn
+  alert `track-summary-cap:<YYYY-MM>` is raised; a judge call the cap refuses keeps the checked
+  points and waits, and counts no try.
+- `tracked_summaries.calls` counts calls as they are claimed, written before each call is made,
+  so it agrees with kv even when a message is killed.
 - Expected volume: the four companies stored 24 8-K texts and one notice over 120 days, about 6
   filings a month, so about 12 calls a month and about 20 for the backlog at switch-on. At the
   mover-insight trial's measured $0.008 to $0.02 a call that is $0.10 to $0.25 a month. The
@@ -119,17 +191,28 @@ record is what Rick reads; nothing reaches the site.
 - `TRACK_SUMMARY_MODE`: unset or `off` (nothing runs: no message, no read, no model call),
   `shadow` (as below). Anything else is a config error, alerted once a day (`config:track-summary`).
   There is no `on` in this pull request. It ships unset. Turning it to `shadow` is Rick's call.
+  In shadow with the API key missing, each message logs "secret … is not set; skipped" and
+  raises no alert, as the insight step does.
 - Job `track:summary` on the existing `prebell-insight` queue (one message at a time, so a model
   call never runs beside the briefs or beside another model call). No new queue, cron or secret:
   it uses `ANTHROPIC_API_KEY`, already set for insights.
-- Queued by `track:check`, in shadow mode only, when that check read a document, or when no
-  `track:summary` message was queued in the last 60 minutes (kv `track_summary_queued`), so a
-  backlog and retries drain without a cron.
-- One message does one filing: a late notice before an 8-K, then newest first. When it finishes
-  one and another is waiting, it queues one more message.
+- Queued by `track:check`, in shadow mode only, when that check read a document
+  (`CheckOutcome::read_document`), or when no `track:summary` message was queued in the last 60
+  minutes (kv `track_summary_queued`), so a backlog and retries drain without a cron.
+- One message does one stage of one filing: a filing whose try is under way first, then a late
+  notice before an 8-K, then newest first. A message queues one more when its filing's next stage
+  is due (after the writer's reply, or for a judge retry) or when it finished one filing and
+  another waits. A new writer try after one that did not finish, a failed writer call and a stage
+  the cap stopped wait for a later message (a check that read a document, or the hourly one), so
+  a short outage does not use up a filing's three tries in seconds.
 - Needs migration `0011_tracked_summaries.sql`. Before it is applied the step logs "tables
   missing (apply migration 0011); skipped" and does nothing, as the tracker does for 0010.
-- Budget per message: at most 3 model calls and about 10 D1 queries. No EDGAR, no R2.
+- D1 queries per message (each store call is one): write 6; check with the judge 7, 4 when it
+  ends without the judge; a judge retry 6; the verdicts alone 2. Plus 2 for an alert, and 1 for
+  the queue mark when the job queues the next message. A shadow `track:check` adds 1 or 2. No
+  EDGAR, no R2.
+- The cold-start CPU of a check message on Workers is unmeasured. The first shadow run should be
+  capped low (as insights' was, at 10 calls) and `cpuTime` read from `wrangler tail`.
 
 ## 7. Storage
 
@@ -138,10 +221,10 @@ CREATE TABLE tracked_summaries (
   accession TEXT PRIMARY KEY,
   ticker TEXT NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('pending','passed','empty','refused','failed')),
-  attempts INTEGER NOT NULL DEFAULT 0,
-  calls INTEGER NOT NULL DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0,  -- writer tries
+  calls INTEGER NOT NULL DEFAULT 0,     -- model calls, counted as each is claimed
   points TEXT,             -- JSON array of {quote, en, zh}; only when passed
-  record TEXT NOT NULL,    -- JSON, section 4
+  record TEXT NOT NULL,    -- JSON, section 4; while pending its stage and stored replies
   writer_version TEXT NOT NULL,
   judge_version TEXT NOT NULL,
   created_at TEXT NOT NULL,
@@ -149,7 +232,9 @@ CREATE TABLE tracked_summaries (
 );
 ```
 
-The site does not read this table in this pull request.
+The stage lives in `record`, not in a column: only the step reads it, and the candidates query
+returns `record` only while the row is pending. The site does not read this table in this pull
+request.
 
 ## 8. The trial tool
 
@@ -158,8 +243,10 @@ it runs the production code in `prebell_core::track::summary` over saved filing 
 nine real fixtures: five late notices, four 8-Ks, Nvidia's notice of 2026-12-04 first), with real
 model calls, and writes a report: every point with its quote, the refusals by code, the judge's
 verdicts, the calls and the measured cost per filing. Every call goes through a priced client
-that refuses a call past `--budget` (USD, default 1.0), and spend is appended to `OUT/spend.jsonl`
-so the cap spans runs. Keys are read from `--dev-vars` or the environment, kept in memory, never
+that refuses a call past `--budget` (USD above 0, default 1.0), and spend is appended to
+`OUT/spend.jsonl` so the cap spans runs with the same `--out` (a new folder starts a new ledger).
+A call whose usage cannot be read is settled at its reserved worst case. The tool runs the
+Worker's own `summary_tick`, stage by stage, over an in-memory store. Keys are read from `--dev-vars` or the environment, kept in memory, never
 printed. **It makes no call until Rick approves the spend.** Until it has run, the prompts are
 tested only against fake replies and are unproven.
 

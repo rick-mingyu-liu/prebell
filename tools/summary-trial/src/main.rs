@@ -1,10 +1,12 @@
 //! Watchlist summaries, offline trial (design section 8,
 //! `docs/superpowers/specs/2026-12-12-watchlist-summaries-design.md`). Runs
-//! the production code (`prebell_core::track::summary::summarise`: writer,
-//! code checks, judge) over the nine saved filing documents, read as the
-//! tracker reads them (`notice::text` then `notice::read` or `body::read`),
-//! and writes `OUT/report.md` and `OUT/records.jsonl`. Every model call goes
-//! through `http::RecordingHttp`, priced and capped by `--budget`.
+//! the Worker's own step (`prebell_core::track::summary::summary_tick`: the
+//! write, check, judge and verdict stages, message by message) over the
+//! nine saved filing documents, read as the tracker reads them
+//! (`notice::text` then `notice::read` or `body::read`) and held in an
+//! in-memory store, and writes `OUT/report.md` and `OUT/records.jsonl`.
+//! Every model call goes through `http::RecordingHttp`, priced and capped by
+//! `--budget`.
 //!
 //! `--dry-run` prints the prompts and makes no call and reads no key.
 
@@ -14,12 +16,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use async_trait::async_trait;
 use prebell_core::insight::step::Config;
 use prebell_core::llm::{api_key_var, llm_from_env};
 use prebell_core::providers::LlmProvider;
-use prebell_core::track::store::SummarySource;
-use prebell_core::track::summary::{self, judge, write, Claim, Record, State};
+use prebell_core::store::MemStore;
+use prebell_core::track::store::{FilingRow, MemTrackStore, NoticeRow, SummarySource, TextRow};
+use prebell_core::track::summary::{self, judge, write, Record, State};
 use prebell_core::track::{body, is_notice, notice};
 
 use http::{Budget, RecordingHttp, ReqwestHttp};
@@ -28,53 +30,48 @@ use http::{Budget, RecordingHttp, ReqwestHttp};
 /// its filing. Dates are those signed in each document.
 struct Doc {
     file: &'static str,
+    /// The ticker, or for a company not on the earnings watchlist its
+    /// name (the step names a company it does not know by its ticker).
     ticker: &'static str,
-    /// The registrant's name, for companies not on the earnings watchlist.
-    name: Option<&'static str>,
     form: &'static str,
     items: &'static str,
     filing_date: &'static str,
 }
 
 /// Nvidia's notice of 2026-12-04 first, then the other notices, then the
-/// 8-Ks. The four notices of other companies carry a label, not a ticker.
+/// 8-Ks. The four notices of other companies carry their names as tickers.
 const DOCS: &[Doc] = &[
     Doc {
         file: "edgar_track_nt10q_nvda.htm",
         ticker: "NVDA",
-        name: None,
         form: "NT 10-Q",
         items: "",
         filing_date: "2026-12-04",
     },
     Doc {
         file: "edgar_track_nt10q_carmart.htm",
-        ticker: "CARMART",
-        name: Some("America's Car-Mart"),
+        ticker: "America's Car-Mart",
         form: "NT 10-Q",
         items: "",
         filing_date: "2026-12-11",
     },
     Doc {
         file: "edgar_track_nt10q_huckleberry.htm",
-        ticker: "HUCKLEBERRY",
-        name: Some("Huckleberry.ai"),
+        ticker: "Huckleberry.ai",
         form: "NT 10-Q",
         items: "",
         filing_date: "2026-12-10",
     },
     Doc {
         file: "edgar_track_nt10q_magmagna.htm",
-        ticker: "MAGMAGNA",
-        name: Some("Mag Magna"),
+        ticker: "Mag Magna",
         form: "NT 10-Q",
         items: "",
         filing_date: "2026-12-11",
     },
     Doc {
         file: "edgar_track_nt10q_oceanpower.htm",
-        ticker: "OCEANPOWER",
-        name: Some("Ocean Power Technologies"),
+        ticker: "Ocean Power Technologies",
         form: "NT 10-Q",
         items: "",
         filing_date: "2026-12-11",
@@ -82,7 +79,6 @@ const DOCS: &[Doc] = &[
     Doc {
         file: "edgar_track_8k_nvda_502.htm",
         ticker: "NVDA",
-        name: None,
         form: "8-K",
         items: "5.02",
         filing_date: "2026-12-09",
@@ -90,7 +86,6 @@ const DOCS: &[Doc] = &[
     Doc {
         file: "edgar_track_8k_nvda_502_exhibit.htm",
         ticker: "NVDA",
-        name: None,
         form: "8-K",
         items: "5.02",
         filing_date: "2026-11-23",
@@ -98,7 +93,6 @@ const DOCS: &[Doc] = &[
     Doc {
         file: "edgar_track_8k_spcx_203.htm",
         ticker: "SPCX",
-        name: None,
         form: "8-K",
         items: "2.03",
         filing_date: "2026-12-04",
@@ -106,7 +100,6 @@ const DOCS: &[Doc] = &[
     Doc {
         file: "edgar_track_8k_tsla_801.htm",
         ticker: "TSLA",
-        name: None,
         form: "8-K",
         items: "8.01",
         filing_date: "2026-12-07",
@@ -142,19 +135,73 @@ fn source(doc: &Doc, html: &str) -> Option<SummarySource> {
 }
 
 fn name_of(doc: &Doc) -> String {
-    doc.name
-        .map(String::from)
-        .unwrap_or_else(|| summary::company_name(doc.ticker))
+    summary::company_name(doc.ticker)
 }
 
-/// The budget is enforced by the priced client, so every call is claimed.
-struct Unlimited;
-
-#[async_trait(?Send)]
-impl Claim for Unlimited {
-    async fn claim(&self) -> Result<bool, String> {
-        Ok(true)
+/// The Worker's step over one document: its filing alone in an in-memory
+/// store, one `summary_tick` a message until it queues no other (the
+/// filing's record final, or a try stopped by a failed call or the
+/// budget). The record it ends with, and each message's line.
+async fn summarise(
+    src: &SummarySource,
+    writer: &dyn LlmProvider,
+    judge_llm: &dyn LlmProvider,
+    cfg: &Config,
+) -> Result<(Option<Record>, Vec<String>), String> {
+    let ts = MemTrackStore::default();
+    ts.state.borrow_mut().filings.push(FilingRow {
+        accession: src.accession.clone(),
+        ticker: src.ticker.clone(),
+        form: src.form.clone(),
+        items: src.items.clone(),
+        filing_date: src.filing_date.clone(),
+        accepted_at: format!("{}T21:00:00Z", src.filing_date),
+        read_state: "read".into(),
+        ..Default::default()
+    });
+    if is_notice(&src.form) {
+        ts.state.borrow_mut().notices.push(NoticeRow {
+            accession: src.accession.clone(),
+            ticker: src.ticker.clone(),
+            late_form: src.late_form.clone(),
+            period_end: src.period_end.clone(),
+            seeks_extension: src.seeks_extension,
+            change_expected: src.change_expected,
+            reason: Some(src.text.clone()),
+            reason_cut: src.cut,
+        });
+    } else {
+        ts.texts.borrow_mut().push(TextRow {
+            accession: src.accession.clone(),
+            ticker: src.ticker.clone(),
+            body: src.text.clone(),
+            body_cut: src.cut,
+        });
     }
+    // The day after the filing, inside the step's window.
+    let now = chrono::NaiveDate::parse_from_str(&src.filing_date, "%Y-%m-%d")
+        .map_err(|e| e.to_string())?
+        .succ_opt()
+        .and_then(|d| d.and_hms_opt(16, 0, 0))
+        .ok_or("bad filing date")?
+        .and_utc();
+    let alerts = MemStore::default();
+    let mut lines = vec![];
+    // A filing takes at most 9 calls, one a message, plus the messages
+    // that make none: 30 is more than it can use.
+    for _ in 0..30 {
+        let t = summary::summary_tick(now, &ts, &alerts, writer, judge_llm, cfg).await?;
+        lines.push(t.line);
+        if !t.follow_up {
+            break;
+        }
+    }
+    let rec = ts
+        .summaries
+        .borrow()
+        .first()
+        .and_then(|r| serde_json::from_str(&r.record).ok());
+    Ok((rec, lines))
 }
 
 struct Args {
@@ -166,6 +213,16 @@ struct Args {
     judge: Option<String>,
     only: Option<String>,
     dry_run: bool,
+}
+
+/// `--budget`: USD, finite and above 0 (NaN or inf would let every call
+/// through the cap).
+fn parse_budget(raw: &str) -> Result<f64, String> {
+    raw.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|b| b.is_finite() && *b > 0.0)
+        .ok_or(format!("--budget is USD above 0, e.g. 1.0 (got {raw})"))
 }
 
 fn args() -> Result<Args, String> {
@@ -185,11 +242,7 @@ fn args() -> Result<Args, String> {
         match k.as_str() {
             "--fixtures" => a.fixtures = PathBuf::from(v()?),
             "--out" => a.out = PathBuf::from(v()?),
-            "--budget" => {
-                a.budget = v()?
-                    .parse()
-                    .map_err(|_| "--budget is USD, e.g. 1.0".to_string())?
-            }
+            "--budget" => a.budget = parse_budget(&v()?)?,
             "--dev-vars" => a.dev_vars = Some(v()?),
             "--writer" => a.writer = Some(v()?),
             "--judge" => a.judge = Some(v()?),
@@ -330,7 +383,8 @@ fn report(rows: &[Ran], cfg: &Config, budget: &Budget, run_usd: f64) -> String {
 }
 
 async fn run(a: &Args, docs: Vec<(&'static Doc, Option<SummarySource>)>) -> Result<bool, String> {
-    let cfg = summary::config(a.writer.as_deref(), a.judge.as_deref(), None)?;
+    // The step's own cap does not bind here; `--budget` does.
+    let cfg = summary::config(a.writer.as_deref(), a.judge.as_deref(), Some("1000"))?;
     for m in [cfg.writer_model, cfg.judge_model] {
         if http::prices(m, chrono::Utc::now()).is_none() {
             return Err(format!(
@@ -391,16 +445,15 @@ async fn run(a: &Args, docs: Vec<(&'static Doc, Option<SummarySource>)>) -> Resu
             break;
         }
         let (n0, usd0) = calls();
-        let rec = summary::summarise(
-            &src,
-            &name_of(doc),
-            writer.as_ref(),
-            judge_llm.as_ref(),
-            &cfg,
-            &Unlimited,
-        )
-        .await?;
+        let (rec, lines) = summarise(&src, writer.as_ref(), judge_llm.as_ref(), &cfg).await?;
         let (n1, usd1) = calls();
+        for l in &lines {
+            eprintln!("  {l}");
+        }
+        let Some(rec) = rec else {
+            eprintln!("{}: no record", doc.file);
+            continue;
+        };
         eprintln!(
             "{}: {} ({} calls, ${:.4})",
             doc.file,
@@ -474,6 +527,72 @@ mod tests {
 
     fn fixtures() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/core/tests/fixtures")
+    }
+
+    /// A model double: fixed replies in order.
+    struct Fake(std::cell::RefCell<Vec<serde_json::Value>>);
+    #[async_trait::async_trait(?Send)]
+    impl LlmProvider for Fake {
+        async fn complete_json(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<serde_json::Value, prebell_core::providers::ProviderError> {
+            Ok(self.0.borrow_mut().remove(0))
+        }
+        async fn complete_json_strict(
+            &self,
+            s: &str,
+            u: &str,
+        ) -> Result<serde_json::Value, prebell_core::providers::ProviderError> {
+            self.complete_json(s, u).await
+        }
+    }
+
+    /// The tool runs the Worker's stages: a stored writer reply, the
+    /// checks, the judge, the verdicts, over the real Nvidia notice.
+    #[tokio::test]
+    async fn a_document_goes_through_every_stage_of_the_step() {
+        let a = Args {
+            fixtures: fixtures(),
+            out: PathBuf::from("out"),
+            budget: 1.0,
+            dev_vars: None,
+            writer: None,
+            judge: None,
+            only: Some("nt10q_nvda".into()),
+            dry_run: true,
+        };
+        let docs = load(&a).unwrap();
+        let src = docs[0].1.clone().unwrap();
+        let quote = "commenced an independent investigation of Jen-Hsun Huang";
+        assert!(src.text.contains(quote));
+        let w = Fake(std::cell::RefCell::new(vec![
+            serde_json::json!({"points": [
+            {"quote": "the Board, commenced an independent investigation of Jen-Hsun Huang",
+             "en": "Nvidia says its board commenced an independent investigation of Jen-Hsun Huang.",
+             "zh": "英伟达称，其董事会已对黄仁勋展开独立调查。"}]}),
+        ]));
+        let j = Fake(std::cell::RefCell::new(vec![
+            serde_json::json!({"verdicts": [
+            {"id": 1, "supported": true, "faithful": true, "no_advice": true,
+             "no_prediction": true, "person_attributed": true, "note": "ok"}]}),
+        ]));
+        let cfg = summary::config(None, None, Some("1000")).unwrap();
+        let (rec, lines) = summarise(&src, &w, &j, &cfg).await.unwrap();
+        let rec = rec.unwrap();
+        assert_eq!(rec.state, State::Passed, "{lines:?} {:?}", rec.points);
+        assert_eq!(rec.calls, 2);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].ends_with("writer replied; checks queued; try 1 of 3"));
+    }
+
+    #[test]
+    fn the_budget_is_a_finite_amount_above_zero() {
+        assert_eq!(parse_budget("1.5"), Ok(1.5));
+        for bad in ["NaN", "nan", "inf", "-inf", "infinity", "0", "-1", "x", ""] {
+            assert!(parse_budget(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

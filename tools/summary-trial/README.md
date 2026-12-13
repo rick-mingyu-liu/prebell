@@ -2,8 +2,9 @@
 
 The offline trial for watchlist summaries (design:
 `docs/superpowers/specs/2026-12-12-watchlist-summaries-design.md`, section 8).
-It runs the production code in `prebell_core::track::summary` (the writer
-prompt, the code checks, the judge, `summarise`) over the nine saved filing
+It runs the Worker's own step, `prebell_core::track::summary::summary_tick`
+(the write, check, judge and verdict stages, one message at a time, over an
+in-memory store holding the one filing), over the nine saved filing
 documents in `crates/core/tests/fixtures/`: five late-filing notices
 (`edgar_track_nt10q_*.htm`, Nvidia's of 2026-12-04 first) and four 8-K
 documents (`edgar_track_8k_*.htm`). Each is read as the tracker reads it
@@ -23,8 +24,10 @@ below starts with `env -u CARGO_TARGET_DIR`).
 
 Every model call goes through `src/http.rs`, which reserves the call's worst
 case (the prompt at about 3 characters a token plus the longest reply the
-provider allows) and refuses a call that would pass `--budget` (USD, default
-1.0). The cap spans runs: each call is appended to `OUT/spend.jsonl` (time,
+provider allows) and refuses a call that would pass `--budget` (USD, finite
+and above 0, default 1.0). A call whose usage cannot be read (a network
+error after it was sent, a body that is not JSON) is settled at that worst
+case, never at 0. The cap spans runs: each call is appended to `OUT/spend.jsonl` (time,
 model, role, tokens, USD), and a later run with the same `--out` starts from
 what that file records. When the cap is reached the tool stops, writes what it
 has and exits with status 2. A model with no price in `src/http.rs` stops the
@@ -69,10 +72,12 @@ example `--only nvda`); `--writer` and `--judge` take `claude` (the default,
 
 The calls per document are those of the Worker's step: one writer call, one
 judge call when a point passes the code checks, and one judge retry when the
-judge's reply cannot be read (3 at most). The cap of the Worker
-(`TRACK_SUMMARY_MONTHLY_CALLS`) is not applied here; `--budget` is.
+judge's call fails or its reply cannot be read; a writer reply that cannot be
+read starts a new try (9 calls at most, as on the Worker). The cap of the
+Worker (`TRACK_SUMMARY_MONTHLY_CALLS`) is set out of the way here;
+`--budget` binds.
 
 The four notices of companies outside the watchlist (Car-Mart, Huckleberry.ai,
-Mag Magna, Ocean Power) carry a label in place of a ticker and the
-registrant's name from the document; each document's filing date is the date
+Mag Magna, Ocean Power) carry the registrant's name from the document in
+place of a ticker (the step names a company it does not know by its ticker); each document's filing date is the date
 signed in it.
