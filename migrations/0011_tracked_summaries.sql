@@ -12,7 +12,8 @@ CREATE TABLE tracked_summaries (
   state TEXT NOT NULL CHECK (state IN ('pending','passed','empty','refused','failed')),
   -- Writer tries, each counted before its call.
   attempts INTEGER NOT NULL DEFAULT 0,
-  -- Model calls made for this filing, over all tries, each counted before it is made.
+  -- Model calls for this filing, over all tries, written when each is claimed and before it is made, so never
+  -- lower than the calls made (a kill between the claim and this write leaves kv one higher).
   calls INTEGER NOT NULL DEFAULT 0,
   -- JSON array of {quote, en, zh}; only when passed.
   points TEXT,

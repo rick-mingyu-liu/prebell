@@ -27,7 +27,11 @@ case (the prompt at about 3 characters a token plus the longest reply the
 provider allows) and refuses a call that would pass `--budget` (USD, finite
 and above 0, default 1.0). A call whose usage cannot be read (a network
 error after it was sent, a body that is not JSON) is settled at that worst
-case, never at 0. The cap spans runs: each call is appended to `OUT/spend.jsonl` (time,
+case, never at 0. That is conservative on purpose, so a few errors (a bad
+key, a 429 or 529) can use up a small budget with nothing billed: read
+`OUT/spend.jsonl` (one line per call: model, role, tokens, USD; an error
+shows 0 tokens and the reserved USD), and start a new `--out` or raise
+`--budget` once the cause is fixed. The cap spans runs: each call is appended to `OUT/spend.jsonl` (time,
 model, role, tokens, USD), and a later run with the same `--out` starts from
 what that file records. When the cap is reached the tool stops, writes what it
 has and exits with status 2. A model with no price in `src/http.rs` stops the

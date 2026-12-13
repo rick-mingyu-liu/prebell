@@ -806,6 +806,260 @@ async fn a_notice_first_then_the_newest_within_45_days() {
     assert!(ts.summary("k-old").is_none() && ts.summary("k-none").is_none());
 }
 
+/// The second review's 30 realistic points over the nine saved documents
+/// (2026-12-12): each passes the code checks but the two the checks refuse
+/// on purpose ("may buy": the shared advice list, a known limit; a quote
+/// after "including whether": the condition backstop) and the one whose
+/// Chinese adds a count the English does not state.
+#[test]
+fn realistic_points_over_the_nine_documents() {
+    fn load(file: &str, ticker: &str, form: &str, date: &str) -> SummarySource {
+        let html = std::fs::read_to_string(format!(
+            "{}/tests/fixtures/{file}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let t = notice::text(&html);
+        let mut s = SummarySource {
+            accession: file.into(),
+            ticker: ticker.into(),
+            form: form.into(),
+            filing_date: date.into(),
+            ..Default::default()
+        };
+        if form.starts_with("NT") {
+            let n = notice::read(&t);
+            s.text = n.reason.unwrap();
+            s.period_end = n.period_end.map(|d| d.to_string());
+        } else {
+            s.text = crate::track::body::read(&t).text.unwrap();
+        }
+        s
+    }
+    fn go(
+        out: &mut Vec<(String, Vec<String>)>,
+        tag: &str,
+        s: &SummarySource,
+        name: &str,
+        q: &str,
+        en: &str,
+        zh: &str,
+    ) {
+        let p = Point {
+            quote: q.into(),
+            en: en.into(),
+            zh: zh.into(),
+        };
+        out.push((tag.to_string(), check::check(&p, s, name, &[])));
+    }
+    let mut out = vec![];
+
+    let nt = load(
+        "edgar_track_nt10q_nvda.htm",
+        "NVDA",
+        "NT 10-Q",
+        "2026-12-04",
+    );
+    go(&mut out, "nv1", &nt, "Nvidia", "the Board of Directors of NVIDIA, or the Board, commenced an independent investigation of Jen-Hsun Huang",
+       "Nvidia says its board commenced an independent investigation of Jen-Hsun Huang.", "英伟达称，其董事会已对黄仁勋展开独立调查。");
+    go(&mut out, "nv2", &nt, "Nvidia", "NVIDIA identified material weaknesses in its internal control over financial reporting",
+       "Nvidia says it identified material weaknesses in its internal control over financial reporting.", "英伟达称，公司发现其财务报告内部控制存在重大缺陷。");
+    go(&mut out, "nv3", &nt, "Nvidia", "These material weaknesses did not result in a misstatement of NVIDIA’s previously issued historical consolidated financial statements",
+       "Nvidia says the material weaknesses did not result in a misstatement of its previously issued financial statements.", "英伟达表示，这些重大缺陷并未导致其此前发布的财务报表出现错报。");
+    go(
+        &mut out,
+        "nv4",
+        &nt,
+        "Nvidia",
+        "intends to file its Form 10-Q within the extension period",
+        "Nvidia says it intends to file its Form 10-Q within the extension period.",
+        "英伟达表示，公司计划在延期内提交10-Q表格。",
+    );
+    go(
+        &mut out,
+        "nv5-whether",
+        &nt,
+        "Nvidia",
+        "related party disclosures may be required",
+        "According to the filing, related party disclosures may be required.",
+        "文件显示，可能需要披露关联方信息。",
+    );
+    go(&mut out, "nv6-according", &nt, "Nvidia", "NVIDIA is also re-evaluating and reviewing its disclosures following recent hearings before U.S. Congressional committees",
+       "According to the filing, Nvidia is re-evaluating its disclosures following recent hearings before U.S. Congressional committees.", "文件显示，英伟达正在根据近期美国国会委员会听证会重新评估其披露。");
+    go(&mut out, "nv7-in-notice", &nt, "Nvidia", "NVIDIA identified material weaknesses in its internal control over financial reporting",
+       "In its notice, Nvidia says it identified material weaknesses in its internal control over financial reporting.", "英伟达在通知中称，公司发现其财务报告内部控制存在重大缺陷。");
+    go(&mut out, "nv8-said-that", &nt, "Nvidia", "NVIDIA identified material weaknesses in its internal control over financial reporting",
+       "Nvidia has disclosed that it identified material weaknesses in its internal control over financial reporting.", "英伟达披露，公司发现其财务报告内部控制存在重大缺陷。");
+
+    let cm = load(
+        "edgar_track_nt10q_carmart.htm",
+        "CARMART",
+        "NT 10-Q",
+        "2026-12-11",
+    );
+    go(&mut out, "cm1", &cm, "America's Car-Mart", "the Company and certain of its subsidiaries filed voluntary petitions for relief under chapter 11 of title 11 of the United States Code",
+       "America's Car-Mart says the company and certain of its subsidiaries filed voluntary petitions for relief under chapter 11 of title 11 of the United States Code.", "America's Car-Mart称，公司及其部分子公司已根据美国法典第11篇第11章申请破产保护。");
+    go(&mut out, "cm2", &cm, "America's Car-Mart", "the Company can provide no assurance as to when the Form 10-Q will be filed",
+       "America's Car-Mart says it can provide no assurance as to when the Form 10-Q will be filed.", "America's Car-Mart表示，公司无法保证何时提交10-Q表格。");
+    go(&mut out, "cm3", &cm, "America's Car-Mart", "the Company has not completed certain accounting analyses for the quarter ended October 31, 2026",
+       "The company says it has not completed certain accounting analyses for the quarter ended October 31, 2026.", "America's Car-Mart称，公司尚未完成截至2026年10月31日季度的部分会计分析。");
+
+    let hk = load(
+        "edgar_track_nt10q_huckleberry.htm",
+        "HUCKLEBERRY",
+        "NT 10-Q",
+        "2026-12-10",
+    );
+    go(&mut out, "hk1", &hk, "Huckleberry.ai", "The Company currently expects to file the Quarterly Report within the extension period of five calendar days",
+       "Huckleberry.ai says it expects to file the Quarterly Report within the extension period of five calendar days.", "Huckleberry.ai表示，公司预计将在五个日历日的延期内提交季度报告。");
+    go(&mut out, "hk2", &hk, "Huckleberry.ai", "accounting for the Company’s sale of assets to Progress Software Corporation that closed on September 22, 2026",
+       "Huckleberry.ai says it needs time for accounting for its sale of assets to Progress Software Corporation that closed on September 22, 2026.", "Huckleberry.ai称，公司需要时间完成其于2026年9月22日完成的向Progress Software出售资产的会计处理。");
+
+    let op = load(
+        "edgar_track_nt10q_oceanpower.htm",
+        "OCEANPOWER",
+        "NT 10-Q",
+        "2026-12-11",
+    );
+    go(&mut out, "op1", &op, "Ocean Power Technologies", "The 10-Q will be filed no later than the fifth calendar day following the prescribed due date",
+       "Ocean Power Technologies says its 10-Q will be filed no later than the fifth calendar day following the prescribed due date.", "Ocean Power Technologies表示，10-Q将不迟于规定截止日期后的第五个日历日提交。");
+    let mm = load(
+        "edgar_track_nt10q_magmagna.htm",
+        "MAGMAGNA",
+        "NT 10-Q",
+        "2026-12-11",
+    );
+    go(&mut out, "mm1", &mm, "Mag Magna", "due to difficulties finalizing the materials required to complete the preparation of the financial statements",
+       "Mag Magna says the report was late due to difficulties finalizing the materials required to complete the preparation of the financial statements.", "Mag Magna称，由于在最终确定编制财务报表所需材料方面存在困难，报告未能按时提交。");
+
+    let k8 = load("edgar_track_8k_nvda_502.htm", "NVDA", "8-K", "2026-12-09");
+    go(&mut out, "k1", &k8, "Nvidia", "Jen-Hsun Huang, the Company’s President and Chief Executive Officer, resigned on November 11, 2026 due to his violations of the Company’s Code of Conduct",
+       "Nvidia says Jen-Hsun Huang resigned on November 11, 2026 due to his violations of the company's Code of Conduct.", "英伟达称，黄仁勋因违反公司行为准则于2026年11月11日辞职。");
+    go(&mut out, "k2", &k8, "Nvidia", "Mr. Huang forfeited all equity awards that were unvested, valued at approximately $189 million",
+       "Nvidia says Mr. Huang forfeited all unvested equity awards, valued at approximately $189 million.", "英伟达称，黄仁勋放弃了价值约1.89亿美元的全部未归属股权奖励。");
+    go(
+        &mut out,
+        "k3",
+        &k8,
+        "Nvidia",
+        "reduce his annual base salary to $1",
+        "Nvidia says the committee and Mr. Huang agreed to reduce his annual base salary to $1.",
+        "英伟达称，薪酬委员会与黄仁勋同意将其年度基本工资降至1美元。",
+    );
+    go(
+        &mut out,
+        "k4",
+        &k8,
+        "Nvidia",
+        "Ms. Kress would also receive (i) a cash stipend of $250,000",
+        "Nvidia says Ms. Kress will receive a cash stipend of $250,000.",
+        "英伟达称，Kress将获得25万美元的现金津贴。",
+    );
+    go(&mut out, "k5-two-year", &k8, "Nvidia", "vesting quarterly over a two-year period, subject to the executive officer’s continuous service",
+       "Nvidia says the retention awards vest quarterly over a two-year period.", "英伟达称，留任奖励在两年内按季度归属。");
+    let sp = load("edgar_track_8k_spcx_203.htm", "SPCX", "8-K", "2026-12-04");
+    go(&mut out, "sp1", &sp, "SpaceX", "the Lessor will purchase for an aggregate purchase price of up to approximately $51.3 billion",
+       "SpaceX says the lessor will purchase the equipment for an aggregate purchase price of up to approximately $51.3 billion.", "SpaceX称，出租方将以最高约513亿美元的总价购买设备。");
+    go(&mut out, "sp2", &sp, "SpaceX", "an interest component accruing at a weighted-average rate of approximately 8.28% over the term of the Leases",
+       "SpaceX says rent includes an interest component accruing at a weighted-average rate of approximately 8.28%.", "SpaceX称，租金包含按约8.28%加权平均利率计提的利息部分。");
+    go(
+        &mut out,
+        "sp3",
+        &sp,
+        "SpaceX",
+        "a separate schedule under the applicable Lease with a term of approximately five years",
+        "SpaceX says each tranche has a lease term of approximately five years.",
+        "SpaceX称，每批设备的租期约为五年。",
+    );
+    go(&mut out, "sp4-may", &sp, "SpaceX", "the Company may buy the related Equipment for nominal consideration",
+       "SpaceX says that at the end of each lease the company may buy the related equipment for nominal consideration.", "SpaceX称，每份租约到期时公司可以象征性对价购买相关设备。");
+    go(&mut out, "sp5-name-paren", &sp, "SpaceX", "Space Exploration Technologies Corp. (the \"Company\") entered into a binding commitment letter",
+       "SpaceX says it entered into a binding commitment letter.", "SpaceX称，公司签订了一份具有约束力的承诺函。");
+    go(&mut out, "sp6-one-nineteenth", &sp, "SpaceX", "an amount equal to one-nineteenth of the financed cost of the applicable tranche",
+       "SpaceX says rent generally consists of an amount equal to one-nineteenth of the financed cost of the applicable tranche.", "SpaceX称，租金一般为适用批次融资成本的十九分之一。");
+    let ts = load("edgar_track_8k_tsla_801.htm", "TSLA", "8-K", "2026-12-07");
+    go(&mut out, "ts1-liangjia", &ts, "Tesla", "the companies have terminated discussions regarding a potential business combination",
+       "Tesla says the companies have terminated discussions regarding a potential business combination.", "特斯拉称，两家公司已终止有关潜在业务合并的讨论。");
+    go(
+        &mut out,
+        "ts2",
+        &ts,
+        "Tesla",
+        "the Tesla Special Committee has been dissolved",
+        "According to the filing, the Tesla Special Committee has been dissolved.",
+        "文件显示，特斯拉特别委员会已解散。",
+    );
+    go(
+        &mut out,
+        "ts3-inc-says",
+        &ts,
+        "Tesla",
+        "the Tesla Special Committee has been dissolved",
+        "Tesla, Inc. says its special committee has been dissolved.",
+        "特斯拉表示，其特别委员会已解散。",
+    );
+    go(
+        &mut out,
+        "ts4-close-quote",
+        &ts,
+        "Tesla",
+        "had formed a special committee (the “Tesla Special Committee”)",
+        "Tesla says its board had formed a special committee.",
+        "特斯拉称，其董事会此前成立了一个特别委员会。",
+    );
+    let ts = load("edgar_track_8k_tsla_801.htm", "TSLA", "8-K", "2026-12-07");
+    go(&mut out, "ts1-both", &ts, "Tesla", "the companies have terminated discussions regarding a potential business combination",
+       "Tesla says both companies have terminated discussions regarding a potential business combination.", "特斯拉称，两家公司已终止有关潜在业务合并的讨论。");
+    go(
+        &mut out,
+        "ts5-closing",
+        &ts,
+        "Tesla",
+        "the Tesla Special Committee has been dissolved",
+        "The Tesla Special Committee has been dissolved, the company says.",
+        "特斯拉表示，其特别委员会已解散。",
+    );
+    go(
+        &mut out,
+        "ts6-closing-according",
+        &ts,
+        "Tesla",
+        "the Tesla Special Committee has been dissolved",
+        "The Tesla Special Committee has been dissolved, according to the filing.",
+        "文件显示，特斯拉特别委员会已解散。",
+    );
+    let refused: Vec<&str> = out
+        .iter()
+        .filter(|(_, r)| !r.is_empty())
+        .map(|(t, _)| t.as_str())
+        .collect();
+    assert_eq!(
+        refused,
+        ["nv5-whether", "sp4-may", "ts1-liangjia"],
+        "{:#?}",
+        out.iter()
+            .filter(|(_, r)| !r.is_empty())
+            .collect::<Vec<_>>()
+    );
+    let why = |tag: &str| out.iter().find(|(t, _)| t == tag).unwrap().1.join(" | ");
+    assert!(
+        why("nv5-whether").contains("\"whether\" just before it"),
+        "{}",
+        why("nv5-whether")
+    );
+    assert!(
+        why("sp4-may").contains("refused wording"),
+        "{}",
+        why("sp4-may")
+    );
+    assert!(
+        why("ts1-liangjia").contains("zh: counts the English sentence does not state: 两家"),
+        "{}",
+        why("ts1-liangjia")
+    );
+    assert!(out.len() >= 33);
+}
+
 /// Runs in a child process (`each_stage_compiles_only_what_it_warmed`),
 /// where no other test has compiled anything yet.
 #[test]

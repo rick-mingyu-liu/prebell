@@ -34,16 +34,23 @@ const EN_VERBS: &[&str] = &[
 ];
 /// The Chinese forms besides 称 (表示, 披露, 文件显示).
 const ZH_ATTRIBUTION: &[&str] = &["表示", "披露", "文件显示"];
-/// 称 in these words is not "says": 名称, 简称, 声称, 号称, 职称 (the char
-/// before it) and 称为, 称作 (the char after it).
-const ZH_NOT_SAYS_BEFORE: &str = "名简声号职";
+/// 称 in these words is not "says": 名称, 简称, 声称, 号称, 职称, 据称
+/// (hearsay) (the char before it) and 称为, 称作 (the char after it).
+const ZH_NOT_SAYS_BEFORE: &str = "名简声号职据";
 const ZH_NOT_SAYS_AFTER: &str = "为作";
 /// Words that, just before a quote in the text, change what it says.
 const CONDITIONS: &[&str] = &[
     "not", "no", "never", "if", "unless", "may", "might", "whether", "neither", "nor",
 ];
-/// How many words before a quote are read for a `CONDITIONS` word.
-const CONDITION_WORDS: usize = 3;
+/// Words that open a new clause (a reason or a contrast): a `CONDITIONS`
+/// word before them belongs to the clause before ("could not be filed …,
+/// due to difficulties"), so the look-back stops there, and a quote opening
+/// with one is a clause of its own. "due" and "owing" count before "to".
+const CLAUSE_OPENERS: &[&str] = &["because", "although", "though", "whereas", "due", "owing"];
+/// How many words before a quote are read for a `CONDITIONS` word, back to
+/// the start of its clause ("does not at this time expect", "If approved by
+/// shareholders, the Company will").
+const CONDITION_WORDS: usize = 8;
 /// English number words; "one", "a" and "an" are not counted.
 const EN_NUMBERS: &[&str] = &[
     "two",
@@ -80,9 +87,9 @@ const EN_NUMBERS: &[&str] = &[
 ];
 /// Of `EN_NUMBERS`, the ones a figure in digits may carry ("$250 million").
 const EN_MULTIPLIERS: &[&str] = &["hundred", "thousand", "million", "billion"];
-/// Chinese numerals and the measure words a count takes (两名, 三家).
+/// Chinese numerals and the measure words a count takes (两名, 三家, 三人).
 const ZH_NUMERALS: &str = "一二两三四五六七八九十";
-const ZH_MEASURES: &str = "名位家个次项份笔起";
+const ZH_MEASURES: &str = "名位家个次项份笔起人";
 
 /// The dates the facts carry, which a point may name besides the text's.
 fn fact_dates(src: &SummarySource) -> Vec<NaiveDate> {
@@ -105,14 +112,19 @@ fn year_in(text: &str, raw: &str) -> bool {
 }
 
 /// Whether `en` says who states it: it opens with "According to the
-/// filing" (or notice), or a subject (the company's name, its ticker, "the
-/// company", "the filing", "the notice") stands right before a reporting
-/// verb ("Nvidia says", "the company also said"), at the start or after a
-/// comma, so no other subject comes between them. Lexical: the judge's
-/// `person_attributed` and `supported` are the backstop.
+/// filing" (or notice) or ends with ", according to the filing"; or a
+/// subject (the company's name, its ticker, "the company", "the filing",
+/// "the notice") stands right before a reporting verb, at the start or
+/// after a comma, so no other subject comes between them: "Nvidia says",
+/// "Tesla, Inc. says" (a company suffix), "the company also said", "Nvidia
+/// has disclosed", and a closing ", the company says." Lexical: the
+/// judge's `person_attributed` and `supported` are the backstop.
 fn attributed_en(en: &str, src: &SummarySource, name: &str) -> bool {
     let lower = en.to_lowercase();
-    if lower.starts_with("according to the filing") || lower.starts_with("according to the notice")
+    let end = lower.trim_end().trim_end_matches('.');
+    if ["according to the filing", "according to the notice"]
+        .iter()
+        .any(|a| lower.starts_with(a) || end.ends_with(&format!(", {a}")))
     {
         return true;
     }
@@ -128,25 +140,40 @@ fn attributed_en(en: &str, src: &SummarySource, name: &str) -> bool {
     starts.into_iter().any(|at| {
         let rest = &lower[at..];
         subjects.iter().any(|s| {
-            let Some(after) = rest
-                .strip_prefix(s.as_str())
-                .and_then(|r| r.strip_prefix(' '))
-            else {
+            let Some(after) = rest.strip_prefix(s.as_str()) else {
+                return false;
+            };
+            // "Tesla, Inc. says": the name's company suffix.
+            let after = [
+                ", inc.", " inc.", ", corp.", " corp.", ", ltd.", " ltd.", ", plc", " plc",
+            ]
+            .iter()
+            .find_map(|x| after.strip_prefix(x))
+            .unwrap_or(after);
+            let Some(after) = after.strip_prefix(' ') else {
                 return false;
             };
             let after = ["also ", "further "]
                 .iter()
                 .find_map(|w| after.strip_prefix(w))
                 .unwrap_or(after);
+            let after = ["has ", "had ", "have "]
+                .iter()
+                .find_map(|w| after.strip_prefix(w))
+                .unwrap_or(after);
             EN_VERBS.iter().any(|v| {
-                after
-                    .strip_prefix(v)
-                    .and_then(|r| r.strip_prefix(' '))
-                    .is_some_and(|r| {
-                        // "Calder Ridge reports aside, ...": not a verb.
-                        let next = r.split_whitespace().next().unwrap_or_default();
-                        !matches!(next.trim_end_matches(','), "aside" | "notwithstanding")
-                    })
+                let Some(r) = after.strip_prefix(v) else {
+                    return false;
+                };
+                // ", the company says." closing the sentence.
+                if at > 0 && matches!(r.trim(), "" | ".") {
+                    return true;
+                }
+                r.strip_prefix(' ').is_some_and(|r| {
+                    // "Calder Ridge reports aside, ...": not a verb.
+                    let next = r.split_whitespace().next().unwrap_or_default();
+                    !matches!(next.trim_end_matches(','), "aside" | "notwithstanding")
+                })
             })
         })
     })
@@ -279,7 +306,9 @@ fn zh_counts_not_in(zh: &str, en: &str) -> Vec<String> {
         let Some(n) = zh_value(&run) else {
             continue;
         };
-        let stated = en_digits.contains(&f64::from(n)) || has_word(en, &en_words(n));
+        // "both" and "the two" state 2 ("两家公司" for "both companies").
+        let both = n == 2 && (has_word(en, "both") || has_word(en, "the two"));
+        let stated = both || en_digits.contains(&f64::from(n)) || has_word(en, &en_words(n));
         if !stated {
             out.push(format!("{run}{c}"));
         }
@@ -320,7 +349,7 @@ fn quote_refusal(text: &str, quote: &str) -> Option<String> {
             continue;
         }
         // A sound match with nothing before it that changes it.
-        condition = Some(condition_before(before)?);
+        condition = Some(condition_before(before, &q)?);
     }
     Some(match condition {
         Some(w) => {
@@ -331,12 +360,24 @@ fn quote_refusal(text: &str, quote: &str) -> Option<String> {
 }
 
 /// A `CONDITIONS` word (or a "n't" form) among the last `CONDITION_WORDS`
-/// words of `before` in the same sentence or clause. The month "May" (a
-/// capital, a day after it) is not "may".
-fn condition_before(before: &str) -> Option<String> {
+/// words of `before` back to the start of its clause (a `.`, `!`, `?`, `;`
+/// or `:` ends the look-back; a comma does not). The month "May" (a
+/// capital, a day after it) is not "may". A `CLAUSE_OPENERS` word ends
+/// it too, as does `quote` opening with one.
+fn condition_before(before: &str, quote: &str) -> Option<String> {
+    let opener = |w: &str, next: Option<&str>| {
+        let w = w.to_lowercase();
+        CLAUSE_OPENERS.contains(&w.as_str())
+            && (!matches!(w.as_str(), "due" | "owing")
+                || next.is_some_and(|n| n.eq_ignore_ascii_case("to")))
+    };
+    let mut q = quote.split_whitespace();
+    if q.next().is_some_and(|w| opener(w, q.clone().next())) {
+        return None;
+    }
     let mut after: Option<&str> = None;
     for w in before.split_whitespace().rev().take(CONDITION_WORDS) {
-        if w.ends_with(['.', '!', '?', ';', ':']) {
+        if w.ends_with(['.', '!', '?', ';', ':']) || opener(w, after) {
             return None;
         }
         let month =
@@ -872,6 +913,25 @@ mod tests {
                 "{text}"
             );
         }
+        // Back to the start of the clause, past commas (the second review's
+        // probes), but not past a clause opener.
+        for (text, q) in [
+            ("The Company does not at this time expect to restate its previously issued financial statements.", "expect to restate its previously issued financial statements"),
+            ("If approved by shareholders, the Company will pay a special dividend to all holders of record.", "the Company will pay a special dividend to all holders of record"),
+        ] {
+            let s = SummarySource { text: text.into(), ..src() };
+            let p = point(q, "The company says it will pay a special dividend.", "Calder Ridge称，公司将派发特别股息。");
+            assert!(has(&check(&p, &s, "Calder Ridge", &[]), "just before it"), "{text}");
+        }
+        for (text, q) in [
+            ("The report could not be filed within the prescribed time period, due to difficulties finalizing the materials required.", "due to difficulties finalizing the materials required"),
+            ("The Company could not file the report on time because it needs additional time to complete its review.", "it needs additional time to complete its review"),
+            ("The Company did not object, although the board will review the plan in December.", "the board will review the plan in December"),
+        ] {
+            let s = SummarySource { text: text.into(), ..src() };
+            let p = point(q, "The company says the board will review the plan.", "Calder Ridge称，董事会将审查该计划。");
+            assert!(!has(&check(&p, &s, "Calder Ridge", &[]), "quote:"), "{text}");
+        }
         // The month May is not "may".
         let s = SummarySource {
             text: "On May 5, 2027, the company appointed a new Chief Financial Officer.".into(),
@@ -965,6 +1025,24 @@ mod tests {
             Vec::<String>::new()
         );
         assert_eq!(zh_counts_not_in("十名员工", "nine staff"), ["十名"]);
+        // 人 is a measure word; "both" and "the two" state 2.
+        let r = review(
+            TWO,
+            "The company says two directors resigned from the board effective immediately.",
+            "Calder Ridge称，三人立即辞去董事会职务。",
+        );
+        assert!(
+            has(&r, "zh: counts the English sentence does not state: 三人"),
+            "{r:?}"
+        );
+        assert!(zh_counts_not_in("两家公司终止讨论。", "Both companies ended talks.").is_empty());
+        assert!(
+            zh_counts_not_in("两家公司终止讨论。", "The two companies ended talks.").is_empty()
+        );
+        assert_eq!(
+            zh_counts_not_in("两家公司终止讨论。", "The companies ended talks."),
+            ["两家"]
+        );
         assert!(spelled_not_in(
             "It approved a $250 million program.",
             "a $250 million program"
@@ -984,7 +1062,13 @@ mod tests {
             "公司名称未变，两名董事立即辞去董事会职务。",
         );
         assert!(has(&r, "zh: not attributed"), "{r:?}");
-        for w in ["简称", "声称", "号称", "职称", "称为", "称作"] {
+        let r = review(
+            TWO,
+            "The company says two directors resigned from the board effective immediately.",
+            "据称，两名董事立即辞去董事会职务。",
+        );
+        assert!(has(&r, "zh: not attributed"), "{r:?}");
+        for w in ["简称", "声称", "号称", "职称", "称为", "称作", "据称"] {
             assert!(!attributed_zh(&format!("公司{w}两名董事辞职。")), "{w}");
         }
         // Every form the prompt teaches.
@@ -1005,6 +1089,8 @@ mod tests {
             "A lawsuit said the company's two directors resigned from the board effective immediately.",
             "Calder Ridge reports aside, two directors resigned from the board effective immediately.",
             "Two directors resigned, the company's chair said.",
+            "Two directors resigned, a lawsuit says.",
+            "Calder Ridge, Inc. reports aside, two directors resigned.",
         ] {
             let r = review(TWO, en, "Calder Ridge称，两名董事立即辞去董事会职务。");
             assert!(has(&r, "en: not attributed"), "{en}: {r:?}");
@@ -1015,6 +1101,11 @@ mod tests {
             "CRDG says two directors resigned from the board effective immediately.",
             "According to the filing, two directors resigned from the board effective immediately.",
             "On Monday, the filing states that two directors resigned from the board.",
+            "Calder Ridge, Inc. says two directors resigned from the board effective immediately.",
+            "Calder Ridge Corp. said two directors resigned from the board effective immediately.",
+            "Calder Ridge has disclosed that two directors resigned from the board effective immediately.",
+            "Two directors resigned from the board effective immediately, the company says.",
+            "Two directors resigned from the board effective immediately, according to the filing.",
         ] {
             let r = review(TWO, en, "Calder Ridge称，两名董事立即辞去董事会职务。");
             assert!(!has(&r, "en: not attributed"), "{en}: {r:?}");

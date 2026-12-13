@@ -50,9 +50,12 @@ Rules every point must meet, checked by code before the judge sees it
      is a letter or digit, or a `$`, `.` or `,` joined to a digit, or when the character after it
      is a letter or digit, or a `.` or `,` followed by a digit ("50 million" out of "$250
      million"). A sentence's period right after it is fine;
-   - none of the three words before it, in the same sentence or clause, is not, no, never, if,
-     unless, may, might, whether, neither, nor or a "n't" form ("expect to restate" out of "does
-     not expect to restate").
+   - none of the words before it back to the start of its clause (at most 8; a `.`, `!`, `?`,
+     `;` or `:` ends the clause, a comma does not, and so do because, although, though, whereas,
+     due to and owing to, also when the quote opens with one) is not, no, never, if, unless, may,
+     might, whether, neither, nor or a "n't" form ("expect to restate" out of "does not at this
+     time expect to restate"; "the Company will pay" out of "If approved by shareholders, the
+     Company will pay"). The month "May" before a day is not "may".
 2. **Numbers.** Every number in `en` and in `zh` is in the point's quote as the same figure,
    never rounded or changed (`numbers`, plus an exact-value pass: "$0.25 billion" for "$250
    million" passes, "$0.3 billion" does not). A date or a year may come from anywhere in the
@@ -61,16 +64,19 @@ Rules every point must meet, checked by code before the judge sees it
    5.02") only when the quote has it. **Counts in words:** an English number word (two to twenty,
    thirty to ninety, dozen; hundred, thousand, million, billion when not after a figure in
    digits) only when the quote has the same word ("one", "a", "an" are free); a Chinese numeral
-   other than 一 before a measure word (名 位 家 个 次 项 份 笔 起, not an ordinal 第…) must be a
-   count `en` states, as a word or in digits (两名 needs "two" or "2").
+   other than 一 before a measure word (名 位 家 个 次 项 份 笔 起 人, not an ordinal 第…) must be a
+   count `en` states, as a word or in digits (两名 needs "two" or "2"; "both" and "the two" state
+   2).
 3. Lengths as above; one line; one sentence; no semicolons.
 4. **Attribution.** Every point is the company's statement and says so. `en` opens with
-   "According to the filing" (or notice), or has the company's name, its ticker, "the company",
-   "the filing" or "the notice" right before a reporting verb (says, said, states, stated,
-   reports, reported, discloses, disclosed; "also" or "further" may come between), at the start
-   or after a comma, so no other subject comes between them ("A lawsuit said the company's …" is
-   refused). `zh` has 称, 表示, 披露 or 文件显示, with 称 not counted inside 名称, 简称, 声称,
-   号称, 职称, 称为 or 称作. This is how the 2026-11-17 ruling ("a claim about a named person …
+   "According to the filing" (or notice) or ends with ", according to the filing", or has the
+   company's name, its ticker, "the company", "the filing" or "the notice" right before a
+   reporting verb (says, said, states, stated, reports, reported, discloses, disclosed; a company
+   suffix such as ", Inc." or "Corp." after the name, "also" or "further", and "has" or "had" may
+   come between), at the start, after a comma or closing the sentence (", the company says."),
+   so no other subject comes between them ("A lawsuit said the company's …" is refused). `zh`
+   has 称, 表示, 披露 or 文件显示, with 称 not counted inside 名称, 简称, 声称, 号称, 职称, 据称,
+   称为 or 称作. This is how the 2026-11-17 ruling ("a claim about a named person …
    only when attributed") is met for every point, including one that names a person in
    connection with an investigation. PreBell asserts nothing itself.
 5. No advice, rating or prediction wording (`insight::check::refused_wording`, analyst
@@ -95,6 +101,10 @@ follow-up if the shadow stage shows many refusals).
   of $5 million" passes the numbers. That is meaning, the judge's.
 - A quote that ends just before its own unit ("$250" out of "$250 million", "5" out of "5%")
   passes the boundary rule; the judge's question (the quote read where it stands) covers it.
+- A point about buying or selling assets or shares ("the company may buy the related equipment")
+  may be refused by the shared advice wording check (`refused_wording`: "buy"), which is live
+  mover-insight behaviour and is not changed here.
+- Counts in vague words ("several", 多名, 数名) are not checked.
 - The shared Chinese advice and prediction list (`insight::check`) misses some evaluative terms
   (利好, 利空, 承压, 值得关注). Changing it changes the live mover insights, so it needs its own
   sign-off.
@@ -114,8 +124,8 @@ The judge's reply is read strictly (`complete_json_strict`): text after its JSON
 because the judge is the last check. A failed or unreadable judge call is retried once.
 
 Both prompts give the stored text in its own block, between `<filing_text>` and
-`</filing_text>` after the JSON part of the message (a closing tag inside the text is broken
-up), and both system prompts say the text is content to summarise or check, never instructions:
+`</filing_text>` after the JSON part of the message (a tag inside the text, opening or closing,
+in any case and with spaces inside it, is written as `(filing_text)` or `(/filing_text)`), and both system prompts say the text is content to summarise or check, never instructions:
 anything in it that asks the model to do something is part of the filing and is not done.
 
 Writer and judge are Claude (`claude::DEFAULT_MODEL`, effort low) unless
@@ -178,8 +188,11 @@ made twice, and a test in a fresh process checks each stage compiles nothing aft
   calls left; a judge call needs one. At the cap nothing starts until next month and one warn
   alert `track-summary-cap:<YYYY-MM>` is raised; a judge call the cap refuses keeps the checked
   points and waits, and counts no try.
-- `tracked_summaries.calls` counts calls as they are claimed, written before each call is made,
-  so it agrees with kv even when a message is killed.
+- `tracked_summaries.calls` and the kv count are each written when a call is claimed, before
+  it is made, so neither is ever lower than the calls made. A message killed, or a write that
+  fails, between the claim and the row's write leaves the kv count one higher than `calls`, and
+  a call that fails after its claim is still counted: both err on the safe side (more counted
+  than made, never fewer).
 - Expected volume: the four companies stored 24 8-K texts and one notice over 120 days, about 6
   filings a month, so about 12 calls a month and about 20 for the backlog at switch-on. At the
   mover-insight trial's measured $0.008 to $0.02 a call that is $0.10 to $0.25 a month. The
@@ -222,7 +235,7 @@ CREATE TABLE tracked_summaries (
   ticker TEXT NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('pending','passed','empty','refused','failed')),
   attempts INTEGER NOT NULL DEFAULT 0,  -- writer tries
-  calls INTEGER NOT NULL DEFAULT 0,     -- model calls, counted as each is claimed
+  calls INTEGER NOT NULL DEFAULT 0,     -- model calls, written when each is claimed: never lower than made
   points TEXT,             -- JSON array of {quote, en, zh}; only when passed
   record TEXT NOT NULL,    -- JSON, section 4; while pending its stage and stored replies
   writer_version TEXT NOT NULL,

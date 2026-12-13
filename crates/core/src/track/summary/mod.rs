@@ -201,7 +201,8 @@ pub struct Record {
     pub judge_version: String,
     pub writer_model: String,
     pub judge_model: String,
-    /// Model calls this try made (counted as each is claimed).
+    /// Model calls this try made, counted as each is claimed (never lower
+    /// than the calls made).
     pub calls: u32,
     /// The writer's reply as it came.
     pub writer_reply: Option<Value>,
