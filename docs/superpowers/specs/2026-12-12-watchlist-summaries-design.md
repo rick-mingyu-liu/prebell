@@ -59,7 +59,7 @@ Rules every point must meet, checked by code before the judge sees it
      one), since what stands before them belongs to the main clause ("did not file because it
      needs more time"); but a not, no, never or "n't" form directly before such a word negates
      it and refuses the quote ("is not due to any disagreement", "not because the auditors
-     resigned").
+     resigned"), also across an adverb or an aside ("not solely due to", "not, however, due to"; at most three words).
 2. **Numbers.** Every number in `en` and in `zh` is in the point's quote as the same figure,
    never rounded or changed (`numbers`, plus an exact-value pass: "$0.25 billion" for "$250
    million" passes, "$0.3 billion" does not). A date or a year may come from anywhere in the

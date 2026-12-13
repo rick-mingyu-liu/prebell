@@ -42,6 +42,10 @@ const ZH_NOT_SAYS_AFTER: &str = "为作";
 const CONDITIONS: &[&str] = &[
     "not", "no", "never", "if", "unless", "may", "might", "whether", "neither", "nor",
 ];
+/// Words that may stand between a negation and a clause opener without
+/// changing that the opener is negated ("not, however, due to", "not in
+/// part because"); a word ending in "ly" is passed over too.
+const OPENER_ASIDES: &[&str] = &["however", "therefore", "moreover", "in", "part", "just"];
 /// Words that open a new clause (a reason or a contrast): a `CONDITIONS`
 /// word before them belongs to the clause before ("could not be filed …,
 /// due to difficulties"), so the look-back stops there, and a quote opening
@@ -365,8 +369,8 @@ fn quote_refusal(text: &str, quote: &str) -> Option<String> {
 /// (a capital, a day after it) is not "may". A `CLAUSE_OPENERS` word ends
 /// it too, as does `quote` opening with one: what stands before "because"
 /// belongs to the main clause ("did not file because it expects ..."),
-/// unless it negates the opener itself ("is not due to ...", "not because
-/// ..."), which is then the word returned.
+/// unless it negates the opener itself ("is not due to ...", "not solely
+/// because ..."), which is then the word returned.
 fn condition_before(before: &str, quote: &str) -> Option<String> {
     let opener = |w: &str, next: Option<&str>| {
         let w = w.to_lowercase();
@@ -378,15 +382,25 @@ fn condition_before(before: &str, quote: &str) -> Option<String> {
         w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
             .to_lowercase()
     };
-    // The word right before an opener, when it negates it.
-    let negates = |w: Option<&str>| {
-        w.map(clean)
-            .filter(|w| matches!(w.as_str(), "not" | "never" | "no") || w.ends_with("n't"))
+    // The word right before an opener, when it negates it; an adverb or an
+    // aside between them is passed over ("not solely due to", "not,
+    // however, due to"), at most three words.
+    let negates = |words: &mut dyn Iterator<Item = &str>| {
+        for _ in 0..=3 {
+            let w = clean(words.next()?);
+            if matches!(w.as_str(), "not" | "never" | "no" | "nor") || w.ends_with("n't") {
+                return Some(w);
+            }
+            if !(w.ends_with("ly") || OPENER_ASIDES.contains(&w.as_str())) {
+                return None;
+            }
+        }
+        None
     };
     let mut words = before.split_whitespace().rev();
     let mut q = quote.split_whitespace();
     if q.next().is_some_and(|w| opener(w, q.clone().next())) {
-        return negates(words.next());
+        return negates(&mut words);
     }
     let mut after: Option<&str> = None;
     for _ in 0..CONDITION_WORDS {
@@ -395,7 +409,7 @@ fn condition_before(before: &str, quote: &str) -> Option<String> {
             return None;
         }
         if opener(w, after) {
-            return negates(words.next());
+            return negates(&mut words);
         }
         let month =
             w == "May" && after.is_some_and(|a| a.starts_with(|c: char| c.is_ascii_digit()));
@@ -946,6 +960,10 @@ mod tests {
             ("The delay is not due to any disagreement with the Company's auditors.", "due to any disagreement with the Company's auditors"),
             ("The filing is late not because the auditors resigned but because of a systems change.", "because the auditors resigned but"),
             ("The delay isn't because the auditors resigned.", "the auditors resigned"),
+            ("The delay is not solely due to any disagreement with the Company's auditors.", "any disagreement with the Company's auditors"),
+            ("The delay was not, however, due to any disagreement with the Company's auditors.", "any disagreement with the Company's auditors"),
+            ("The filing is late not primarily because the auditors resigned.", "the auditors resigned"),
+            ("The delay is not in part due to any disagreement with the Company's auditors.", "due to any disagreement with the Company's auditors"),
             ("The Company does not expect the following: a restatement of its previously issued financial statements.", "a restatement of its previously issued financial statements"),
         ] {
             let s = SummarySource { text: text.into(), ..src() };
