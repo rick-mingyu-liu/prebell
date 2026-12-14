@@ -587,20 +587,40 @@ fn check_line(
 }
 
 /// A word of the advice-wording list that is here the filing's own, not
-/// advice (first trial, 2026-12-14): an obligation word the quote itself
-/// uses ("should no longer be relied upon", "must make an initial rent
-/// payment"), or 目标价 only as part of 目标价值 (an award's "target
-/// value"). The judge's `no_advice` still reads every point.
+/// advice (first trial, 2026-12-14): an obligation word used as the quote
+/// uses it, each time followed by the word that follows it in the quote
+/// ("should no longer be relied upon", "must make an initial rent
+/// payment"; never "investors should take note"), or 目标价 only as part
+/// of 目标价值 for a quote's "target value" (an award's, not a share's).
+/// The judge's `no_advice` still reads every point.
 fn own_wording(word: &str, line: &str, quote: &str) -> bool {
     if word == "目标价" {
-        return line
-            .match_indices(word)
-            .all(|(at, _)| line[at + word.len()..].starts_with('值'));
+        return quote.to_lowercase().contains("target value")
+            && !(line.contains("每股") || line.contains("股价"))
+            && line
+                .match_indices(word)
+                .all(|(at, _)| line[at + word.len()..].starts_with('值'));
     }
-    OWN_WORDS.contains(&word.to_lowercase().as_str())
-        && quote
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|w| w.eq_ignore_ascii_case(word))
+    let word = word.to_lowercase();
+    if !OWN_WORDS.contains(&word.as_str()) {
+        return false;
+    }
+    let words = |s: &str| -> Vec<String> {
+        s.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    };
+    // The words that follow `word` in `of`, one for each time it is used.
+    let after = |of: &[String]| -> Vec<Option<String>> {
+        of.iter()
+            .enumerate()
+            .filter(|(_, w)| **w == word)
+            .map(|(i, _)| of.get(i + 1).cloned())
+            .collect()
+    };
+    let (in_quote, in_line) = (after(&words(quote)), after(&words(line)));
+    !in_line.is_empty() && in_line.iter().all(|n| n.is_some() && in_quote.contains(n))
 }
 
 /// The refusals of point `p` over the filing `src` (whose company is called
@@ -854,6 +874,49 @@ mod tests {
         let r = check(&p, &s, "Calder Ridge", &[]);
         assert!(has(&r, "en: refused wording: should"), "{r:?}");
         assert!(has(&r, "zh: refused wording: 目标价"), "{r:?}");
+        // The quote's "should" or "must" licenses only its own use (the
+        // sixth review's probes).
+        for en in [
+            "Calder Ridge says its conclusion should no longer be relied upon, and investors should take note.",
+            "Calder Ridge says its conclusion should no longer be relied upon, so shareholders should wait.",
+            "Calder Ridge says investors should reconsider their positions as its conclusion is withdrawn.",
+        ] {
+            let p = point(
+                "Management's conclusion included in the 2026 10-K should no longer be relied upon",
+                en,
+                "Calder Ridge称，其2026年10-K中管理层的结论不应再被依赖。",
+            );
+            let r = check(&p, &s, "Calder Ridge", &[]);
+            assert!(has(&r, "en: refused wording: should"), "{en}: {r:?}");
+        }
+        let p = point(
+            "The Company must make an initial rent payment equal to 15% of that tranche",
+            "The company says it must make an initial rent payment, and investors must act now.",
+            "公司称，须就每一批次支付首期租金。",
+        );
+        assert!(has(
+            &check(&p, &s, "Calder Ridge", &[]),
+            "en: refused wording: must"
+        ));
+        // 目标价值 only for a quote's "target value", never a share's.
+        let p = point(
+            "The Company must make an initial rent payment equal to 15% of that tranche",
+            "The company says it must make an initial rent payment equal to 15% of each tranche.",
+            "公司称，须支付相当于15%的首期租金，目标价值可观。",
+        );
+        assert!(has(
+            &check(&p, &s, "Calder Ridge", &[]),
+            "zh: refused wording: 目标价"
+        ));
+        let p = point(
+            "a grant of RSUs with a target value of $20,000,000",
+            "Calder Ridge says Ms. Kress will receive an RSU grant with a target value of $20,000,000.",
+            "Calder Ridge称，分析师给出每股2000万美元的目标价值。",
+        );
+        assert!(has(
+            &check(&p, &s, "Calder Ridge", &[]),
+            "zh: refused wording: 目标价"
+        ));
         // "should" from the quote does not let other advice through.
         let p = point(
             "Management's conclusion included in the 2026 10-K should no longer be relied upon",

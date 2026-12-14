@@ -87,9 +87,11 @@ Rules every point must meet, checked by code before the judge sees it
    connection with an investigation. PreBell asserts nothing itself.
 5. No advice, rating or prediction wording (`insight::check::refused_wording`, analyst
    comparisons refused), in either language. The site is not investment advice. Two words of that
-   list are the filing's own when they stand in the point's quote and are then allowed:
-   "should" and "must" ("should no longer be relied upon", "must make an initial rent
-   payment"). 目标价 is allowed only as part of 目标价值 (an award's "target value"). The
+   list are the filing's own when used as the point's quote uses them, and are then allowed:
+   "should" and "must", each time followed by the word that follows it in the quote ("should
+   no longer be relied upon", "must make an initial rent payment"; "investors should take
+   note" stays refused). 目标价 is allowed only as part of 目标价值 when the quote says
+   "target value" and the line names no share price (每股, 股价). The
    shared list itself is unchanged, so mover insights behave as before.
 6. `zh` has Chinese text; figures use 万 and 亿, not 百万.
 7. No two points share a quote; at most four points (the writer's extras are refused).
