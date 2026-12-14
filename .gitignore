@@ -9,3 +9,7 @@ crates/generator/build/
 backfill-covers.sql
 backfill-graphics/
 backfill-graphics.sql
+
+# Session state of the oh-my-claudecode tooling (project skills excepted).
+**/.omc/*
+!**/.omc/skills/
