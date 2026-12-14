@@ -12,6 +12,7 @@ pub mod check;
 pub mod fiscal;
 pub mod notice;
 pub mod store;
+pub mod summary;
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;

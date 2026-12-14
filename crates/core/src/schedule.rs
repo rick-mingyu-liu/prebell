@@ -119,6 +119,11 @@ pub enum JobKind {
     /// `INSIGHTS_MODE` is not off. Not in `JOBS` or `CRONS`: the crons
     /// queue it only through `insight::step::sweep_wanted`.
     Insight,
+    /// `track:summary`: one watchlist filing summarised (`track::summary`),
+    /// on the insight queue so a model call never runs beside the briefs or
+    /// another model call. Queued by `track:check` and by itself while
+    /// `TRACK_SUMMARY_MODE` is shadow; never by a cron.
+    TrackSummary,
 }
 
 impl JobKind {
@@ -140,6 +145,7 @@ impl JobKind {
             "track:check" => Some(JobKind::Earnings(EarningsStep::TrackCheck)),
             "cards" => Some(JobKind::Cards),
             "insight" => Some(JobKind::Insight),
+            "track:summary" => Some(JobKind::TrackSummary),
             _ => None,
         }
     }
@@ -153,7 +159,7 @@ pub fn queue_for(job: &str) -> &'static str {
         )) => EARNINGS_BUILD_QUEUE,
         Some(JobKind::Earnings(EarningsStep::IpoSweep)) => JOBS_QUEUE,
         Some(JobKind::Earnings(_)) => EARNINGS_QUEUE,
-        Some(JobKind::Insight) => INSIGHT_QUEUE,
+        Some(JobKind::Insight | JobKind::TrackSummary) => INSIGHT_QUEUE,
         _ => JOBS_QUEUE,
     }
 }
@@ -427,6 +433,12 @@ mod tests {
         }
         assert_eq!(queue_for("insight"), INSIGHT_QUEUE);
         assert_eq!(JobKind::parse("insight"), Some(JobKind::Insight));
+        assert_eq!(queue_for("track:summary"), INSIGHT_QUEUE);
+        assert_eq!(JobKind::parse("track:summary"), Some(JobKind::TrackSummary));
+        assert!(!JOBS.contains(&"track:summary"));
+        assert!(CRONS
+            .iter()
+            .all(|(_, jobs)| !jobs.contains(&"track:summary")));
         // Never queued blindly: an unknown cron queues all of `JOBS`.
         assert!(!JOBS.contains(&"insight"));
         assert!(CRONS.iter().all(|(_, jobs)| !jobs.contains(&"insight")));

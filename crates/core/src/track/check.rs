@@ -166,6 +166,9 @@ pub struct CheckOutcome {
     pub new_filings: Vec<String>,
     /// `accession: read|unread|retry|failed` for the document tried.
     pub doc: Option<String>,
+    /// The document tried was read and its text stored (`doc` is `read`):
+    /// what queues a watchlist summary (`jobs::track_summary_after_check`).
+    pub read_document: bool,
     /// Deadline rows written and dropped.
     pub deadlines: usize,
     pub dropped: usize,
@@ -503,6 +506,7 @@ pub async fn check_tick(
                     };
                     if known {
                         out.doc = Some(format!("{}: read", f.accession));
+                        out.read_document = true;
                     } else {
                         out.doc = Some(format!("{}: unread", f.accession));
                         let key = format!("track-unread:{}", f.accession);
@@ -789,6 +793,7 @@ mod tests {
         assert_eq!(o.ticker, "NVDA");
         assert_eq!(o.errors, Vec::<String>::new());
         assert_eq!(o.doc, Some(format!("{NT}: read")));
+        assert!(o.read_document);
         assert_eq!(sent(&e), [NVDA_URL, NT_URL]);
         // The state read, the attempt and the final write.
         assert_eq!(w.ts.calls.get(), 3);
@@ -914,6 +919,7 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(o.doc, Some(format!("{acc}: read")));
+            assert!(o.read_document);
             assert_eq!(sent(&e), [NVDA_URL, url.as_str()]);
             at += Duration::minutes(15);
         }
@@ -1126,6 +1132,7 @@ mod tests {
         let bad = [(NVDA_URL, 200, NVDA), (NT_URL, 500, "oops")];
         let o = w.run(NOW, &nvda(), &edgar(&bad)).await;
         assert_eq!(o.doc, Some(format!("{NT}: retry")));
+        assert!(!o.read_document);
         assert_eq!(o.errors.len(), 1);
         let d = w.deadline("10-Q", "2026-10-25").unwrap();
         assert_eq!((d.extended_due, d.notice_accession), (None, None));
@@ -1195,6 +1202,7 @@ mod tests {
         // rest of the check still runs (the missing deadline row is back).
         assert_eq!(sent(&e), [NVDA_URL]);
         assert_eq!(o.doc, Some(format!("{NT}: failed")));
+        assert!(!o.read_document);
         let nt = w.ts.state.borrow().filing(NT).cloned().unwrap();
         assert_eq!((nt.read_state.as_str(), nt.attempts), ("failed", 3));
         assert!(w.deadline("10-K", "2027-01-31").is_some());
@@ -1217,6 +1225,7 @@ mod tests {
             let o = w.run(at, &nvda(), &edgar(&refused)).await;
             assert!(o.throttled);
             assert_eq!(o.doc, Some(format!("{NT}: retry")));
+            assert!(!o.read_document);
         }
         let nt = w.ts.state.borrow().filing(NT).cloned().unwrap();
         assert_eq!((nt.read_state.as_str(), nt.attempts), ("pending", 0));
@@ -1239,6 +1248,7 @@ mod tests {
         ]);
         let o = w.run(NOW, &nvda(), &e).await;
         assert_eq!(o.doc, Some(format!("{NT}: unread")));
+        assert!(!o.read_document);
         let st = w.ts.state.borrow().clone();
         assert_eq!(st.filing(NT).unwrap().read_state, "read");
         assert_eq!(

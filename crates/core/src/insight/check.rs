@@ -377,7 +377,7 @@ pub fn warm() -> usize {
 }
 
 /// A figure in 百万 or 千万 (compiled once, not per line).
-fn million_zh() -> &'static Regex {
+pub(crate) fn million_zh() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| re(r"\d\s*(?:百万|千万)"))
 }
@@ -388,12 +388,12 @@ pub(crate) fn warm_dates(day: NaiveDate) {
     let _ = date_marks("", day);
 }
 
-fn is_cjk(c: char) -> bool {
+pub(crate) fn is_cjk(c: char) -> bool {
     matches!(c, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}')
 }
 
 /// Full-width digits as ASCII, so the number and date checks read them.
-fn ascii_digits(s: &str) -> String {
+pub(crate) fn ascii_digits(s: &str) -> String {
     s.chars()
         .map(|c| match c {
             '０'..='９' => char::from(b'0' + (c as u32 - '０' as u32) as u8),
@@ -747,8 +747,8 @@ const ABBREVIATIONS: &[&str] = &[
 
 /// Byte offsets of the sentence-ending marks in `s`. A period ends a
 /// sentence when a space or the end follows it, unless it closes an
-/// abbreviation ("St.", "Inc.") or an initial ("U.S.").
-fn sentence_ends(s: &str) -> Vec<usize> {
+/// abbreviation ("St.", "Inc.", or one of `extra`) or an initial ("U.S.").
+fn sentence_ends(s: &str, extra: &[&str]) -> Vec<usize> {
     let mut out = Vec::new();
     for (at, c) in s.char_indices() {
         let end = match c {
@@ -764,9 +764,11 @@ fn sentence_ends(s: &str) -> Vec<usize> {
                     .rev()
                     .collect();
                 let short = token.chars().count() == 1 && token.chars().all(char::is_alphabetic);
+                let lower = token.to_ascii_lowercase();
                 let abbr = token.contains('.')
                     || short
-                    || ABBREVIATIONS.contains(&token.to_ascii_lowercase().as_str());
+                    || ABBREVIATIONS.contains(&lower.as_str())
+                    || extra.contains(&lower.as_str());
                 next.is_none_or(char::is_whitespace) && !abbr
             }
             _ => false,
@@ -779,8 +781,14 @@ fn sentence_ends(s: &str) -> Vec<usize> {
 }
 
 fn one_sentence(watch: &str) -> bool {
+    one_sentence_with(watch, &[])
+}
+
+/// As the insight lines' one-sentence rule, with further abbreviations
+/// (lowercase, no period) that do not end a sentence.
+pub(crate) fn one_sentence_with(watch: &str, extra: &[&str]) -> bool {
     let body = watch.trim_end_matches(['"', '\'', '”', '’', ')', '）', '」', '』', ' ']);
-    match sentence_ends(body).as_slice() {
+    match sentence_ends(body, extra).as_slice() {
         [] => true,
         [at] => body[*at..].chars().count() == 1,
         _ => false,
@@ -1036,7 +1044,7 @@ fn bare_months(text: &str) -> Vec<(String, u32)> {
 }
 
 /// Four-digit years written with 年 ("2028年").
-fn zh_years(text: &str) -> Vec<i32> {
+pub(crate) fn zh_years(text: &str) -> Vec<i32> {
     static R: OnceLock<Regex> = OnceLock::new();
     let r = R.get_or_init(|| re(r"((?:19|20)\d{2})\s*年"));
     r.captures_iter(&ascii_digits(text))
@@ -1073,7 +1081,7 @@ fn relative_time(text: &str) -> Option<String> {
 
 /// A fiscal label and the forms of it a cited text may hold, lowercase,
 /// hyphens as spaces.
-fn fiscal_labels(text: &str) -> Vec<(String, Vec<String>)> {
+pub(crate) fn fiscal_labels(text: &str) -> Vec<(String, Vec<String>)> {
     static R: OnceLock<Vec<(Regex, char)>> = OnceLock::new();
     let res = R.get_or_init(|| {
         // 'q': a quarter, 'h': a half, 'y': a fiscal year.

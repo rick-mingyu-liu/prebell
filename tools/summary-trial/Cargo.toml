@@ -1,0 +1,22 @@
+# Watchlist summaries, offline trial: runs the production summary code
+# (prebell_core::track::summary) over saved filing documents and writes a
+# report. Native only and outside the main workspace, so the Worker build and
+# the root Cargo.lock are untouched. Same dependencies as tools/insight-trial,
+# whose Cargo.lock this one started from.
+[package]
+name = "summary-trial"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+prebell-core = { path = "../../crates/core" }
+async-trait = "0.1"
+chrono = "0.4"
+futures = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "time"] }

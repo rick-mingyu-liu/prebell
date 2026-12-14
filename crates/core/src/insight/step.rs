@@ -103,7 +103,10 @@ pub struct Config {
     pub cap: u32,
 }
 
-fn provider(var: &str, raw: Option<&str>) -> Result<(&'static str, &'static str), String> {
+pub(crate) fn provider(
+    var: &str,
+    raw: Option<&str>,
+) -> Result<(&'static str, &'static str), String> {
     match raw.unwrap_or("claude") {
         "claude" => Ok(("claude", crate::claude::DEFAULT_MODEL)),
         "deepseek" => Ok(("deepseek", crate::llm::DEEPSEEK_DEFAULT_MODEL)),

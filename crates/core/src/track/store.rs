@@ -146,6 +146,80 @@ pub trait TrackStore {
     async fn track_write(&self, w: &TrackWrite) -> Result<(), String>;
 }
 
+/// A filing the summary step may summarise (`track::summary`): an 8-K or a
+/// late-filing notice filed in the window, with its stored summary row's
+/// state when it has one. Read without its text.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SummaryCandidate {
+    pub accession: String,
+    pub ticker: String,
+    pub form: String,
+    pub filing_date: String,
+    pub accepted_at: String,
+    /// An 8-K's `tracked_texts` row, or a notice's stored `reason`.
+    pub has_text: bool,
+    /// `tracked_summaries` columns; `None` / 0 when the filing has no row.
+    pub state: Option<String>,
+    pub attempts: i64,
+    pub calls: i64,
+    pub record: Option<String>,
+    pub created_at: Option<String>,
+}
+
+/// What the summary writer reads of one filing: its stored text and, for a
+/// late-filing notice, what code read from the form.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SummarySource {
+    pub accession: String,
+    pub ticker: String,
+    pub form: String,
+    /// An 8-K's item numbers ("5.02,9.01"); empty for a notice.
+    pub items: String,
+    pub filing_date: String,
+    /// `tracked_texts.body` or `tracked_notices.reason`, word for word.
+    pub text: String,
+    /// `body_cut` or `reason_cut`: the stored text is not the whole.
+    pub cut: bool,
+    pub late_form: Option<String>,
+    pub period_end: Option<String>,
+    pub seeks_extension: Option<bool>,
+    pub change_expected: Option<bool>,
+}
+
+/// `tracked_summaries` row (`migrations/0011_tracked_summaries.sql`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SummaryRow {
+    pub accession: String,
+    pub ticker: String,
+    /// pending | passed | empty | refused | failed
+    pub state: String,
+    pub attempts: i64,
+    pub calls: i64,
+    /// JSON array of `{quote, en, zh}`; only when passed.
+    pub points: Option<String>,
+    pub record: String,
+    pub writer_version: String,
+    pub judge_version: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// What the summary step reads and writes; each call is one D1 query.
+#[async_trait(?Send)]
+pub trait SummaryStore {
+    /// Every 8-K, 8-K/A, NT 10-K and NT 10-Q filed on `since` (YYYY-MM-DD)
+    /// or later, with its summary row's columns, in any order.
+    async fn summary_candidates(&self, since: &str) -> Result<Vec<SummaryCandidate>, String>;
+    /// The stored text of one filing; `None` when it has none.
+    async fn summary_source(&self, accession: &str) -> Result<Option<SummarySource>, String>;
+    /// Insert or replace the row by accession.
+    async fn summary_write(&self, row: &SummaryRow) -> Result<(), String>;
+    async fn kv_get(&self, key: &str) -> Result<Option<String>, String>;
+    /// Adds one to the count in kv `key` when it is below `cap`, in one
+    /// statement; the new count, or `None` at the cap.
+    async fn kv_claim(&self, key: &str, cap: u32, now: &str) -> Result<Option<u32>, String>;
+}
+
 /// In-memory `TrackStore` for tests.
 #[derive(Default)]
 pub struct MemTrackStore {
@@ -156,6 +230,143 @@ pub struct MemTrackStore {
     pub calls: Cell<usize>,
     /// When set, every call fails with this message (a missing table).
     pub fail: Option<String>,
+    /// `tracked_summaries`.
+    pub summaries: RefCell<Vec<SummaryRow>>,
+    /// The kv rows the summary step counts its calls in.
+    pub kv: RefCell<std::collections::BTreeMap<String, String>>,
+    /// When set, every `SummaryStore` call fails with this message
+    /// (migration 0011 not applied).
+    pub summary_fail: Option<String>,
+    /// When set, the first `summary_write` whose record contains this text
+    /// stores the row and never returns: the message is killed right after
+    /// it (once; tests only).
+    pub summary_kill_after: RefCell<Option<String>>,
+}
+
+impl MemTrackStore {
+    fn summary_call(&self) -> Result<(), String> {
+        self.calls.set(self.calls.get() + 1);
+        match self.summary_fail.as_ref().or(self.fail.as_ref()) {
+            Some(e) => Err(e.clone()),
+            None => Ok(()),
+        }
+    }
+    /// The stored summary row of `accession`.
+    pub fn summary(&self, accession: &str) -> Option<SummaryRow> {
+        self.summaries
+            .borrow()
+            .iter()
+            .find(|r| r.accession == accession)
+            .cloned()
+    }
+}
+
+#[async_trait(?Send)]
+impl SummaryStore for MemTrackStore {
+    async fn summary_candidates(&self, since: &str) -> Result<Vec<SummaryCandidate>, String> {
+        self.summary_call()?;
+        let st = self.state.borrow();
+        let texts = self.texts.borrow();
+        let rows = self.summaries.borrow();
+        Ok(st
+            .filings
+            .iter()
+            .filter(|f| matches!(f.form.as_str(), "8-K" | "8-K/A" | "NT 10-K" | "NT 10-Q"))
+            .filter(|f| f.filing_date.as_str() >= since)
+            .map(|f| {
+                let has_text = texts.iter().any(|t| t.accession == f.accession)
+                    || st
+                        .notices
+                        .iter()
+                        .any(|n| n.accession == f.accession && n.reason.is_some());
+                let s = rows.iter().find(|r| r.accession == f.accession);
+                SummaryCandidate {
+                    accession: f.accession.clone(),
+                    ticker: f.ticker.clone(),
+                    form: f.form.clone(),
+                    filing_date: f.filing_date.clone(),
+                    accepted_at: f.accepted_at.clone(),
+                    has_text,
+                    state: s.map(|r| r.state.clone()),
+                    attempts: s.map_or(0, |r| r.attempts),
+                    calls: s.map_or(0, |r| r.calls),
+                    record: s.map(|r| r.record.clone()),
+                    created_at: s.map(|r| r.created_at.clone()),
+                }
+            })
+            .collect())
+    }
+    async fn summary_source(&self, accession: &str) -> Result<Option<SummarySource>, String> {
+        self.summary_call()?;
+        let st = self.state.borrow();
+        let Some(f) = st.filing(accession) else {
+            return Ok(None);
+        };
+        let mut src = SummarySource {
+            accession: f.accession.clone(),
+            ticker: f.ticker.clone(),
+            form: f.form.clone(),
+            items: f.items.clone(),
+            filing_date: f.filing_date.clone(),
+            ..Default::default()
+        };
+        if let Some(t) = self
+            .texts
+            .borrow()
+            .iter()
+            .find(|t| t.accession == accession)
+        {
+            src.text = t.body.clone();
+            src.cut = t.body_cut;
+            return Ok(Some(src));
+        }
+        let Some(n) = st.notices.iter().find(|n| n.accession == accession) else {
+            return Ok(None);
+        };
+        let Some(reason) = &n.reason else {
+            return Ok(None);
+        };
+        src.text = reason.clone();
+        src.cut = n.reason_cut;
+        src.late_form = n.late_form.clone();
+        src.period_end = n.period_end.clone();
+        src.seeks_extension = n.seeks_extension;
+        src.change_expected = n.change_expected;
+        Ok(Some(src))
+    }
+    async fn summary_write(&self, row: &SummaryRow) -> Result<(), String> {
+        self.summary_call()?;
+        upsert(&mut self.summaries.borrow_mut(), row, |r| {
+            r.accession == row.accession
+        });
+        let kill = self
+            .summary_kill_after
+            .borrow()
+            .as_deref()
+            .is_some_and(|m| row.record.contains(m));
+        if kill {
+            self.summary_kill_after.borrow_mut().take();
+            std::future::pending::<()>().await;
+        }
+        Ok(())
+    }
+    async fn kv_get(&self, key: &str) -> Result<Option<String>, String> {
+        self.summary_call()?;
+        Ok(self.kv.borrow().get(key).cloned())
+    }
+    async fn kv_claim(&self, key: &str, cap: u32, _now: &str) -> Result<Option<u32>, String> {
+        self.summary_call()?;
+        let n: u32 = self
+            .kv
+            .borrow()
+            .get(key)
+            .map_or(0, |v| v.parse().unwrap_or(u32::MAX));
+        if n >= cap {
+            return Ok(None);
+        }
+        self.kv.borrow_mut().insert(key.into(), (n + 1).to_string());
+        Ok(Some(n + 1))
+    }
 }
 
 fn upsert<T: Clone>(v: &mut Vec<T>, row: &T, same: impl Fn(&T) -> bool) {
