@@ -47,6 +47,8 @@ const FORM_NAMES: &[&str] = &["10-Q", "10-K", "8-K"];
 /// Obligation words of the advice-wording list that a filing uses of
 /// itself; allowed in a point only when its quote has the same word.
 const OWN_WORDS: &[&str] = &["should", "must"];
+/// How many words after an `OWN_WORDS` word must be the quote's.
+const OWN_FOLLOW: usize = 3;
 /// Words that may stand between a negation and a clause opener without
 /// changing that the opener is negated ("not, however, due to", "not in
 /// part because"); a word ending in "ly" is passed over too.
@@ -588,14 +590,17 @@ fn check_line(
 
 /// A word of the advice-wording list that is here the filing's own, not
 /// advice (first trial, 2026-12-14): an obligation word used as the quote
-/// uses it, each time followed by the word that follows it in the quote
-/// ("should no longer be relied upon", "must make an initial rent
-/// payment"; never "investors should take note"), or 目标价 only as part
-/// of 目标价值 for a quote's "target value" (an award's, not a share's).
-/// The judge's `no_advice` still reads every point.
+/// uses it, each time followed by the `OWN_FOLLOW` words that follow it
+/// in the quote, or by all of them when the quote has fewer ("should no
+/// longer be relied upon", "must make an initial rent payment"; never
+/// "investors should take note" or "investors should no longer wait"),
+/// or 目标价 only as part of 目标价值 for a quote's "target value" that is
+/// not a share's. The judge's `no_advice` still reads every point.
 fn own_wording(word: &str, line: &str, quote: &str) -> bool {
     if word == "目标价" {
-        return quote.to_lowercase().contains("target value")
+        let q = quote.to_lowercase();
+        return q.contains("target value")
+            && !(q.contains("per share") || q.contains("share price"))
             && !(line.contains("每股") || line.contains("股价"))
             && line
                 .match_indices(word)
@@ -611,16 +616,21 @@ fn own_wording(word: &str, line: &str, quote: &str) -> bool {
             .map(str::to_lowercase)
             .collect()
     };
-    // The words that follow `word` in `of`, one for each time it is used.
-    let after = |of: &[String]| -> Vec<Option<String>> {
+    // What follows each use of `word` in `of`.
+    let after = |of: &[String]| -> Vec<Vec<String>> {
         of.iter()
             .enumerate()
             .filter(|(_, w)| **w == word)
-            .map(|(i, _)| of.get(i + 1).cloned())
+            .map(|(i, _)| of[i + 1..].iter().take(OWN_FOLLOW).cloned().collect())
             .collect()
     };
     let (in_quote, in_line) = (after(&words(quote)), after(&words(line)));
-    !in_line.is_empty() && in_line.iter().all(|n| n.is_some() && in_quote.contains(n))
+    !in_line.is_empty()
+        && in_line.iter().all(|l| {
+            in_quote
+                .iter()
+                .any(|q| !q.is_empty() && l.len() >= q.len() && l[..q.len()] == q[..])
+        })
 }
 
 /// The refusals of point `p` over the filing `src` (whose company is called
@@ -889,6 +899,46 @@ mod tests {
             let r = check(&p, &s, "Calder Ridge", &[]);
             assert!(has(&r, "en: refused wording: should"), "{en}: {r:?}");
         }
+        // One following word is not enough (the seventh review's probes).
+        let p = point(
+            "Management's conclusion included in the 2026 10-K should no longer be relied upon",
+            "Calder Ridge says its conclusion is withdrawn, so investors should no longer wait.",
+            "Calder Ridge称，其2026年10-K中管理层的结论不应再被依赖。",
+        );
+        assert!(has(
+            &check(&p, &s, "Calder Ridge", &[]),
+            "en: refused wording: should"
+        ));
+        let p = point(
+            "The Company must make an initial rent payment equal to 15% of that tranche",
+            "The company says rent is due, so investors must make a decision now.",
+            "公司称，须就每一批次支付首期租金。",
+        );
+        assert!(has(
+            &check(&p, &s, "Calder Ridge", &[]),
+            "en: refused wording: must"
+        ));
+        // A quote that ends sooner is matched to its end.
+        let p = point(
+            "the 2026 10-K should no longer be relied upon",
+            "Calder Ridge says its 2026 10-K should no longer be relied upon.",
+            "Calder Ridge称，其2026年10-K不应再被依赖。",
+        );
+        assert_eq!(check(&p, &s, "Calder Ridge", &[]), Vec::<String>::new());
+        // A share's "target value" is a price target.
+        let t = SummarySource {
+            text: "Analysts set a target value of $300 per share for the Company.".into(),
+            ..src()
+        };
+        let p = point(
+            "a target value of $300 per share",
+            "Calder Ridge says a target value of $300 per share was set.",
+            "Calder Ridge称，已设定300美元的目标价值。",
+        );
+        assert!(has(
+            &check(&p, &t, "Calder Ridge", &[]),
+            "zh: refused wording: 目标价"
+        ));
         let p = point(
             "The Company must make an initial rent payment equal to 15% of that tranche",
             "The company says it must make an initial rent payment, and investors must act now.",

@@ -88,10 +88,13 @@ Rules every point must meet, checked by code before the judge sees it
 5. No advice, rating or prediction wording (`insight::check::refused_wording`, analyst
    comparisons refused), in either language. The site is not investment advice. Two words of that
    list are the filing's own when used as the point's quote uses them, and are then allowed:
-   "should" and "must", each time followed by the word that follows it in the quote ("should
-   no longer be relied upon", "must make an initial rent payment"; "investors should take
-   note" stays refused). 目标价 is allowed only as part of 目标价值 when the quote says
-   "target value" and the line names no share price (每股, 股价). The
+   "should" and "must", each time followed by the three words that follow it in the quote, or
+   by all of them when the quote has fewer ("should no longer be relied upon", "must make an
+   initial rent payment"; "investors should take note" and "investors should no longer wait"
+   stay refused). 目标价 is allowed only as part of 目标价值 when the quote says "target
+   value", neither the quote nor the line names a share price ("per share", 每股, 股价). The
+   shared list does not see "shouldn't" ("investors shouldn't wait"); the judge's advice flag
+   is the check for it. The
    shared list itself is unchanged, so mover insights behave as before.
 6. `zh` has Chinese text; figures use 万 and 亿, not 百万.
 7. No two points share a quote; at most four points (the writer's extras are refused).
