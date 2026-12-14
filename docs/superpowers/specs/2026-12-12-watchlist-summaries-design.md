@@ -93,8 +93,9 @@ Rules every point must meet, checked by code before the judge sees it
    initial rent payment"; "investors should take note" and "investors should no longer wait"
    stay refused). 目标价 is allowed only as part of 目标价值 when the quote says "target
    value", neither the quote nor the line names a share price ("per share", 每股, 股价). The
-   shared list does not see "shouldn't" ("investors shouldn't wait"); the judge's advice flag
-   is the check for it. The
+   shared list does not see "shouldn't" ("investors shouldn't wait"), and a line that reuses
+   all three of the quote's words ("investors should no longer be invested") passes the code
+   check; the judge's advice flag is the check for both. The
    shared list itself is unchanged, so mover insights behave as before.
 6. `zh` has Chinese text; figures use 万 and 亿, not 百万.
 7. No two points share a quote; at most four points (the writer's extras are refused).
@@ -287,7 +288,14 @@ does not. Code refused 4 points, each a false refusal, fixed with the trial's ca
 most important line of its notice), 目标价 inside 目标价值, and the "10" of "Form 10-Q" read as
 a figure. The judge removed 3: two for a Chinese line that drifted from the English, one for
 leaving out the conditions around a salary cut. Those are on the strict side and the prompts
-are unchanged (still v2). The prompts are proven on these nine filings only.
+are unchanged (still v2).
+
+Two more runs after the fixes (same nine filings, same prompts): 24 of 25 points, then 23 of 25,
+all nine filings summarised each time. The refusals left were sound: a count the quote did not
+give ("four other executive officers"), a Chinese figure in 百万, and the judge again on the
+salary cut. Three runs, 54 calls, $0.42 in all. Review then narrowed the "should" and "must"
+allowance twice (passes 6 to 8); the real points of all three runs still pass it. The prompts
+are proven on these nine filings only.
 
 ## 9. Not in this pull request
 
