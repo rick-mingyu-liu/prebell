@@ -1230,14 +1230,28 @@ async fn a_check_queues_a_message_after_a_read_or_once_an_hour() {
     assert!(queue_due(false, &es, t).await.unwrap());
 }
 
-/// TRACK_SUMMARY_MODE ships unset (off): turning it to shadow is Rick's call.
+/// TRACK_SUMMARY_MODE is "shadow" (Rick, 2026-12-14) or off, never another
+/// value: nothing here shows a summary to a reader. The cap is written out.
 #[test]
-fn the_worker_ships_with_summaries_off() {
+fn the_worker_runs_summaries_in_shadow_at_most() {
     let toml = include_str!("../../../../generator/wrangler.toml");
-    assert!(
+    let set = |name: &str| -> Vec<&str> {
         toml.lines()
-            .all(|l| !l.trim_start().starts_with("TRACK_SUMMARY_MODE")),
-        "TRACK_SUMMARY_MODE must not be set"
-    );
-    assert!(toml.contains("# TRACK_SUMMARY_MODE"));
+            .map(str::trim)
+            .filter(|l| l.starts_with(name))
+            .collect()
+    };
+    for l in set("TRACK_SUMMARY_MODE") {
+        assert!(
+            l == r#"TRACK_SUMMARY_MODE = "shadow""# || l == r#"TRACK_SUMMARY_MODE = "off""#,
+            "{l}"
+        );
+    }
+    if !set("TRACK_SUMMARY_MODE").is_empty() {
+        assert_eq!(
+            set("TRACK_SUMMARY_MONTHLY_CALLS").len(),
+            1,
+            "set the cap with the mode"
+        );
+    }
 }

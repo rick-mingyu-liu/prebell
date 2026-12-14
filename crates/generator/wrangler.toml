@@ -128,7 +128,9 @@ WEEK_POST_ENABLED = "true"
 # needs migration 0010; before that the check logs "tables missing" and does
 # nothing. To turn it off, delete this line and deploy.
 TRACK_ENABLED = "true"
-# Watchlist summaries (docs/runbook.md "Watchlist summaries"): NOT SET, so off.
+# Watchlist summaries (docs/runbook.md "Watchlist summaries"): shadow since
+# 2026-12-14, on Rick's go, after the trial; the first run is capped at 10 model
+# calls to measure CPU time on Workers. Raising the cap is his call.
 # TRACK_SUMMARY_MODE unset or "off" means nothing of the step runs: no
 # track:summary message, no D1 or kv read, no model call. "shadow" writes a short
 # English and Chinese summary of each 8-K and late-filing notice the watchlist
@@ -138,14 +140,15 @@ TRACK_ENABLED = "true"
 # the stored text, has the judge remove points, and stores every row and record
 # in tracked_summaries; readers see nothing. It needs migration 0011 and the
 # ANTHROPIC_API_KEY secret. Anything else is a config error, alerted once a day
-# (config:track-summary). Turning it to "shadow" is Rick's call, after the trial
-# (tools/summary-trial) and the spend are approved.
+# (config:track-summary).
 # TRACK_SUMMARY_MONTHLY_CALLS caps the model calls per ET month (default 60,
 # about 12 used a month at an estimated $0.008 to $0.02 a call); at the cap the
 # step waits until next month with one warn alert (track-summary-cap:<YYYY-MM>).
 # The first shadow run should set it low (10) and read cpuTime in wrangler tail.
 # Optional: TRACK_SUMMARY_WRITER_PROVIDER and TRACK_SUMMARY_JUDGE_PROVIDER
 # ("claude", the default, or "deepseek").
+TRACK_SUMMARY_MODE = "shadow"
+TRACK_SUMMARY_MONTHLY_CALLS = "10"
 # Mover insights (docs/runbook.md "Mover insights"): shadow since 2026-11-17, on
 # Rick's go. The first run was capped at 10 model calls to measure CPU time on
 # Workers; on 2026-11-18, with that measurement read, Rick raised the cap to
