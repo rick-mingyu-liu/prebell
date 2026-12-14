@@ -42,6 +42,11 @@ const ZH_NOT_SAYS_AFTER: &str = "为作";
 const CONDITIONS: &[&str] = &[
     "not", "no", "never", "if", "unless", "may", "might", "whether", "neither", "nor",
 ];
+/// Form names whose digits are not figures.
+const FORM_NAMES: &[&str] = &["10-Q", "10-K", "8-K"];
+/// Obligation words of the advice-wording list that a filing uses of
+/// itself; allowed in a point only when its quote has the same word.
+const OWN_WORDS: &[&str] = &["should", "must"];
 /// Words that may stand between a negation and a clause opener without
 /// changing that the opener is negated ("not, however, due to", "not in
 /// part because"); a word ending in "ly" is passed over too.
@@ -483,7 +488,20 @@ fn check_line(
         .iter()
         .map(|v| v.abs())
         .collect();
-    let rounded: Vec<String> = numbers::extract(&ascii_digits(line), lang)
+    // The form's own name ("Form 10-Q" for the quote's "the Quarterly
+    // Report") is not a figure, when it is this filing's or its late
+    // report's (first trial, 2026-12-14).
+    let mut unnamed = ascii_digits(line);
+    for form in FORM_NAMES {
+        let named = [Some(&src.form), src.late_form.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|f| f.contains(form));
+        if named || quote.contains(form) {
+            unnamed = unnamed.replace(form, " ");
+        }
+    }
+    let rounded: Vec<String> = numbers::extract(&unnamed, lang)
         .into_iter()
         .filter(|n| !(year_in(&src.text, &n.raw) || year_in(&facts, &n.raw)))
         .filter(|n| {
@@ -561,8 +579,28 @@ fn check_line(
         }
     }
     for w in refused_wording(line, false) {
+        if own_wording(&w, line, quote) {
+            continue;
+        }
         out.push(format!("{field}: refused wording: {w}"));
     }
+}
+
+/// A word of the advice-wording list that is here the filing's own, not
+/// advice (first trial, 2026-12-14): an obligation word the quote itself
+/// uses ("should no longer be relied upon", "must make an initial rent
+/// payment"), or 目标价 only as part of 目标价值 (an award's "target
+/// value"). The judge's `no_advice` still reads every point.
+fn own_wording(word: &str, line: &str, quote: &str) -> bool {
+    if word == "目标价" {
+        return line
+            .match_indices(word)
+            .all(|(at, _)| line[at + word.len()..].starts_with('值'));
+    }
+    OWN_WORDS.contains(&word.to_lowercase().as_str())
+        && quote
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| w.eq_ignore_ascii_case(word))
 }
 
 /// The refusals of point `p` over the filing `src` (whose company is called
@@ -779,6 +817,72 @@ mod tests {
         let mut p = good();
         p.zh = "Calder Ridge称，董事会批准了2.5亿美元回购计划，建议买入。".into();
         assert!(has(&refusals(&p), "zh: refused wording"));
+    }
+
+    /// The first trial's false refusals (2026-12-14): the filing's own
+    /// "should" and "must", an award's 目标价值, and the form's name.
+    #[test]
+    fn the_filings_own_obligation_words_and_form_name_pass() {
+        let s = SummarySource {
+            text: "Management's conclusion included in the 2026 10-K should no longer be relied upon. The Company must make an initial rent payment equal to 15% of that tranche. Ms. Kress will receive a grant of RSUs with a target value of $20,000,000.".into(),
+            ..src()
+        };
+        let p = point(
+            "Management's conclusion included in the 2026 10-K should no longer be relied upon",
+            "Calder Ridge says management's conclusion in its 2026 10-K should no longer be relied upon.",
+            "Calder Ridge称，其2026年10-K中管理层的结论不应再被依赖。",
+        );
+        assert_eq!(check(&p, &s, "Calder Ridge", &[]), Vec::<String>::new());
+        let p = point(
+            "The Company must make an initial rent payment equal to 15% of that tranche",
+            "The company says it must make an initial rent payment equal to 15% of each tranche.",
+            "公司称，须就每一批次支付相当于15%的首期租金。",
+        );
+        assert_eq!(check(&p, &s, "Calder Ridge", &[]), Vec::<String>::new());
+        let p = point(
+            "a grant of RSUs with a target value of $20,000,000",
+            "Calder Ridge says Ms. Kress will receive an RSU grant with a target value of $20,000,000.",
+            "Calder Ridge称，Kress女士将获得目标价值为2000万美元的限制性股票单位。",
+        );
+        assert_eq!(check(&p, &s, "Calder Ridge", &[]), Vec::<String>::new());
+        // Not the filing's word: still refused.
+        let p = point(
+            "a grant of RSUs with a target value of $20,000,000",
+            "Calder Ridge says Ms. Kress will receive an RSU grant, so investors should take note.",
+            "Calder Ridge称，Kress女士将获得限制性股票单位，目标价为2000万美元。",
+        );
+        let r = check(&p, &s, "Calder Ridge", &[]);
+        assert!(has(&r, "en: refused wording: should"), "{r:?}");
+        assert!(has(&r, "zh: refused wording: 目标价"), "{r:?}");
+        // "should" from the quote does not let other advice through.
+        let p = point(
+            "Management's conclusion included in the 2026 10-K should no longer be relied upon",
+            "Calder Ridge says its conclusion should no longer be relied upon, so investors should sell the shares.",
+            "Calder Ridge称，其2026年10-K中管理层的结论不应再被依赖。",
+        );
+        assert!(has(
+            &check(&p, &s, "Calder Ridge", &[]),
+            "en: refused wording"
+        ));
+        // The form's name is not a figure, for this filing's form only.
+        let s = SummarySource {
+            form: "NT 10-Q".into(),
+            late_form: Some("10-Q".into()),
+            text: "The Quarterly Report could not be filed within the prescribed time period, due to difficulties finalizing the materials required.".into(),
+            ..src()
+        };
+        let p = point(
+            "could not be filed within the prescribed time period, due to difficulties finalizing the materials required",
+            "Calder Ridge says its Form 10-Q could not be filed on time due to difficulties finalizing the materials required.",
+            "Calder Ridge称，因难以完成所需材料，其10-Q未能按时提交。",
+        );
+        assert_eq!(check(&p, &s, "Calder Ridge", &[]), Vec::<String>::new());
+        let p = point(
+            "could not be filed within the prescribed time period, due to difficulties finalizing the materials required",
+            "Calder Ridge says its Form 10-K and 10 other reports could not be filed on time.",
+            "Calder Ridge称，其10-K及另外10份报告未能按时提交。",
+        );
+        assert!(has(&check(&p, &s, "Calder Ridge", &[]), "figure"));
     }
 
     #[test]

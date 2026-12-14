@@ -62,7 +62,9 @@ Rules every point must meet, checked by code before the judge sees it
      resigned"), also across an adverb or an aside ("not solely due to", "not, however, due to"; at most three words).
 2. **Numbers.** Every number in `en` and in `zh` is in the point's quote as the same figure,
    never rounded or changed (`numbers`, plus an exact-value pass: "$0.25 billion" for "$250
-   million" passes, "$0.3 billion" does not). A date or a year may come from anywhere in the
+   million" passes, "$0.3 billion" does not). The name of this filing's form or of the
+   report it is late for ("Form 10-Q" where the quote says "the Quarterly Report") is not a
+   figure. A date or a year may come from anywhere in the
    stored text or the notice's fields; a year written with 年 and a fiscal label (FY2027,
    2027财年, Q3) only when the text or those fields have it. An item or rule number ("Item
    5.02") only when the quote has it. **Counts in words:** an English number word (two to twenty,
@@ -84,7 +86,11 @@ Rules every point must meet, checked by code before the judge sees it
    only when attributed") is met for every point, including one that names a person in
    connection with an investigation. PreBell asserts nothing itself.
 5. No advice, rating or prediction wording (`insight::check::refused_wording`, analyst
-   comparisons refused), in either language. The site is not investment advice.
+   comparisons refused), in either language. The site is not investment advice. Two words of that
+   list are the filing's own when they stand in the point's quote and are then allowed:
+   "should" and "must" ("should no longer be relied upon", "must make an initial rent
+   payment"). 目标价 is allowed only as part of 目标价值 (an award's "target value"). The
+   shared list itself is unchanged, so mover insights behave as before.
 6. `zh` has Chinese text; figures use 万 and 亿, not 百万.
 7. No two points share a quote; at most four points (the writer's extras are refused).
 
@@ -266,6 +272,17 @@ A call whose usage cannot be read is settled at its reserved worst case. The too
 Worker's own `summary_tick`, stage by stage, over an in-memory store. Keys are read from `--dev-vars` or the environment, kept in memory, never
 printed. **It makes no call until Rick approves the spend.** Until it has run, the prompts are
 tested only against fake replies and are unproven.
+
+### First trial (2026-12-14)
+
+Run on the nine fixtures with Rick's approval of 2026-12-12 ($2 in total): 18 calls, $0.155 in
+all, $0.009 to $0.022 a filing. All nine got a summary; 19 of 26 points passed. Reading the 19, none says something its filing
+does not. Code refused 4 points, each a false refusal, fixed with the trial's cases as tests:
+"should" and "must" in the filing's own words (Nvidia's "should no longer be relied upon", the
+most important line of its notice), 目标价 inside 目标价值, and the "10" of "Form 10-Q" read as
+a figure. The judge removed 3: two for a Chinese line that drifted from the English, one for
+leaving out the conditions around a salary cut. Those are on the strict side and the prompts
+are unchanged (still v2). The prompts are proven on these nine filings only.
 
 ## 9. Not in this pull request
 
