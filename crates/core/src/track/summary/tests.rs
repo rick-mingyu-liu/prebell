@@ -1248,10 +1248,9 @@ fn the_worker_runs_summaries_in_shadow_at_most() {
         );
     }
     if !set("TRACK_SUMMARY_MODE").is_empty() {
-        assert_eq!(
-            set("TRACK_SUMMARY_MONTHLY_CALLS").len(),
-            1,
-            "set the cap with the mode"
-        );
+        let caps = set("TRACK_SUMMARY_MONTHLY_CALLS");
+        assert_eq!(caps.len(), 1, "set the cap with the mode");
+        let value = caps[0].split('"').nth(1).unwrap_or_default();
+        assert!(value.parse::<u32>().is_ok_and(|n| n > 0), "{}", caps[0]);
     }
 }
