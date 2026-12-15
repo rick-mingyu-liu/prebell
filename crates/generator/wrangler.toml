@@ -144,11 +144,12 @@ TRACK_ENABLED = "true"
 # TRACK_SUMMARY_MONTHLY_CALLS caps the model calls per ET month (default 60,
 # about 12 used a month at an estimated $0.008 to $0.02 a call); at the cap the
 # step waits until next month with one warn alert (track-summary-cap:<YYYY-MM>).
-# The first shadow run should set it low (10) and read cpuTime in wrangler tail.
+# The first shadow run (2026-12-14) was capped at 10 to read cpuTime in wrangler
+# tail (docs/runbook.md "Watchlist summaries"); 60 since 2026-12-15, on Rick's go.
 # Optional: TRACK_SUMMARY_WRITER_PROVIDER and TRACK_SUMMARY_JUDGE_PROVIDER
 # ("claude", the default, or "deepseek").
 TRACK_SUMMARY_MODE = "shadow"
-TRACK_SUMMARY_MONTHLY_CALLS = "10"
+TRACK_SUMMARY_MONTHLY_CALLS = "60"
 # Mover insights (docs/runbook.md "Mover insights"): shadow since 2026-11-17, on
 # Rick's go. The first run was capped at 10 model calls to measure CPU time on
 # Workers; on 2026-11-18, with that measurement read, Rick raised the cap to
