@@ -508,15 +508,34 @@ fn names_metric(
 /// The figure is basic earnings per share: the last of "basic" and
 /// "diluted" before the amount, in its sentence, is "basic" ("Basic
 /// earnings per share $3.73 $3.63", "Earnings per share: Basic $3.43
-/// $2.39", "basic EPS was $1.01"). "Basic and diluted $1.99" (DUK's) is
-/// diluted. ("$1.01 per basic share" names no EPS: `names_metric`.)
+/// $2.39", "basic EPS was $1.01"). "Basic and Diluted $1.99" (DUK's) and
+/// "Diluted and basic EPS were $1.08" are diluted. ("$1.01 per basic
+/// share" names no EPS: `names_metric`.)
 fn basic_at(label: &str) -> bool {
     static WORD: OnceLock<Regex> = OnceLock::new();
-    let word = WORD
-        .get_or_init(|| Regex::new(r"(?i-u)\b(basic|diluted)\b").expect("valid built-in regex"));
+    let word = WORD.get_or_init(|| {
+        Regex::new(
+            r"(?i-u)\b(?:(?:basic|diluted)\s*(?:and|&|/|or)\s*(?:basic|diluted)|basic|diluted)\b",
+        )
+        .expect("valid built-in regex")
+    });
     word.find_iter(label)
         .last()
         .is_some_and(|w| w.as_str().eq_ignore_ascii_case("basic"))
+}
+
+/// A group heading that names a loss as what its rows report: "Net loss
+/// per share:", "Loss per share", "Net loss attributable to common
+/// stockholders per share:". Not "Net income/loss per share:", "Net income
+/// (loss) per share:" or "Earnings per share, excluding loss on
+/// extinguishment:".
+fn loss_heading(group: &str) -> bool {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        Regex::new(r"(?i-u)^(?:basic\s+and\s+diluted\s+)?(?:net\s+)?loss(?:es)?\s+(?:per|attributable|available|applicable)\b")
+            .expect("valid built-in regex")
+    })
+    .is_match(group.trim_start_matches(|c: char| !c.is_alphanumeric()))
 }
 
 /// The amount's own sentence in a quote, as cuts into the text before the
@@ -678,20 +697,26 @@ fn title_above(lines: &Lines, quote_at: usize) -> Vec<&str> {
 /// row.
 const TITLE_REACH: usize = 16;
 
-/// A table title naming a basis other than GAAP's, for a GAAP EPS row:
-/// non-GAAP wording (NVDA's second summary table under "Non-GAAP", AMD's
-/// "Non-GAAP(*) Quarterly Financial Results"), another basis
-/// (`basis_word`), core, comparable, underlying, distributable or FFO;
-/// unless it also names GAAP or the reported figure, as the title of a
-/// reconciliation does ("Reconciliation of Non-GAAP Adjusted EPS", "GAAP
-/// Non-GAAP"), whose GAAP row is the GAAP figure.
+/// A table title that is about a basis other than GAAP's, for a GAAP EPS
+/// row: it starts with that basis (NVDA's second summary table under
+/// "Non-GAAP", AMD's "Non-GAAP(*) Quarterly Financial Results", "Adjusted
+/// Results", "Core Earnings"): non-GAAP wording (`non_gaap_wording`),
+/// another basis (`basis_word`), core, comparable, underlying,
+/// distributable or FFO; and names neither GAAP nor the reported figure,
+/// as a reconciliation's title does ("Reconciliation of Non-GAAP Adjusted
+/// EPS", "GAAP Non-GAAP"). A title that names the basis later covers the
+/// GAAP rows too ("Selected Financial Data and Non-GAAP Measures", "Third
+/// Quarter Highlights (Adjusted results exclude special items)").
 fn other_basis_title(s: &str) -> bool {
-    static OTHER: OnceLock<Regex> = OnceLock::new();
-    let other = OTHER.get_or_init(|| {
-        Regex::new(r"(?i-u)\b(?:core|comparable|underlying|distributable|ffo|affo)\b")
+    static FIRST: OnceLock<Regex> = OnceLock::new();
+    let first = FIRST.get_or_init(|| {
+        Regex::new(r"(?i-u)^(?:core|comparable|underlying|distributable|ffo|affo)\b")
             .expect("valid built-in regex")
     });
-    let other_basis = non_gaap_wording(s) || basis_word().is_match(s) || other.is_match(s);
+    let lead = s.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let other_basis = first.is_match(lead)
+        || non_gaap_wording(lead.split_whitespace().next().unwrap_or(""))
+        || basis_word().find(lead).is_some_and(|m| m.start() == 0);
     other_basis && !names_gaap(s)
 }
 
@@ -1084,8 +1109,8 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
             } else if let Some(g) = group {
                 // A "$" row under a loss heading ("Net loss per share:" over
                 // "Basic and diluted $0.50 $0.40") is a loss, as the bare
-                // row under a loss stub is.
-                stub_loss = has_word(&g.to_ascii_lowercase().replace("(loss)", ""), "loss");
+                // row under a loss stub is (`loss_heading`).
+                stub_loss = loss_heading(g);
             }
             // Under a loss stub or group, a row that signs some of its
             // figures ("Diluted 0.50 (0.40) ...") marks its losses itself:
@@ -2104,11 +2129,14 @@ fn period_words_only(s: &str) -> bool {
 /// A period length named in a column label, the quarter in group 1: "Three
 /// Months Ended", "Thirteen Weeks", "Quarter", "Q3"; not the quarter: "Nine
 /// Months", "Year", "Full Year", "FY" ("FY 2026 FY 2025 Q4 2026 Q4 2025"
-/// lists the year first), "YTD", "Year-to-Date".
+/// lists the year first), "YTD", "Year-to-Date". "FY" right before a year
+/// and a quarter or YTD label names the fiscal year of that one period:
+/// "FY 2026 Q3 FY 2025 Q3 FY 2026 YTD FY 2025 YTD" is two quarters, then
+/// two years to date.
 fn period_length() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:(three\s+months|thirteen\s+weeks|quarters?|q[1-4])|six\s+months|nine\s+months|twelve\s+months|full[\s-]+year|fy|years?|ytd|year-to-date)\b")
+        Regex::new(r"(?i)\b(?:(three\s+months|thirteen\s+weeks|quarters?|q[1-4]|fy\s*'?\d{2,4}\s+(?:q[1-4]|quarter))|six\s+months|nine\s+months|twelve\s+months|full[\s-]+year|fy\s*'?\d{2,4}\s+(?:ytd|year-to-date)|fy|years?|ytd|year-to-date)\b")
             .expect("valid built-in regex")
     })
 }
@@ -6761,10 +6789,16 @@ mod tests {
                 assert!(e.unwrap_err().contains("basic"), "{quote}");
             }
         }
-        // DUK's "Basic and Diluted" row is diluted.
-        let duk = "Basic and Diluted $1.99 $1.81 $5.32 $4.81";
-        let f = verify_figure(duk, Metric::EpsGaap, &raw("$1.99", "units", false, duk));
-        assert_eq!(f.unwrap().value, 1.99);
+        // DUK's "Basic and Diluted" row is diluted, and so is "Diluted and
+        // basic".
+        for (amount, q) in [
+            ("$1.99", "Basic and Diluted $1.99 $1.81 $5.32 $4.81"),
+            ("$1.08", "Diluted and basic EPS were $1.08."),
+            ("$1.08", "Basic EPS was $1.10 and diluted EPS was $1.08."),
+        ] {
+            let f = verify_figure(q, Metric::EpsGaap, &raw(amount, "units", false, q));
+            assert!(f.is_ok(), "{q}: {f:?}");
+        }
     }
 
     #[test]
@@ -6850,6 +6884,19 @@ mod tests {
         let row = "Basic and diluted $0.50 $(0.40)";
         let e = verify_figure(t, Metric::EpsGaap, &raw("$0.50", "units", true, row));
         assert!(e.unwrap_err().contains("no sign"));
+        // Only a heading that reports a loss signs its rows.
+        for (m, heading) in [
+            (Metric::EpsGaap, "Net income/loss per share:"),
+            (
+                Metric::EpsNonGaap,
+                "Earnings per share, excluding loss on extinguishment:",
+            ),
+        ] {
+            let t = format!("(In millions, except per share data)\n2026 2025\n{heading}\nDiluted (in dollars) $0.45 $0.30");
+            let q = "Diluted (in dollars) $0.45 $0.30";
+            let f = verify_figure(&t, m, &raw("$0.45", "units", false, q));
+            assert_eq!(f.unwrap().value, 0.45, "{heading}");
+        }
     }
 
     #[test]
@@ -6997,6 +7044,17 @@ mod tests {
         let q = "Diluted earnings per share $2.70 $2.46 $1.30 10% 108%";
         let f = verify_figure(t, Metric::EpsGaap, &raw("$2.70", "units", false, q));
         assert_eq!(f.unwrap().value, 2.70);
+        // A title that names another basis after its subject covers the
+        // GAAP rows too.
+        for title in [
+            "Selected Financial Data and Non-GAAP Measures",
+            "Third Quarter Highlights (Adjusted results exclude special items)",
+        ] {
+            let t = format!("{title}\n(In millions, except per share amounts)\nThree Months Ended September 30,\n2026 2025\nDiluted EPS $2.10 $1.95\nAdjusted diluted EPS $2.45 $2.20");
+            let q = "Diluted EPS $2.10 $1.95";
+            let f = verify_figure(&t, Metric::EpsGaap, &raw("$2.10", "units", false, q));
+            assert_eq!(f.unwrap().value, 2.10, "{title}");
+        }
         // A reconciliation's title names GAAP too, and a row that says GAAP
         // or "As Reported" is the GAAP figure (TGT, LOW).
         let t = "Reconciliation of Non-GAAP Adjusted EPS Three Months Ended\n\
@@ -7034,10 +7092,18 @@ mod tests {
             assert_eq!(e.unwrap_err(), CURRENT_COLUMN, "{head}");
         }
         // A quarter first still reads its first column.
-        let t = "(In millions, except per share data)\nQ4 2026 Q4 2025 FY 2026 FY 2025\nDiluted EPS $3.10 $2.90 $12.00 $10.00";
         let q = "Diluted EPS $3.10 $2.90 $12.00 $10.00";
-        let f = verify_figure(t, Metric::EpsGaap, &raw("$3.10", "units", false, q));
-        assert_eq!(f.unwrap().value, 3.10);
+        // "FY" before a year and a quarter label is that quarter's fiscal
+        // year.
+        for head in [
+            "Q4 2026 Q4 2025 FY 2026 FY 2025",
+            "FY 2026 Q4 FY 2025 Q4 FY 2026 YTD FY 2025 YTD",
+            "Q4 FY 2026 Q4 FY 2025 YTD FY 2026 YTD FY 2025",
+        ] {
+            let t = format!("(In millions, except per share data)\n{head}\n{q}");
+            let f = verify_figure(&t, Metric::EpsGaap, &raw("$3.10", "units", false, q));
+            assert_eq!(f.unwrap().value, 3.10, "{head}");
+        }
     }
 
     #[test]
