@@ -523,7 +523,8 @@ fn basic_at(label: &str) -> bool {
 /// amount (`label`, from the returned start) and after it (up to the
 /// returned end): a sentence ends at ".", "!" or "?" before a capital
 /// letter (or a quotation mark and one), not after an abbreviation ("Inc.",
-/// "Corp.", "U.S.", "No."). TJX's paragraph "The TJX Companies, Inc. (NYSE:
+/// "Corp.", "U.S.", "No."), and at a bullet ("•", "▪", "■", "◦") of a
+/// release's highlights. TJX's paragraph "The TJX Companies, Inc. (NYSE:
 /// TJX), the leading off-price apparel ... retailer ... Third quarter Fiscal
 /// 2027 adjusted diluted earnings per share were $1.34, ..." gives the last
 /// sentence; a table row is one sentence.
@@ -539,17 +540,86 @@ fn sentence_bounds(label: &str, after: &str) -> (usize, usize) {
         )
         .expect("valid built-in regex")
     });
+    // Each break as (where the sentence before it ends, where the next
+    // one starts).
     let breaks = |s: &'_ str| {
-        end.find_iter(s)
+        let mut b: Vec<(usize, usize)> = end
+            .find_iter(s)
             .filter(|m| !abbreviation.is_match(&s[..m.start()]))
-            .map(|m| (m.start(), m.end() - 1))
-            .collect::<Vec<_>>()
+            .map(|m| (m.start() + 1, m.end() - 1))
+            .collect();
+        b.extend(
+            s.match_indices(['•', '▪', '■', '◦'])
+                .map(|(i, c)| (i, i + c.len())),
+        );
+        b.sort_unstable();
+        b
     };
     let from = breaks(label).last().map_or(0, |&(_, next)| next);
-    let to = breaks(after)
-        .first()
-        .map_or(after.len(), |&(dot, _)| dot + 1);
+    let to = breaks(after).first().map_or(after.len(), |&(end, _)| end);
     (from, to)
+}
+
+/// Why a per-share figure in prose is another period's or a forecast, if
+/// it is: the text before it in its sentence compares ("compared with
+/// third-quarter 2025 earnings of $1.7 billion, or $1.38 per share", COP;
+/// "versus", "prior", "previous", "last year", "a year ago", "same
+/// period") or forecasts ("expects", "guidance", "outlook", "estimated",
+/// "approximately", "at least", "range", "between"); or it stands right
+/// after "from", "over" or "against" (DIS's "increased to $1.51 from
+/// $0.73", ACN's "a 15% increase over $3.54"); or it is an end of a range
+/// ("$1.42 - $1.44", "$2.55 to $2.60", "$43.15 ± $1.00"); or the words
+/// after it up to the next "$" say "a year ago", "last year", "prior year"
+/// or "previous quarter" before any word that compares it ("$1.34, up 5%
+/// versus the prior year" is the current figure). A forecast or comparison word after the figure's
+/// own words is no bar: "non-GAAP diluted EPS of $1.34, ahead of guidance
+/// midpoint by 1 cent" (MDT), "$5.66 per diluted share, compared to ...".
+fn prior_or_outlook(before: &str, after: &str) -> Option<&'static str> {
+    static WORDS: OnceLock<Regex> = OnceLock::new();
+    static RIGHT_BEFORE: OnceLock<Regex> = OnceLock::new();
+    static RANGE_END: OnceLock<Regex> = OnceLock::new();
+    static AGO: OnceLock<Regex> = OnceLock::new();
+    static FROM_TO: OnceLock<Regex> = OnceLock::new();
+    static COMPARES: OnceLock<Regex> = OnceLock::new();
+    let words = WORDS.get_or_init(|| {
+        Regex::new(r"(?i-u)\b(?:compared|comparison|versus|vs|prior|previous|last\s+year|a\s+year\s+ago|year-ago|same\s+period|expects?|expected|expecting|guidance|outlook|forecasts?|projected|projections?|estimated?|estimates|targets?|approximately|at\s+least|up\s+to|range|between)\b")
+            .expect("valid built-in regex")
+    });
+    let right_before = RIGHT_BEFORE.get_or_init(|| {
+        Regex::new(r"(?i-u)(?:\b(?:from|over|against)|\d\s*(?:to|-|–|—))\s*\$?\s*\(?$")
+            .expect("valid built-in regex")
+    });
+    let range_end = RANGE_END.get_or_init(|| {
+        Regex::new(r"(?i-u)^\)?\s*(?:to|-|–|—|±|\+/-)\s*\$?\s*\(?\d").expect("valid built-in regex")
+    });
+    let ago = AGO.get_or_init(|| {
+        Regex::new(r"(?i-u)\b(?:a\s+year\s+(?:ago|earlier)|last\s+year|(?:prior|previous)[\s-]+(?:year|quarter|period)|year[\s-]+ago)\b")
+            .expect("valid built-in regex")
+    });
+    // "increased 19% from $5.93 to $7.08" (AMGN): the figure after "to"
+    // is the current one.
+    let from_to = FROM_TO.get_or_init(|| {
+        Regex::new(r"(?i-u)\bfrom\s*\$?\s*\(?[\d.,]+\)?\s*to\s*\$?\s*\(?$")
+            .expect("valid built-in regex")
+    });
+    // "$3.10 compared to the prior-year adjusted diluted EPS" (LOW), "$1.34,
+    // up 5% versus the prior year" (TJX): the figure is compared with the
+    // prior period, so it is the current one.
+    let compares = COMPARES.get_or_init(|| {
+        Regex::new(r"(?i-u)\b(?:compared|versus|vs|from|over|up|down|increased?|decreased?)\b")
+            .expect("valid built-in regex")
+    });
+    if words.is_match(before) {
+        return Some("names another period or a forecast before it");
+    }
+    if right_before.is_match(before) && !from_to.is_match(before) || range_end.is_match(after) {
+        return Some("is a compared figure or an end of a range");
+    }
+    let next = after.find('$').unwrap_or(after.len());
+    let tail = &after[..next];
+    ago.find(tail)
+        .filter(|a| !compares.is_match(&tail[..a.start()]))
+        .map(|_| "is followed by a prior period")
 }
 
 /// What a per-share quote names that is not earnings per share, if any. In
@@ -797,6 +867,21 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
                 if l.line_of(q) != l.line_of(q + at) {
                     return Err(NEXT_LINE.into());
                 }
+            }
+            // The sentence the quote was cut from: a quote that starts
+            // mid-sentence ("$1.38 per share." of COP's "... compared with
+            // third-quarter 2025 earnings of $1.7 billion, or $1.38 per
+            // share.") is read with the words before it on its line.
+            let lead = lines
+                .as_ref()
+                .zip(quote_at)
+                .map_or("", |(l, q)| &l.doc[l.starts[l.line_of(q)]..q]);
+            let before = format!("{lead}{label}");
+            let (from, to) = sentence_bounds(&before, after);
+            if let Some(why) = prior_or_outlook(&before[from..], &after[..to]) {
+                return Err(format!(
+                    "the per-share figure {why}: not the current quarter's"
+                ));
             }
             // Next to another per-share figure with no words between
             // ("Diluted EPS $7.08 $6.45 ..."), the amount is one column of a
@@ -5967,12 +6052,10 @@ mod tests {
             gaap(&grouped, "2.10", false, q).unwrap_err(),
             no_line("2.10")
         );
-        // A prior period's figure in prose: the "$" path reads "$2.10 per
-        // share" in this sentence as diluted EPS (main's behaviour), so the
-        // row verifies. The row's own figure is still its current column;
-        // the sentence only confirms the digits.
+        // A prior period's figure in prose is not diluted EPS on the "$"
+        // path (`prior_or_outlook`), so it confirms nothing.
         let text = format!("Diluted earnings per share were $2.25, compared with $2.10 per share a year ago.\n{table}");
-        assert_eq!(gaap(&text, "2.10", false, q).unwrap().value, 2.10);
+        assert_eq!(gaap(&text, "2.10", false, q).unwrap_err(), no_line("2.10"));
 
         // The sign must agree: a profit sentence does not confirm a loss
         // row, nor a loss sentence a profit row.
@@ -6354,5 +6437,56 @@ mod tests {
         let row = "Basic and diluted $0.50 $(0.40)";
         let e = verify_figure(t, Metric::EpsGaap, &raw("$0.50", "units", true, row));
         assert!(e.unwrap_err().contains("no sign"));
+    }
+
+    #[test]
+    fn a_prior_period_or_a_forecast_in_prose_is_not_the_quarter() {
+        // Lines of real exhibits: DE, DIS, ACN, COST, CSCO, AMGN, QCOM, MRVL.
+        let lines = [
+            ("$3.93", "MOLINE, Illinois (November 25, 2026) — Deere & Company reported net income of $1.051 billion for the fourth quarter ended November 1, 2026, or $3.89 per share, compared with net income of $1.065 billion, or $3.93 per share, for the quarter ended November 2, 2025."),
+            ("$0.73", "Diluted earnings per share (EPS) increased to $1.51 from $0.73 in Q4 fiscal 2025."),
+            ("$3.54", "•GAAP diluted EPS for the quarter were $4.06, a 15% increase over $3.54 for the first quarter of fiscal 2026."),
+            ("$4.50", "Net income for the quarter was $2,514 million, $5.66 per diluted share, compared to $2,001 million, $4.50 per diluted share, last year."),
+            ("$1.07", "Cisco estimates that GAAP EPS will be $1.07 to $1.09 for the second quarter of fiscal 2027."),
+            ("$19.28", "•On a GAAP basis, EPS in the range of $18.34 to $19.28, and a tax rate in the range of 14.5% to 16.0%."),
+            ("$1.03", "GAAP diluted EPS $1.03 - $1.23"),
+            ("$0.89", "GAAP diluted net income per share $0.89 +/- $0.09"),
+        ];
+        let t = lines.map(|(_, q)| q).join("\n");
+        for (amount, quote) in lines {
+            let e = verify_figure(&t, Metric::EpsGaap, &raw(amount, "units", false, quote));
+            assert!(
+                e.unwrap_err().contains("current quarter"),
+                "{amount}: {quote}"
+            );
+        }
+        // A quote cut from the middle of its sentence is read with the
+        // words before it.
+        let e = verify_figure(
+            &t,
+            Metric::EpsGaap,
+            &raw(
+                "$3.93",
+                "units",
+                false,
+                "or $3.93 per share, for the quarter ended November 2, 2025.",
+            ),
+        );
+        assert!(e.unwrap_err().contains("current quarter"));
+        // The current figures of the same sentences, and AMGN's "from $5.93
+        // to $7.08", LOW's "to $3.10 compared to the prior-year ...".
+        let ok = [
+            ("$3.89", lines[0].1),
+            ("$1.51", lines[1].1),
+            ("$4.06", lines[2].1),
+            ("$5.66", lines[3].1),
+            ("$7.08", "•GAAP earnings per share (EPS) increased 19% from $5.93 to $7.08 for the third quarter, driven by higher revenues."),
+            ("$3.10", "Third quarter 2026 diluted EPS increased 1.3% to $3.10 compared to the prior-year diluted EPS."),
+        ];
+        let t = format!("{t}\n{}\n{}", ok[4].1, ok[5].1);
+        for (amount, quote) in ok {
+            let f = verify_figure(&t, Metric::EpsGaap, &raw(amount, "units", false, quote));
+            assert!(f.is_ok(), "{amount}: {quote}: {f:?}");
+        }
     }
 }
