@@ -981,16 +981,11 @@ impl<'a> Table<'a> {
     /// For each label line `quarter_first` reads (top down, the header line
     /// last), whether each period length it names is the quarter.
     fn period_lengths(&self, i: usize) -> Vec<Vec<bool>> {
-        static R: OnceLock<Regex> = OnceLock::new();
         static WORD: OnceLock<Regex> = OnceLock::new();
-        let r = R.get_or_init(|| {
-            Regex::new(r"(?i)\b(?:(three\s+months|thirteen\s+weeks|quarters?|q[1-4])|six\s+months|nine\s+months|twelve\s+months|years?|ytd|year-to-date)\b")
-                .expect("valid built-in regex")
-        });
+        let r = period_length();
         let word = WORD.get_or_init(|| Regex::new(r"[A-Za-z]").expect("valid built-in regex"));
         let l = self.lines;
-        let top = l.line_of(self.heading_at);
-        let floor = if i > top { top + 1 } else { 0 };
+        let floor = self.label_floor(i);
         let label_line = |s: &str| {
             word.is_match(&strip_parens(s))
                 && period_words_only(s)
@@ -1010,6 +1005,78 @@ impl<'a> Table<'a> {
             .collect()
     }
 
+    /// The first line that may hold period labels for header line `i`: the
+    /// one under the scale heading, or the release's first when the heading
+    /// line is the header itself (CVS puts its labels above it).
+    fn label_floor(&self, i: usize) -> usize {
+        let top = self.lines.line_of(self.heading_at);
+        if i > top {
+            top + 1
+        } else {
+            0
+        }
+    }
+
+    /// Whether the line right above header line `i` is a title that ends in
+    /// the period labels (`titled_labels`: Deere's "Deere & Company Fourth
+    /// Quarter Full Year") and those name the quarter first: one period
+    /// length per block of years, `blocks` in all, the first the quarter and
+    /// no other. Every unit word of the labels (quarter, year, months,
+    /// weeks, YTD) must belong to a length counted so: a title that itself
+    /// ends in a period ("Acme Fourth Quarter" over "Twelve Months Three
+    /// Months", or over "Year to Date Twelve Weeks Ended", whose weeks are
+    /// no length `period_length` knows) has more units than the years have
+    /// blocks and is not read. Nor are two quarters ("Third Quarter Fourth
+    /// Quarter"), nor a line with a label line between it and the years.
+    /// For a header whose own lines name no period length (`quarter_first`
+    /// is `None`); the line is looked for where `period_lengths` looks.
+    ///
+    /// Every line between the years and the quote must be a row of figures
+    /// (two cells or more): a heading of a block within the table, which a
+    /// footnote marker keeps from being a stop line ("Financial Services
+    /// (1)", "Adjusted (1)"), ends what the title orders.
+    ///
+    /// Only in the release's first table: its summary of the company's
+    /// results. A title cannot tell a company from a part of one ("Financial
+    /// Services Fourth Quarter Full Year"), and the tables of parts come
+    /// after the summary. First means no scale heading stands above the
+    /// table's own and no line above the title is a year header (a table
+    /// under a heading `scale_heading` does not read, "$ millions 2026
+    /// 2025").
+    fn titled_quarter_first(&self, i: usize, blocks: usize) -> bool {
+        static UNIT: OnceLock<Regex> = OnceLock::new();
+        let unit = UNIT.get_or_init(|| {
+            Regex::new(r"(?i)\b(?:weeks?|months?|quarters?|years?|ytd)\b")
+                .expect("valid built-in regex")
+        });
+        let l = self.lines;
+        let Some(j) = i.checked_sub(1).filter(|&j| j >= self.label_floor(i)) else {
+            return false;
+        };
+        let Some(labels) = titled_labels(l.line(j, self.quote_at)) else {
+            return false;
+        };
+        let lengths: Vec<bool> = period_length()
+            .captures_iter(&labels)
+            .map(|c| c.get(1).is_some())
+            .collect();
+        let quarter_first = lengths.len() == blocks
+            && unit.find_iter(&labels).count() == blocks
+            && lengths[0]
+            && !lengths[1..].contains(&true);
+        let rows_only = (i + 1..l.line_of(self.quote_at)).all(|a| {
+            let line = l.line(a, self.quote_at);
+            line.is_empty() || row_cells(line).len() >= 2
+        });
+        quarter_first
+            && rows_only
+            && scale_heading(&l.doc[..self.heading_at], &l.starts).is_none()
+            && (0..j).all(|a| {
+                let line = l.line(a, self.quote_at);
+                header_years(line, false).is_none() && header_years(line, true).is_none()
+            })
+    }
+
     /// The column basis labels on the line below header `h`, one per
     /// year with "% Change" columns left out: whether each column is not
     /// the reported basis ("Pro Forma Pro Forma % Change Actual Actual %
@@ -1020,15 +1087,11 @@ impl<'a> Table<'a> {
     /// year, which reads no column.
     fn unreported_columns(&self, h: &Header) -> Option<Option<Vec<bool>>> {
         static LABEL: OnceLock<Regex> = OnceLock::new();
-        static BASIS: OnceLock<Regex> = OnceLock::new();
         let label = LABEL.get_or_init(|| {
             Regex::new(r"(?i)\b((?:unaudited\s+)?pro[\s-]?forma(?:\s+combined)?|combined|as\s+adjusted|supplemental|recast|predecessor|successor)\b(?:\s*\(\w{1,2}\))?|\b(?:actual|as\s+reported|reported)\b|(%\s*change\b|\bchange\b)")
                 .expect("valid built-in regex")
         });
-        let basis = BASIS.get_or_init(|| {
-            Regex::new(r"(?i)\b(?:pro[\s-]?forma|combined|as\s+adjusted|supplemental|recast|predecessor|successor)\b")
-                .expect("valid built-in regex")
-        });
+        let basis = basis_word();
         // The first line below the header but an "Unaudited" one; a group
         // further down ("Combined businesses:") or a row ("Pro forma revenue
         // $1,000") is not a basis line.
@@ -1443,6 +1506,90 @@ fn period_words_only(s: &str) -> bool {
     words && (!ordinal || length.find_iter(&s).count() >= 2 || year.is_match(&s))
 }
 
+/// A period length named in a column label, the quarter in group 1: "Three
+/// Months Ended", "Thirteen Weeks", "Quarter", "Q3"; not the quarter: "Nine
+/// Months", "Year", "YTD", "Year-to-Date".
+fn period_length() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:(three\s+months|thirteen\s+weeks|quarters?|q[1-4])|six\s+months|nine\s+months|twelve\s+months|years?|ytd|year-to-date)\b")
+            .expect("valid built-in regex")
+    })
+}
+
+/// A basis that is not the reported one, named in a column label or a
+/// table's title: pro forma, combined, as adjusted, supplemental, recast,
+/// predecessor, successor.
+fn basis_word() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:pro[\s-]?forma|combined|as\s+adjusted|supplemental|recast|predecessor|successor)\b")
+            .expect("valid built-in regex")
+    })
+}
+
+/// The words a title line's period labels are made of (`titled_labels`):
+/// fewer than a label line's `PERIOD_WORDS`, so a month, "Inc", "Change" or
+/// "FY" at the end of a title is the title's. No "quarters": "Three
+/// Quarters Ended" is nine months, which `period_length` would count as
+/// the quarter.
+const TITLE_LABEL_WORDS: &[&str] = &[
+    "first", "second", "third", "fourth", "quarter", "year", "years", "full", "fiscal", "three",
+    "six", "nine", "twelve", "thirteen", "month", "months", "week", "weeks", "ended", "ending",
+    "for", "the", "ytd",
+];
+
+/// The period labels that end a line which starts with a table's title:
+/// "Fourth Quarter Full Year" of Deere's "Deere & Company Fourth Quarter
+/// Full Year", the line above its summary table's years ("Third Quarter
+/// Year to Date" in its third quarter, returned as "Third Quarter YTD").
+/// The labels are the line's closing run of `TITLE_LABEL_WORDS` and may
+/// take the title's last words with them ("Results for the Quarter ..."),
+/// so the caller counts the period lengths they name
+/// (`Table::titled_quarter_first`). The line holds no digit, "$", "%" or
+/// parenthesis (a row or a sentence with figures is no title) and names no
+/// other basis, measure, period or part: non-GAAP or adjusted, pro forma
+/// or combined (`basis_word`), core, operating, cash, comparable, organic,
+/// constant currency, restated, continuing or discontinued operations, a
+/// segment, a prior period, an outlook. Such a table's order is left
+/// unread, as it was.
+fn titled_labels(s: &str) -> Option<String> {
+    static WORD: OnceLock<Regex> = OnceLock::new();
+    static YTD: OnceLock<Regex> = OnceLock::new();
+    static OTHER: OnceLock<Regex> = OnceLock::new();
+    let word = WORD.get_or_init(|| Regex::new(r"[A-Za-z]+").expect("valid built-in regex"));
+    let ytd = YTD
+        .get_or_init(|| Regex::new(r"(?i)\byear[\s-]to[\s-]date\b").expect("valid built-in regex"));
+    let other = OTHER.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:core|operating|cash|comparable|organic|underlying|normali[sz]ed|annuali[sz]ed|distributable|ffo|constant\s+currency|restated|revised|continuing|discontinued|segments?|prior|previous|outlook|guidance|forecasts?|targets?)\b")
+            .expect("valid built-in regex")
+    });
+    if s.contains(|c: char| c.is_ascii_digit() || matches!(c, '$' | '%' | '(' | ')')) {
+        return None;
+    }
+    // A filer's non-breaking hyphens, dashes and spaces ("Non\u{2011}GAAP").
+    let s: String = s
+        .chars()
+        .map(|c| match c {
+            '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+            c if c.is_whitespace() => ' ',
+            c => c,
+        })
+        .collect();
+    if non_gaap_wording(&s) || basis_word().is_match(&s) || other.is_match(&s) {
+        return None;
+    }
+    let s = ytd.replace_all(&s, "YTD");
+    // The closing run of label words; the title is what stands before it.
+    let words: Vec<_> = word.find_iter(&s).collect();
+    let label = |w: &str| TITLE_LABEL_WORDS.contains(&w.to_ascii_lowercase().as_str());
+    let run = words.iter().rev().take_while(|w| label(w.as_str())).count();
+    if run == 0 || run == words.len() {
+        return None;
+    }
+    Some(s[words[words.len() - run].start()..].to_string())
+}
+
 /// The years a column header line lists ("2025 Q4 2026 Q4 Change 2025
 /// 2026", "September 26, 2026 September 27, 2025", "Q3'26 Q3'25"): at
 /// least two, no dollar amounts (a data row; a "$ Change" label is fine)
@@ -1598,16 +1745,24 @@ fn current_column(
     if quarter_first == Some(false) {
         return false;
     }
-    let trusted = !h.past_stop
-        && k >= 2
-        && years.len() == cells.len()
+    let blocks = k >= 2
         && years.len() % k == 0
-        && quarter_first == Some(true)
         && years.chunks(k).all(|c| {
             let mut c = c.to_vec();
             c.sort_unstable();
             c == distinct
         });
+    // With no period label at all, the labels that close a title line
+    // above the years give the order (`Table::titled_quarter_first`), for
+    // a trusted header only: the rows right under those years, one cell
+    // per year. A row past a stop line or with other cells is in another
+    // block (Deere's segment tables under its summary table), whose order
+    // stays unknown.
+    let trusted = !h.past_stop
+        && years.len() == cells.len()
+        && blocks
+        && (quarter_first == Some(true)
+            || quarter_first.is_none() && t.titled_quarter_first(h.line, years.len() / k));
     if trusted {
         years[..k].iter().position(|&y| y == latest) == Some(col)
     } else {
@@ -1802,11 +1957,7 @@ fn verify_notes(text: &str, v: Option<&Value>, causes: bool) -> Vec<Note> {
 /// the quarter first ("Three Months Ended September Year-To-Date
 /// September").
 fn quarter_first_above(lines: &Lines, j: usize) -> bool {
-    static R: OnceLock<Regex> = OnceLock::new();
-    let r = R.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:(three\s+months|thirteen\s+weeks|quarters?|q[1-4])|six\s+months|nine\s+months|twelve\s+months|years?|ytd|year-to-date)\b")
-            .expect("valid built-in regex")
-    });
+    let r = period_length();
     let above = j.checked_sub(1).map_or("", |a| lines.line(a, usize::MAX));
     let labels = format!("{above} {}", lines.line(j, usize::MAX));
     r.captures(&labels).is_some_and(|c| c.get(1).is_some())
@@ -4715,6 +4866,247 @@ mod tests {
         assert_eq!((eps.value, eps.unit), (3.89, Unit::UsdPerShare));
     }
 
+    /// Deere's summary table names its periods on the title line above the
+    /// years ("Deere & Company Fourth Quarter Full Year"), so the quarter is
+    /// the first column: its rows verify there and in no other column.
+    #[test]
+    fn period_labels_after_a_table_title_give_the_column_order() {
+        let deere = include_str!("testdata/de_2026q4_ex99_excerpt.txt");
+        let eps = "Fully diluted EPS $3.89 $3.93 $17.95 $18.50";
+        let gaap = |text: &str, amount: &str| {
+            verify_figure(text, Metric::EpsGaap, &raw(amount, "units", false, eps))
+        };
+        let f = gaap(deere, "$3.89").unwrap();
+        assert_eq!(
+            (f.value, f.unit, f.table_scale),
+            (3.89, Unit::UsdPerShare, Some(1e6))
+        );
+        for other in ["$3.93", "$17.95", "$18.50"] {
+            assert_eq!(gaap(deere, other).unwrap_err(), CURRENT_COLUMN, "{other}");
+        }
+        let sales = "Net sales and revenues $12,115 $12,394 -2% $47,704 $45,684 4%";
+        let usd = |m: Metric, amount: &str, q: &str| {
+            verify_figure(deere, m, &raw(amount, "millions", false, q))
+        };
+        assert_eq!(
+            usd(Metric::Revenue, "$12,115", sales).unwrap().value,
+            12.115e9
+        );
+        for other in ["$12,394", "$47,704", "$45,684"] {
+            assert_eq!(
+                usd(Metric::Revenue, other, sales).unwrap_err(),
+                CURRENT_COLUMN,
+                "{other}"
+            );
+        }
+        let income = "Net income $1,051 $1,065 -1% $4,860 $5,027 -3%";
+        assert_eq!(
+            usd(Metric::NetIncome, "$1,051", income).unwrap().value,
+            1.051e9
+        );
+        assert_eq!(
+            usd(Metric::NetIncome, "$4,860", income).unwrap_err(),
+            CURRENT_COLUMN
+        );
+        // The whole check, as production's model quoted it on 2026-12-15.
+        let v = json!({"metrics": {
+            "revenue": {"amount": "$12,115", "scale": "millions", "negative": false, "quote": sales},
+            "net_income": {"amount": "$1,051", "scale": "millions", "negative": false, "quote": income},
+            "eps_gaap_diluted": {"amount": "$3.89", "scale": "units", "negative": false, "quote": eps}
+        }});
+        let e = from_reply(deere, &v);
+        assert_eq!(e.metrics.value(Metric::Revenue).unwrap().value, 12.115e9);
+        assert_eq!(e.metrics.value(Metric::NetIncome).unwrap().value, 1.051e9);
+        assert_eq!(e.metrics.value(Metric::EpsGaap).unwrap().value, 3.89);
+
+        // The same table under other lines above its years. Only a title
+        // followed by two or more period lengths, the quarter first, is read.
+        let table = |above: &str| {
+            format!("{above}\n$ in millions, except per share amounts 2026 2025% Change 2026 2025% Change\nNet income $1,051 $1,065 -1% $4,860 $5,027 -3%\n{eps}\n")
+        };
+        for read in [
+            "Deere & Company Fourth Quarter Full Year",
+            "Acme Corporation Three Months Ended Twelve Months Ended",
+            "Summary of results for the Fourth Quarter Full Year",
+            "First Solar Third Quarter Nine Months",
+            "Acme Inc Third Quarter Nine Months Ended",
+            // Deere's second and third quarters.
+            "Deere & Company Third Quarter Year to Date",
+            "Deere & Company Second Quarter Year-to-Date",
+        ] {
+            assert_eq!(gaap(&table(read), "$3.89").unwrap().value, 3.89, "{read}");
+            assert_eq!(
+                gaap(&table(read), "$17.95").unwrap_err(),
+                CURRENT_COLUMN,
+                "{read}"
+            );
+        }
+        for unread in [
+            // The longer period first, or the order not named.
+            "Deere & Company Full Year Fourth Quarter",
+            "Deere & Company Twelve Months Ended Three Months Ended",
+            "Deere & Company",
+            "Deere & Company Fourth Quarter",
+            "Deere & Company Full Year",
+            "Fourth Quarter compared with the Full Year",
+            "Deere & Company Fourth Quarter and Full Year results",
+            // A title that ends in a period: more lengths than the years
+            // have blocks, so the labels' first word is not known.
+            "Acme Corporation Fourth Quarter Twelve Months Three Months",
+            "Results for the Quarter Full Year Fourth Quarter",
+            "Acme Inc Third Quarter Nine Months Ended Three Months Ended",
+            // Two quarters, or a length the labels do not name as one.
+            "Acme Third Quarter Fourth Quarter",
+            "Acme Fourth Quarter FY",
+            // A length the labels' own line would not count (twelve-week
+            // quarters, a singular) does not let the title's quarter stand
+            // in for it.
+            "Acme Fourth Quarter Year to Date Twelve Weeks Ended",
+            "Acme Fourth Quarter Year Ended Three Month Ended",
+            "Acme Fourth Quarter Fiscal Year Twelve Weeks",
+            "Acme Quarter Full Year Twelve Weeks Ended",
+            "Acme Third Quarter Nine Months Twelve Weeks",
+            // Nine months, written as quarters.
+            "Acme Three Quarters Ended Twelve Months Ended",
+            "Acme Quarters Full Year",
+            // Another basis, measure, period or part, by any word of the
+            // line, with a filer's non-breaking hyphen too.
+            "Acme Pro\u{2011}Forma Fourth Quarter Full Year",
+            "Acme Non\u{2011}GAAP Fourth Quarter Full Year",
+            "Core Results Fourth Quarter Full Year",
+            "Comparable Basis Fourth Quarter Full Year",
+            "Restated Results Fourth Quarter Full Year",
+            "Discontinued Operations Fourth Quarter Full Year",
+            "Financial Services Segment Fourth Quarter Full Year",
+            "Outlook Fourth Quarter Full Year",
+            "Prior Year Fourth Quarter Full Year",
+            "Acme Constant Currency Fourth Quarter Full Year",
+            "Operating Results Fourth Quarter Full Year",
+            "Acme Cash Basis Fourth Quarter Full Year",
+            "Adjusted Results Fourth Quarter Full Year",
+            "Deere & Company Non-GAAP Fourth Quarter Full Year",
+            "Results excluding special items Fourth Quarter Full Year",
+            "Pro Forma Fourth Quarter Full Year",
+            "Combined Company Fourth Quarter Full Year",
+            // A row, a sentence with figures, a footnoted or dated line.
+            "Deere & Company 12 Fourth Quarter Full Year",
+            "Net income $1 Fourth Quarter Full Year",
+            "Deere & Company (1) Fourth Quarter Full Year",
+            "Up 4% Fourth Quarter Full Year",
+            // The title line must be the line right above the years.
+            "Deere & Company Fourth Quarter Full Year\nSummary",
+            "Deere & Company Fourth Quarter Full Year\nNet sales $10,514 $10,800",
+        ] {
+            let e = gaap(&table(unread), "$3.89").unwrap_err();
+            assert_eq!(e, CURRENT_COLUMN, "{unread}");
+        }
+        // Deere's segment tables follow the summary table under headings
+        // that scale nothing ("$ in millions 2026 2025% Change"), so their
+        // rows fall under the summary table's years, past a stop line. The
+        // title line's order is not theirs: a segment's sales and Financial
+        // Services' net income stay refused, as before.
+        let segments = format!(
+            "{}Production & Precision Agriculture Fourth Quarter\n$ in millions 2026 2025% Change\nNet sales $4,018 $4,740 -15%\nOperating profit $406 $604 -33%\nFinancial Services Fourth Quarter\n$ in millions 2026 2025% Change\nNet income $231 $293 -21%\n",
+            table("Deere & Company Fourth Quarter Full Year")
+        );
+        let refused = |m: Metric, amount: &str, q: &str| {
+            verify_figure(&segments, m, &raw(amount, "millions", false, q)).unwrap_err()
+        };
+        assert_eq!(
+            refused(Metric::Revenue, "$4,018", "Net sales $4,018 $4,740 -15%"),
+            CURRENT_COLUMN
+        );
+        assert_eq!(
+            refused(Metric::NetIncome, "$231", "Net income $231 $293 -21%"),
+            CURRENT_COLUMN
+        );
+        assert_eq!(gaap(&segments, "$3.89").unwrap().value, 3.89);
+
+        // Nor is it the order of a row with other cells than the years
+        // above, reached with no stop line between (a sentence with a
+        // figure in it is none).
+        let loose = format!(
+            "{}Tariff recoveries were $383 million in 2026.\n$ in millions 2026 2025% Change\nNet sales $4,018 $4,740 -15%\n",
+            table("Deere & Company Fourth Quarter Full Year")
+        );
+        let e = verify_figure(
+            &loose,
+            Metric::Revenue,
+            &raw("$4,018", "millions", false, "Net sales $4,018 $4,740 -15%"),
+        );
+        assert_eq!(e.unwrap_err(), CURRENT_COLUMN);
+
+        // Labels on the years' own line or on a label line above still
+        // decide; a title above those is not read against them.
+        let labelled = "Deere & Company Full Year Fourth Quarter\nThree Months Ended Twelve Months Ended\n(In millions, except per share amounts) 2026 2025 2026 2025\nDiluted EPS $3.89 $3.93 $17.95 $18.50\n";
+        let q = "Diluted EPS $3.89 $3.93 $17.95 $18.50";
+        let at = |text: &str, amount: &str| {
+            verify_figure(text, Metric::EpsGaap, &raw(amount, "units", false, q))
+        };
+        assert_eq!(at(labelled, "$3.89").unwrap().value, 3.89);
+        assert_eq!(at(labelled, "$17.95").unwrap_err(), CURRENT_COLUMN);
+
+        // Years on a line of their own under the scale heading: the title
+        // line is read between the two, not above the heading, where it
+        // may title something else.
+        let below = |title: &str| {
+            format!("(In millions, except per share amounts)\n{title}\n2026 2025 2026 2025\n{q}\n")
+        };
+        let between = below("Acme Fourth Quarter Full Year");
+        assert_eq!(at(&between, "$3.89").unwrap().value, 3.89);
+        assert_eq!(at(&between, "$17.95").unwrap_err(), CURRENT_COLUMN);
+        let ends_in_a_period = below("Acme Fourth Quarter Twelve Months Three Months");
+        assert_eq!(at(&ends_in_a_period, "$3.89").unwrap_err(), CURRENT_COLUMN);
+        let above = format!(
+            "Acme Fourth Quarter Full Year\n(In millions, except per share amounts)\n2026 2025 2026 2025\n{q}\n"
+        );
+        assert_eq!(at(&above, "$3.89").unwrap_err(), CURRENT_COLUMN);
+
+        // Only the release's first table: a later one may be a part's,
+        // which its title cannot tell from the company.
+        let part = "Financial Services Fourth Quarter Full Year\n$ in millions, except per share amounts 2026 2025 2026 2025\nNet income $231 $293 $901 $889\n";
+        let ni = |text: &str| {
+            let q = "Net income $231 $293 $901 $889";
+            verify_figure(text, Metric::NetIncome, &raw("$231", "millions", false, q))
+        };
+        let later = format!(
+            "{}{part}",
+            table("Deere & Company Fourth Quarter Full Year")
+        );
+        assert_eq!(ni(&later).unwrap_err(), CURRENT_COLUMN);
+        assert_eq!(gaap(&later, "$3.89").unwrap().value, 3.89);
+        // (Alone and first, it reads as a company's: nothing says it is not.)
+        assert_eq!(ni(part).unwrap().value, 231e6);
+        // Nor is it first under a table whose heading scales nothing.
+        let unscaled = format!(
+            "Acme Corporation Fourth Quarter Full Year\n$ millions 2026 2025 2026 2025\nNet income $1,051 $1,065 $4,860 $5,027\n{part}"
+        );
+        assert_eq!(ni(&unscaled).unwrap_err(), CURRENT_COLUMN);
+
+        // A block within the first table, under a heading that a footnote
+        // marker keeps from being a stop line: not what the title orders.
+        for block in ["Financial Services (1)", "Adjusted (1)"] {
+            let within = format!(
+                "{}{block}\nNet income $231 $293 $901 $889\n",
+                table("Deere & Company Fourth Quarter Full Year")
+            );
+            assert_eq!(ni(&within).unwrap_err(), CURRENT_COLUMN, "{block}");
+            assert_eq!(gaap(&within, "$3.89").unwrap().value, 3.89);
+        }
+
+        // Years that carry dates name no period length either, so the title
+        // orders them too: the latest year's place in the first block.
+        let dated = "(In millions, except per share amounts)\nAcme Corporation Fourth Quarter Full Year\nDecember 31, 2025 December 31, 2026 December 31, 2025 December 31, 2026\nNet income $1,065 $1,051 $5,027 $4,860\n";
+        let cell = |amount: &str| {
+            let q = "Net income $1,065 $1,051 $5,027 $4,860";
+            verify_figure(dated, Metric::NetIncome, &raw(amount, "millions", false, q))
+        };
+        assert_eq!(cell("$1,051").unwrap().value, 1.051e9);
+        for other in ["$1,065", "$5,027", "$4,860"] {
+            assert_eq!(cell(other).unwrap_err(), CURRENT_COLUMN, "{other}");
+        }
+    }
+
     /// The stub rule keeps refusing what the "$ nor per share" check is
     /// for: a share-count row, a row under a stub that has ended, a stub
     /// in another table, a block with more than one basic row or another
@@ -5323,11 +5715,11 @@ mod tests {
             verify_figure(text, Metric::EpsGaap, &raw(amount, "units", negative, q))
         };
         assert_eq!(gaap(deere, "3.89", false, q).unwrap().value, 3.89);
-        // Without the sentence: the summary table's "Fully diluted EPS
-        // $3.89 ..." fails the "$" path's column rule, so nothing states it.
+        // Without the sentence and the summary table's "Fully diluted EPS
+        // $3.89 ..." row, nothing states it.
         let cut: String = deere
             .lines()
-            .filter(|l| !l.contains("or $3.89 per share"))
+            .filter(|l| !l.contains("or $3.89 per share") && !l.starts_with("Fully diluted EPS"))
             .map(|l| format!("{l}\n"))
             .collect();
         assert_eq!(gaap(&cut, "3.89", false, q).unwrap_err(), no_line("3.89"));
