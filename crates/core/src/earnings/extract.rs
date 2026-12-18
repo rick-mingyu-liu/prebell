@@ -708,39 +708,88 @@ fn names_gaap(s: &str) -> bool {
 }
 
 /// Why a per-share figure in prose is another period's or a forecast, if
-/// it is: the text before it in its sentence compares ("compared with
-/// third-quarter 2025 earnings of $1.7 billion, or $1.38 per share", COP;
-/// "versus", "prior", "previous", "last year", "a year ago", "same
-/// period") or forecasts ("expects", "guidance", "outlook", "estimated",
-/// "approximately", "at least", "range", "between"); or it stands right
-/// after "from", "over" or "against" (DIS's "increased to $1.51 from
-/// $0.73", ACN's "a 15% increase over $3.54"); or it is an end of a range
-/// ("$1.42 - $1.44", "$2.55 to $2.60", "$43.15 ± $1.00"); or the words
-/// after it up to the next "$" say "a year ago", "last year", "prior year"
-/// or "previous quarter" before any word that compares it ("$1.34, up 5%
-/// versus the prior year" is the current figure). A forecast or comparison word after the figure's
-/// own words is no bar: "non-GAAP diluted EPS of $1.34, ahead of guidance
-/// midpoint by 1 cent" (MDT), "$5.66 per diluted share, compared to ...".
+/// it is. Words before it count only in its own clause (`own_clause`):
+/// "Revenue was $5.1 billion, up 8% versus prior year, and diluted EPS was
+/// $1.20" is the current figure. There, a forecast ("expects",
+/// "estimates", "range", "between", "at least", "will be"; not
+/// "Better-than-expected") bars it, and so does a
+/// comparison ("compared with third-quarter 2025 earnings of $1.7 billion,
+/// or $1.38 per share", COP; "versus", "prior", "last year", "a year ago")
+/// unless the figure is what something changed to ("Diluted EPS increased
+/// 12% versus the prior year to $1.20"). A sentence that opens on another
+/// period ("In the prior-year quarter, diluted EPS was $1.07") names it for
+/// every clause, and an outlook, guidance or forecast names it for the
+/// whole sentence. Right before the figure: "approximately" or "about"
+/// (LOW's outlook "of approximately $11.75"; not "$500 million, or
+/// approximately $1.20 per diluted share"), "from", "over", "against" or
+/// "than" (DIS's "increased to $1.51 from $0.73", ACN's "a 15% increase
+/// over $3.54"; not AMGN's "from $5.93 to $7.08"), or a range's start
+/// ("$1.42 - $1.44"; not "increased $0.12 to $1.20" or "in the third
+/// quarter of 2026 to $1.20"). Right after it: a range's end ("$1.03 -
+/// $1.23", "$2.55 to $2.60", "$0.89 +/- $0.09"; not a table's next cell,
+/// "$1.20 -$0.45" or "$1.20 -4%", nor "$1.20 - 12% above prior year"), or
+/// the prior period itself ("$1.07 a year ago", "$1.07 in the prior-year
+/// period"; not "$1.20, 12% higher than the prior year").
 fn prior_or_outlook(before: &str, after: &str) -> Option<&'static str> {
-    static WORDS: OnceLock<Regex> = OnceLock::new();
+    static FORECAST: OnceLock<Regex> = OnceLock::new();
+    static COMPARE: OnceLock<Regex> = OnceLock::new();
+    static OUTLOOK: OnceLock<Regex> = OnceLock::new();
+    static APPROXIMATE: OnceLock<Regex> = OnceLock::new();
+    static OR_APPROXIMATE: OnceLock<Regex> = OnceLock::new();
+    static CHANGED_TO: OnceLock<Regex> = OnceLock::new();
+    static OPENER: OnceLock<Regex> = OnceLock::new();
     static RIGHT_BEFORE: OnceLock<Regex> = OnceLock::new();
+    static RANGE_START: OnceLock<Regex> = OnceLock::new();
     static RANGE_END: OnceLock<Regex> = OnceLock::new();
     static AGO: OnceLock<Regex> = OnceLock::new();
     static FROM_TO: OnceLock<Regex> = OnceLock::new();
-    static COMPARES: OnceLock<Regex> = OnceLock::new();
-    let words = WORDS.get_or_init(|| {
-        Regex::new(r"(?i-u)\b(?:compared|comparison|versus|vs|prior|previous|last\s+year|a\s+year\s+ago|year-ago|same\s+period|expects?|expected|expecting|guidance|outlook|forecasts?|projected|projections?|estimated?|estimates|targets?|approximately|at\s+least|up\s+to|range|between)\b")
+    let forecast = FORECAST.get_or_init(|| {
+        Regex::new(r"(?i-u)\b(?:expects?|expecting|expected\s+to|anticipates?|guidance|outlook|forecasts?|projected|projections?|estimated?|estimates|targets?|at\s+least|range|between|will\s+be)\b")
             .expect("valid built-in regex")
     });
+    // AMAT's "This outlook for non-GAAP diluted EPS excludes ... and
+    // includes a net income tax benefit of $0.04": an outlook's sentence
+    // is all outlook.
+    let outlook = OUTLOOK.get_or_init(|| {
+        Regex::new(r"(?i-u)\b(?:outlook|guidance|forecasts?|projections?)\b")
+            .expect("valid built-in regex")
+    });
+    // "of approximately $11.75" (LOW's outlook), "which amounts to
+    // approximately $0.70 per share" (AMGN's tax impact); not "$500
+    // million, or approximately $1.20 per diluted share".
+    let approximate = APPROXIMATE.get_or_init(|| {
+        Regex::new(r"(?i-u)\b(?:approximately|about|roughly|nearly|around)\s*\$?\s*\(?$")
+            .expect("valid built-in regex")
+    });
+    let or_approximate = OR_APPROXIMATE.get_or_init(|| {
+        Regex::new(r"(?i-u)\bor\s+(?:approximately|about|roughly|nearly|around)\s*\$?\s*\(?$")
+            .expect("valid built-in regex")
+    });
+    let compare = COMPARE.get_or_init(|| {
+        Regex::new(r"(?i-u)\b(?:compared|comparison|versus|vs|prior|previous|last\s+year|a\s+year\s+ago|year-ago|same\s+period)\b")
+            .expect("valid built-in regex")
+    });
+    let changed_to = CHANGED_TO.get_or_init(|| {
+        Regex::new(r"(?is)\b(?:increased?|increasing|decreased?|decreasing|rose|risen|grew|grown|climbed|improved|declined|fell|dropped|expanded|up|down)\b.*\bto\s*\$?\s*\(?\s*$")
+            .expect("valid built-in regex")
+    });
+    let opener = OPENER.get_or_init(|| {
+        Regex::new(r"(?i)^\W*(?:in|for|during)\b[^,;]*,").expect("valid built-in regex")
+    });
     let right_before = RIGHT_BEFORE.get_or_init(|| {
-        Regex::new(r"(?i-u)(?:\b(?:from|over|against)|\d\s*(?:to|-|–|—))\s*\$?\s*\(?$")
+        Regex::new(r"(?i-u)\b(?:from|over|against|than)\s*\$?\s*\(?$")
+            .expect("valid built-in regex")
+    });
+    let range_start = RANGE_START.get_or_init(|| {
+        Regex::new(r"(?i-u)\d(?:\s*to\s*|\s+(?:-|–|—)\s+|-|–|—)\$?\s*\(?$")
             .expect("valid built-in regex")
     });
     let range_end = RANGE_END.get_or_init(|| {
-        Regex::new(r"(?i-u)^\)?\s*(?:to|-|–|—|±|\+/-)\s*\$?\s*\(?\d").expect("valid built-in regex")
+        Regex::new(r"(?i-u)^\)?(?:\s*(?:to|±|\+/-)\s*|\s+(?:-|–|—)\s+|-|–|—)\$?\s*\(?[\d.,]*\d(\s*%|\s*percent)?")
+            .expect("valid built-in regex")
     });
     let ago = AGO.get_or_init(|| {
-        Regex::new(r"(?i-u)\b(?:a\s+year\s+(?:ago|earlier)|last\s+year|(?:prior|previous)[\s-]+(?:year|quarter|period)|year[\s-]+ago)\b")
+        Regex::new(r"(?i-u)^\)?\s*(?:per\s+(?:diluted\s+|common\s+)?share\s*)?,?\s*(?:(?:in|for|during)\s+)?(?:the\s+)?(?:same\s+)?(?:a\s+year\s+(?:ago|earlier)|last\s+year|(?:prior|previous)[\s-]+(?:year|quarter|period|fiscal)|year[\s-]+(?:ago|earlier))\b")
             .expect("valid built-in regex")
     });
     // "increased 19% from $5.93 to $7.08" (AMGN): the figure after "to"
@@ -749,24 +798,63 @@ fn prior_or_outlook(before: &str, after: &str) -> Option<&'static str> {
         Regex::new(r"(?i-u)\bfrom\s*\$?\s*\(?[\d.,]+\)?\s*to\s*\$?\s*\(?$")
             .expect("valid built-in regex")
     });
-    // "$3.10 compared to the prior-year adjusted diluted EPS" (LOW), "$1.34,
-    // up 5% versus the prior year" (TJX): the figure is compared with the
-    // prior period, so it is the current one.
-    let compares = COMPARES.get_or_init(|| {
-        Regex::new(r"(?i-u)\b(?:compared|versus|vs|from|over|up|down|increased?|decreased?)\b")
-            .expect("valid built-in regex")
-    });
-    if words.is_match(before) {
-        return Some("names another period or a forecast before it");
+    let clause = own_clause(before);
+    let changed = changed_to.is_match(clause);
+    let opening = opener.find(before).map_or("", |m| m.as_str());
+    if forecast.is_match(clause) || forecast.is_match(opening) || outlook.is_match(before) {
+        return Some("names a forecast before it");
     }
-    if right_before.is_match(before) && !from_to.is_match(before) || range_end.is_match(after) {
+    if approximate.is_match(before) && !or_approximate.is_match(before) {
+        return Some("is an estimate");
+    }
+    if (compare.is_match(clause) || compare.is_match(opening)) && !changed {
+        return Some("names another period before it");
+    }
+    if right_before.is_match(before) && !from_to.is_match(before)
+        || range_start.is_match(before) && !changed
+        || range_end
+            .captures(after)
+            .is_some_and(|c| c.get(1).is_none())
+    {
         return Some("is a compared figure or an end of a range");
     }
-    let next = after.find('$').unwrap_or(after.len());
-    let tail = &after[..next];
-    ago.find(tail)
-        .filter(|a| !compares.is_match(&tail[..a.start()]))
-        .map(|_| "is followed by a prior period")
+    ago.is_match(after).then_some("is the prior period's")
+}
+
+/// The clause of `before` that a figure at its end belongs to: from the
+/// last ",", ";", ":", "and", "but" or "while". A clause of only "or",
+/// "approximately" or "(" ("..., compared with net income of $1.065
+/// billion, or $3.93 per share", Deere's) continues the one before it, and
+/// so does one after a bare "and" with no verb of its own (TGT's "compared
+/// with prior-year GAAP EPS of $1.51 and Adjusted EPS of $1.78", DUK's
+/// "compared to reported and adjusted EPS of $1.81"); ", and diluted EPS
+/// of $1.20" starts its own.
+fn own_clause(before: &str) -> &str {
+    static CUT: OnceLock<Regex> = OnceLock::new();
+    static FILLER: OnceLock<Regex> = OnceLock::new();
+    static VERB: OnceLock<Regex> = OnceLock::new();
+    let cut = CUT.get_or_init(|| {
+        Regex::new(r"(?i-u)[,;:]|\b(?:and|but|while|whereas)\b").expect("valid built-in regex")
+    });
+    let filler = FILLER.get_or_init(|| {
+        Regex::new(r"(?i-u)^[\s($]*(?:(?:or|and)\s+)?(?:(?:approximately|about|nearly|roughly)\s*)?[\s($]*$")
+            .expect("valid built-in regex")
+    });
+    let verb = VERB.get_or_init(|| {
+        Regex::new(r"(?i-u)\b(?:was|were|is|are|rose|grew|fell|increased|decreased|declined|improved|totaled|totalled|reached|reported|came|amounted|exceeded)\b")
+            .expect("valid built-in regex")
+    });
+    let mut end = before.len();
+    for c in cut.find_iter(before).collect::<Vec<_>>().into_iter().rev() {
+        let clause = &before[c.end()..end];
+        let bare_and = c.as_str().eq_ignore_ascii_case("and")
+            && !before[..c.start()].trim_end().ends_with(',');
+        if !filler.is_match(clause) && !(bare_and && !verb.is_match(clause)) {
+            return &before[c.end()..];
+        }
+        end = c.start();
+    }
+    before
 }
 
 /// What a per-share quote names that is not earnings per share, if any. In
@@ -6723,6 +6811,55 @@ mod tests {
         for (amount, quote) in ok {
             let f = verify_figure(&t, Metric::EpsGaap, &raw(amount, "units", false, quote));
             assert!(f.is_ok(), "{amount}: {quote}: {f:?}");
+        }
+        // Common wordings of the current figure: a comparison in another
+        // clause or after the figure, a change to it, "approximately",
+        // "Better-than-expected", a table's next cell.
+        let current = [
+            "Diluted EPS was $1.20, 12% higher than the prior year.",
+            "Revenue was $5.1 billion, up 8% versus prior year, and diluted EPS was $1.20.",
+            "Diluted EPS was $1.20, in line with the prior year.",
+            "Diluted EPS increased $0.12 to $1.20.",
+            "Diluted EPS increased 12% versus the prior year to $1.20.",
+            "Diluted EPS increased 10% in the third quarter of 2026 to $1.20.",
+            "Compared with the same quarter last year, diluted EPS rose 12% to $1.20.",
+            "Third-quarter revenue of $13.4 billion increased 5% compared with the prior year; diluted EPS was $1.20.",
+            "Diluted EPS for the quarter, which included approximately $0.05 of charges, was $1.20.",
+            "Net income totaled $500 million, or approximately $1.20 per diluted share.",
+            "Better-than-expected diluted EPS of $1.20 reflected strong demand.",
+            "As expected, diluted EPS was $1.20.",
+            "Diluted EPS was a record $1.20, exceeding last year's $1.07.",
+            "Diluted EPS of $1.20 - 12% above prior year",
+            "Diluted EPS $1.20 -$0.45",
+            "Diluted EPS $1.20 -4%",
+        ];
+        let t = current.join("\n");
+        for quote in current {
+            let f = verify_figure(&t, Metric::EpsGaap, &raw("$1.20", "units", false, quote));
+            assert_eq!(f.unwrap().value, 1.20, "{quote}");
+        }
+        // The prior figure of such sentences, and a sentence that opens on
+        // the prior period.
+        let prior = [
+            ("$1.07", "Diluted EPS was $1.20, up from $1.07 last year."),
+            (
+                "$1.07",
+                "Diluted EPS of $1.20 compares with $1.07 in the prior year.",
+            ),
+            ("$1.07", "In the prior-year quarter, diluted EPS was $1.07."),
+            ("$1.07", "Diluted EPS was $1.07 in the year-ago quarter."),
+            // TGT's and DUK's prior figures after a bare "and", LOW's
+            // outlook bullet, AMGN's tax impact, AMAT's outlook sentence.
+            ("$1.78", "The Company reported third quarter GAAP and Adjusted earnings per share (EPS) of $2.65, compared with prior-year GAAP EPS of $1.51 and Adjusted EPS of $1.78."),
+            ("$1.81", "This is compared to reported and adjusted EPS of $1.81 for the third quarter of 2025."),
+            ("$11.75", "•Diluted earnings per share of approximately $11.75"),
+            ("$0.70", "* The known adjustments are presented net of their related tax impact, which amounts to approximately $0.70 per share."),
+            ("$0.04", "This outlook for non-GAAP diluted EPS excludes known charges related to completed acquisitions of $0.01 per share and includes a net income tax benefit of $0.04 per share."),
+        ];
+        let t = prior.map(|(_, q)| q).join("\n");
+        for (amount, quote) in prior {
+            let e = verify_figure(&t, Metric::EpsGaap, &raw(amount, "units", false, quote));
+            assert!(e.unwrap_err().contains("current quarter"), "{quote}");
         }
     }
 
