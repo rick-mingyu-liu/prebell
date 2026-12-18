@@ -1817,11 +1817,12 @@ fn period_words_only(s: &str) -> bool {
 
 /// A period length named in a column label, the quarter in group 1: "Three
 /// Months Ended", "Thirteen Weeks", "Quarter", "Q3"; not the quarter: "Nine
-/// Months", "Year", "YTD", "Year-to-Date".
+/// Months", "Year", "Full Year", "FY" ("FY 2026 FY 2025 Q4 2026 Q4 2025"
+/// lists the year first), "YTD", "Year-to-Date".
 fn period_length() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:(three\s+months|thirteen\s+weeks|quarters?|q[1-4])|six\s+months|nine\s+months|twelve\s+months|years?|ytd|year-to-date)\b")
+        Regex::new(r"(?i)\b(?:(three\s+months|thirteen\s+weeks|quarters?|q[1-4])|six\s+months|nine\s+months|twelve\s+months|full[\s-]+year|fy|years?|ytd|year-to-date)\b")
             .expect("valid built-in regex")
     })
 }
@@ -6646,5 +6647,28 @@ mod tests {
             let f = verify_figure(t, Metric::EpsGaap, &raw(amount, "units", false, q));
             assert!(f.is_ok(), "{q}: {f:?}");
         }
+    }
+
+    #[test]
+    fn a_full_year_label_is_no_quarter() {
+        // "FY" and "Full Year" name the year: with them first, the first
+        // column is not the quarter.
+        for head in [
+            "FY 2026 FY 2025 Q4 2026 Q4 2025",
+            "Full Year 2026 Full Year 2025 Q4 2026 Q4 2025",
+        ] {
+            let t = format!("(In millions, except per share data)\n{head}\nTotal revenues 9,000 8,000 2,500 2,200\nDiluted EPS $12.00 $10.00 $3.10 $2.90");
+            let q = "Diluted EPS $12.00 $10.00 $3.10 $2.90";
+            let e = verify_figure(&t, Metric::EpsGaap, &raw("$12.00", "units", false, q));
+            assert_eq!(e.unwrap_err(), CURRENT_COLUMN, "{head}");
+            let q = "Total revenues 9,000 8,000 2,500 2,200";
+            let e = verify_figure(&t, Metric::Revenue, &raw("9,000", "millions", false, q));
+            assert_eq!(e.unwrap_err(), CURRENT_COLUMN, "{head}");
+        }
+        // A quarter first still reads its first column.
+        let t = "(In millions, except per share data)\nQ4 2026 Q4 2025 FY 2026 FY 2025\nDiluted EPS $3.10 $2.90 $12.00 $10.00";
+        let q = "Diluted EPS $3.10 $2.90 $12.00 $10.00";
+        let f = verify_figure(t, Metric::EpsGaap, &raw("$3.10", "units", false, q));
+        assert_eq!(f.unwrap().value, 3.10);
     }
 }
