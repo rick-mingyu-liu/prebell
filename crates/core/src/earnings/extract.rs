@@ -858,21 +858,26 @@ fn own_clause(before: &str) -> &str {
 }
 
 /// What a per-share quote names that is not earnings per share, if any. In
-/// the label or after the amount: a dividend in any wording (a "dividend",
-/// "$2.52 per share that was paid on September 11, 2026 to all
-/// stockholders of record", "payable in two installments of $1.00 per
-/// share"), book value or net asset value ("Book value per share $75.45
-/// $74.96", AIG's), revenue or sales per share, a price (SPG's "repurchased
-/// 1,137,182 shares of its common stock at an average price of $207.98 per
-/// share", "The closing price on September 30, 2026 was $53.39 per share",
-/// an offer of "$50.00 per share in cash"). In the label only: a share
-/// count ("Diluted shares 270.62", "Weighted-average shares used to compute
-/// net income per share"), as the plural "shares" or a weighted average;
-/// an earnings row names "per share", "per common share" or a class's
-/// "Share".
+/// the label: a dividend in any wording (a "dividend", "payable in two
+/// installments of $1.00 per share"), book value or net asset value ("Book
+/// value per share $75.45 $74.96", AIG's), revenue or sales per share, a
+/// price (SPG's "repurchased 1,137,182 shares of its common stock at an
+/// average price of $207.98 per share", "The closing price on September
+/// 30, 2026 was $53.39 per share"). Right after the amount, attached to it:
+/// a dividend's words ("$2.52 per share that was paid on September 11,
+/// 2026 to all stockholders of record", an offer of "$50.00 per share in
+/// cash"); further on they are about something else ("Diluted EPS of $2.36
+/// benefited from share repurchases", "or $1.38 per share, driven by
+/// higher realized prices"). In the label only: a share count ("Diluted
+/// shares 270.62", "Weighted-average shares used to compute net income per
+/// share"), as the plural "shares" or a weighted average before any "per
+/// ... share" ("Net income per share attributable to ordinary shares" is
+/// earnings).
 fn per_share_other(label: &str, after: &str) -> Option<String> {
     static ANY: OnceLock<Regex> = OnceLock::new();
     static LABEL: OnceLock<Regex> = OnceLock::new();
+    static ATTACHED: OnceLock<Regex> = OnceLock::new();
+    static PER_SHARE: OnceLock<Regex> = OnceLock::new();
     let any = ANY.get_or_init(|| {
         Regex::new(r"(?i-u)\b(?:dividends?|distributions?|payable|paid|of\s+record|record\s+date|book\s+value|net\s+asset\s+value|nav|(?:revenues?|sales)\s+per|prices?|repurchased?|repurchases|buybacks?|in\s+cash|tender\s+offer)\b")
             .expect("valid built-in regex")
@@ -880,10 +885,22 @@ fn per_share_other(label: &str, after: &str) -> Option<String> {
     let count = LABEL.get_or_init(|| {
         Regex::new(r"(?i-u)\b(?:shares|weighted[\s-]+average)\b").expect("valid built-in regex")
     });
+    let attached = ATTACHED.get_or_init(|| {
+        Regex::new(r"(?i-u)^\)?\s*(?:per\s+(?:common\s+|diluted\s+)?share\b)?[\s,]*(?:(?:that|which)\s+(?:was|were|is|are|will\s+be)\s+)?(?:dividends?|distributions?|payable|paid|of\s+record|in\s+cash|tender\s+offer)\b")
+            .expect("valid built-in regex")
+    });
+    let per_share = PER_SHARE.get_or_init(|| {
+        Regex::new(r"(?i-u)\bper\s+(?:[a-z]+\s+){0,4}share\b").expect("valid built-in regex")
+    });
+    // A count named before any "per ... share": "Net income per share
+    // attributable to ordinary shares" names an earnings row.
+    let counted = count
+        .find(label)
+        .filter(|c| per_share.find(label).is_none_or(|p| c.start() < p.start()));
     any.find(label)
-        .or_else(|| any.find(after))
-        .or_else(|| count.find(label))
-        .map(|w| w.as_str().to_ascii_lowercase())
+        .or_else(|| attached.find(after))
+        .or(counted)
+        .map(|w| w.as_str().trim().to_ascii_lowercase())
 }
 
 /// The words between "per" and "share" in a label naming a share of some
@@ -6711,6 +6728,21 @@ mod tests {
         let tjx = "The TJX Companies, Inc. (NYSE: TJX), the leading off-price apparel and home fashions retailer in the U.S. and worldwide, today announced sales and operating results for the third quarter ended October 31, 2026. Third quarter Fiscal 2027 diluted earnings per share were $1.39, up 9% versus $1.28 in the third quarter of Fiscal 2026.";
         let f = verify_figure(tjx, Metric::EpsGaap, &raw("$1.39", "units", false, tjx));
         assert_eq!(f.unwrap().value, 1.39);
+        // Such words further on are about something else, and a label that
+        // says "per share" before "shares" names earnings.
+        let ok = [
+            ("$2.36", "Diluted EPS of $2.36 benefited from share repurchases."),
+            ("$1.38", "Earnings were $1.7 billion, or $1.38 per share, driven by higher realized prices."),
+            ("$1.20", "Diluted EPS was $1.20 and included a $0.03 per share benefit from a lower share price."),
+            ("$1.20", "Diluted EPS of $1.20 included a $0.10 net benefit from tax items paid in the quarter."),
+            ("$1.20", "Net income per share attributable to ordinary shares - diluted $1.20 $1.07"),
+            ("$1.20", "Diluted net income per share of Class A and Class B common shares $1.20 $1.07"),
+        ];
+        let t = ok.map(|(_, q)| q).join("\n");
+        for (amount, quote) in ok {
+            let f = verify_figure(&t, Metric::EpsGaap, &raw(amount, "units", false, quote));
+            assert!(f.is_ok(), "{quote}: {f:?}");
+        }
     }
 
     #[test]
