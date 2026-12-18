@@ -744,9 +744,11 @@ fn names_gaap(s: &str) -> bool {
 /// 12% versus the prior year to $1.20"). A sentence that opens on another
 /// period ("In the prior-year quarter, diluted EPS was $1.07") names it for
 /// every clause, and an outlook, guidance or forecast names it for the
-/// whole sentence. Right before the figure: "approximately" or "about"
-/// (LOW's outlook "of approximately $11.75"; not "$500 million, or
-/// approximately $1.20 per diluted share"), "from", "over", "against" or
+/// whole sentence, unless the figure is measured against it ("Ahead of
+/// our guidance, diluted EPS was $1.20"). Right before the figure:
+/// "approximately" or "about" (LOW's outlook "of approximately $11.75";
+/// not "$500 million, or approximately $1.20 per diluted share" or "was
+/// approximately $1.20"), "from", "over", "against" or
 /// "than" (DIS's "increased to $1.51 from $0.73", ACN's "a 15% increase
 /// over $3.54"; not AMGN's "from $5.93 to $7.08"), or a range's start
 /// ("$1.42 - $1.44"; not "increased $0.12 to $1.20" or "in the third
@@ -760,7 +762,8 @@ fn prior_or_outlook(before: &str, after: &str) -> Option<&'static str> {
     static COMPARE: OnceLock<Regex> = OnceLock::new();
     static OUTLOOK: OnceLock<Regex> = OnceLock::new();
     static APPROXIMATE: OnceLock<Regex> = OnceLock::new();
-    static OR_APPROXIMATE: OnceLock<Regex> = OnceLock::new();
+    static REPORTED: OnceLock<Regex> = OnceLock::new();
+    static MEASURED: OnceLock<Regex> = OnceLock::new();
     static CHANGED_TO: OnceLock<Regex> = OnceLock::new();
     static OPENER: OnceLock<Regex> = OnceLock::new();
     static RIGHT_BEFORE: OnceLock<Regex> = OnceLock::new();
@@ -779,16 +782,23 @@ fn prior_or_outlook(before: &str, after: &str) -> Option<&'static str> {
         Regex::new(r"(?i-u)\b(?:outlook|guidance|forecasts?|projections?)\b")
             .expect("valid built-in regex")
     });
+    let measured = MEASURED.get_or_init(|| {
+        Regex::new(r"(?i-u)\b(?:ahead\s+of|above|below|beat|beats|exceed\w*|surpass\w*|in\s+line\s+with|than|within|end\s+of|top\s+of|versus|vs)\b")
+            .expect("valid built-in regex")
+    });
     // "of approximately $11.75" (LOW's outlook), "which amounts to
     // approximately $0.70 per share" (AMGN's tax impact); not "$500
-    // million, or approximately $1.20 per diluted share".
+    // million, or approximately $1.20 per diluted share" nor "Diluted EPS
+    // was approximately $1.20".
     let approximate = APPROXIMATE.get_or_init(|| {
         Regex::new(r"(?i-u)\b(?:approximately|about|roughly|nearly|around)\s*\$?\s*\(?$")
             .expect("valid built-in regex")
     });
-    let or_approximate = OR_APPROXIMATE.get_or_init(|| {
-        Regex::new(r"(?i-u)\bor\s+(?:approximately|about|roughly|nearly|around)\s*\$?\s*\(?$")
-            .expect("valid built-in regex")
+    let reported = REPORTED.get_or_init(|| {
+        Regex::new(
+            r"(?i-u)\b(?:or|was|were)\s+(?:approximately|about|roughly|nearly|around)\s*\$?\s*\(?$",
+        )
+        .expect("valid built-in regex")
     });
     let compare = COMPARE.get_or_init(|| {
         Regex::new(r"(?i-u)\b(?:compared|comparison|versus|vs|prior|previous|last\s+year|a\s+year\s+ago|year-ago|same\s+period)\b")
@@ -826,10 +836,20 @@ fn prior_or_outlook(before: &str, after: &str) -> Option<&'static str> {
     let clause = own_clause(before);
     let changed = changed_to.is_match(clause);
     let opening = opener.find(before).map_or("", |m| m.as_str());
-    if forecast.is_match(clause) || forecast.is_match(opening) || outlook.is_match(before) {
+    // An outlook the figure is measured against is no forecast of it:
+    // "Ahead of our guidance, diluted EPS was $1.20".
+    let against = |at: usize| {
+        let mut from = at.saturating_sub(40);
+        while !before.is_char_boundary(from) {
+            from -= 1;
+        }
+        measured.is_match(&before[from..at])
+    };
+    let outlook_of_it = outlook.find_iter(before).any(|m| !against(m.start()));
+    if forecast.is_match(clause) || forecast.is_match(opening) || outlook_of_it {
         return Some("names a forecast before it");
     }
-    if approximate.is_match(before) && !or_approximate.is_match(before) {
+    if approximate.is_match(before) && !reported.is_match(before) {
         return Some("is an estimate");
     }
     if (compare.is_match(clause) || compare.is_match(opening)) && !changed {
@@ -6968,6 +6988,8 @@ mod tests {
             "Diluted EPS of $1.20 - 12% above prior year",
             "Diluted EPS $1.20 -$0.45",
             "Diluted EPS $1.20 -4%",
+            "Diluted EPS was approximately $1.20.",
+            "Ahead of our guidance, diluted EPS was $1.20.",
         ];
         let t = current.join("\n");
         for quote in current {
