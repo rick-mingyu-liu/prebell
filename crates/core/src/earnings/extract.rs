@@ -23,6 +23,11 @@ const MAX_NOTES: usize = 4;
 const HEADLINE_CHARS: usize = 1500;
 const HEADLINE_WORDS: usize = 4;
 const HEADLINE_MAX_CHARS: usize = 160;
+/// Why an amount on a later line than its quote's first is rejected: a
+/// quote run onto the next line takes that line's figures with it (AIG's
+/// "... $0.93 $1.60 Net investment income $772 ..." gave 772, a header's
+/// "September 30," gave 30). Every stored quote is a single line.
+const NEXT_LINE: &str = "the amount must be on the line the quote starts on";
 /// Why a table amount from another period's column is rejected.
 const CURRENT_COLUMN: &str = "a table amount must be in the current period's column: the row's first number, or the column the year header above gives the latest year";
 
@@ -660,7 +665,11 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
     // A per-share quote's table, read once for its group, its stub and its
     // columns.
     let lines = (unit == Unit::UsdPerShare).then(|| Lines::new(text));
-    let table = lines.as_ref().and_then(|l| Table::find(l, &quote));
+    let quote_at = lines.as_ref().and_then(|l| l.doc.find(&quote));
+    let table = lines
+        .as_ref()
+        .zip(quote_at)
+        .and_then(|(l, q)| Table::at(l, q));
     let group = table.as_ref().and_then(Table::group);
     names_metric(metric, label, &amount, &quote[at + amount.len()..], group)?;
     // Read the number in place, so a size word after it ("102.5 billion")
@@ -694,6 +703,11 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
             }
             let lines = Lines::new(text);
             let table = Table::find(&lines, &quote);
+            if let Some(t) = &table {
+                if lines.line_of(t.quote_at) != lines.line_of(t.quote_at + at) {
+                    return Err(NEXT_LINE.into());
+                }
+            }
             let cells = row_cells(&quote);
             let col = cell_at(&cells, at, amount.len());
             if !col.is_some_and(|col| current_column(table.as_ref(), &quote, &cells, col)) {
@@ -772,6 +786,11 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
             }
             if basic_at(&label[from..]) {
                 return Err("basic earnings per share is not diluted".into());
+            }
+            if let Some((l, q)) = lines.as_ref().zip(quote_at) {
+                if l.line_of(q) != l.line_of(q + at) {
+                    return Err(NEXT_LINE.into());
+                }
             }
             // Next to another per-share figure with no words between
             // ("Diluted EPS $7.08 $6.45 ..."), the amount is one column of a
@@ -1011,7 +1030,11 @@ struct Table<'a> {
 
 impl<'a> Table<'a> {
     fn find(lines: &'a Lines, quote: &str) -> Option<Self> {
-        let quote_at = lines.doc.find(quote)?;
+        Self::at(lines, lines.doc.find(quote)?)
+    }
+
+    /// The table of a quote found at `quote_at` in `lines.doc`.
+    fn at(lines: &'a Lines, quote_at: usize) -> Option<Self> {
         let (heading_at, scale) = scale_heading(&lines.doc[..quote_at], &lines.starts)?;
         Some(Table {
             lines,
@@ -6260,5 +6283,39 @@ mod tests {
         let duk = "Basic and Diluted $1.99 $1.81 $5.32 $4.81";
         let f = verify_figure(duk, Metric::EpsGaap, &raw("$1.99", "units", false, duk));
         assert_eq!(f.unwrap().value, 1.99);
+    }
+
+    #[test]
+    fn the_amount_is_on_the_line_the_quote_starts_on() {
+        // AMGN's two rows, quoted as one: the diluted figure is on the
+        // second line.
+        let t = "(In millions, except per share data)\nBasic $7.14 $5.98 $14.92 $11.86\nDiluted $7.08 $5.93 $14.79 $11.77";
+        let joined = "Basic $7.14 $5.98 $14.92 $11.86 Diluted $7.08 $5.93 $14.79 $11.77";
+        for m in [Metric::EpsGaap, Metric::EpsNonGaap] {
+            let e = verify_figure(t, m, &raw("$7.08", "units", false, joined));
+            assert_eq!(e.unwrap_err(), NEXT_LINE);
+        }
+        let row = "Diluted $7.08 $5.93 $14.79 $11.77";
+        let f = verify_figure(t, Metric::EpsGaap, &raw("$7.08", "units", false, row));
+        assert_eq!(f.unwrap().value, 7.08);
+        // A bare table number too.
+        let t = "(In millions)\nTotal revenues 8,893 9,008\nNet income 1,000 900";
+        let e = verify_figure(
+            t,
+            Metric::NetIncome,
+            &raw(
+                "1,000",
+                "millions",
+                false,
+                "Total revenues 8,893 9,008 Net income 1,000 900",
+            ),
+        );
+        assert_eq!(e.unwrap_err(), NEXT_LINE);
+        let f = verify_figure(
+            t,
+            Metric::NetIncome,
+            &raw("1,000", "millions", false, "Net income 1,000 900"),
+        );
+        assert_eq!(f.unwrap().value, 1_000e6);
     }
 }
