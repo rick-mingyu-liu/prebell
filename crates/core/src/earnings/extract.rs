@@ -1016,8 +1016,16 @@ impl<'a> Table<'a> {
     /// Quarter"), nor a line with a label line between it and the years.
     /// For a header with no period label of its own (`quarter_first` is
     /// `None`); the line is looked for where `period_lengths` looks.
+    ///
+    /// Only in the release's first table, the one no scale heading stands
+    /// above: its summary of the company's results. A title cannot tell a
+    /// company from a part of one ("Financial Services Fourth Quarter Full
+    /// Year"), and the tables of parts come after the summary.
     fn titled_quarter_first(&self, i: usize, blocks: usize) -> bool {
         let l = self.lines;
+        if scale_heading(&l.doc[..self.heading_at], &l.starts).is_some() {
+            return false;
+        }
         let top = l.line_of(self.heading_at);
         let floor = if i > top { top + 1 } else { 0 };
         let Some(labels) = i
@@ -4999,6 +5007,22 @@ mod tests {
             "Acme Fourth Quarter Full Year\n(In millions, except per share amounts)\n2026 2025 2026 2025\n{q}\n"
         );
         assert_eq!(at(&above, "$3.89").unwrap_err(), CURRENT_COLUMN);
+
+        // Only the release's first table: a later one may be a part's,
+        // which its title cannot tell from the company.
+        let part = "Financial Services Fourth Quarter Full Year\n$ in millions, except per share amounts 2026 2025 2026 2025\nNet income $231 $293 $901 $889\n";
+        let ni = |text: &str| {
+            let q = "Net income $231 $293 $901 $889";
+            verify_figure(text, Metric::NetIncome, &raw("$231", "millions", false, q))
+        };
+        let later = format!(
+            "{}{part}",
+            table("Deere & Company Fourth Quarter Full Year")
+        );
+        assert_eq!(ni(&later).unwrap_err(), CURRENT_COLUMN);
+        assert_eq!(gaap(&later, "$3.89").unwrap().value, 3.89);
+        // (Alone and first, it reads as a company's: nothing says it is not.)
+        assert_eq!(ni(part).unwrap().value, 231e6);
     }
 
     /// The stub rule keeps refusing what the "$ nor per share" check is
