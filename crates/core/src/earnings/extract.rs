@@ -78,6 +78,19 @@ fn whole_match(quote: &str, amount: &str) -> Option<usize> {
     })
 }
 
+/// A per-share amount is written to the cent, two decimals ("$3.89",
+/// "(0.50)", "41.19"), as every release prints earnings per share. A whole
+/// number or one decimal in a per-share quote is something else: CRM's
+/// share count in "Diluted net income per share $2.47 ... Shares used in
+/// computing diluted net income per share 823 952 838 962", MCD's "Weighted
+/// average shares outstanding-diluted 708.3", the day in DIS's "$1.00 per
+/// share on January 22, 2027", a footnote marker or a page number.
+fn cents(amount: &str) -> bool {
+    amount
+        .split_once('.')
+        .is_some_and(|(_, d)| d.chars().take_while(char::is_ascii_digit).count() == 2)
+}
+
 /// "loss" just before the amount ("net loss of $25 million", "loss per
 /// share $(0.25)"), ignoring "(loss)" in a row label like "Net income (loss)".
 fn loss_before(quote: &str, at: usize) -> bool {
@@ -670,6 +683,9 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
                             .into(),
                     );
                 }
+            }
+            if !cents(&amount) {
+                return Err("a per-share amount is written to the cent (\"$3.89\")".into());
             }
             // Next to another per-share figure with no words between
             // ("Diluted EPS $7.08 $6.45 ..."), the amount is one column of a
@@ -6071,5 +6087,41 @@ mod tests {
                 "{heading}"
             );
         }
+    }
+
+    #[test]
+    fn a_per_share_amount_is_written_to_the_cent() {
+        // Lines of real exhibits (CRM, MCD, DIS, UBER) whose numbers are no
+        // earnings per share: a share count, a day of the month, a footnote.
+        let t = "(In millions, except per share data)\n\
+                 Diluted net income per share $2.47 $2.19 $9.15 $5.73\n\
+                 Shares used in computing diluted net income per share 823 952 838 962\n\
+                 EARNINGS PER SHARE-DILUTED $3.51 $3.18 $0.33 10%\n\
+                 Weighted average shares outstanding-diluted 708.3 715.9 (7.6) (1) %\n\
+                 payable in two installments of $1.00 per share on January 22, 2027\n\
+                 (2) Per share amounts are calculated using unrounded numbers and therefore may not recalculate. 12";
+        for (amount, quote) in [
+            ("823", "Shares used in computing diluted net income per share 823 952 838 962"),
+            ("823", "Diluted net income per share $2.47 $2.19 $9.15 $5.73 Shares used in computing diluted net income per share 823 952 838 962"),
+            ("708.3", "EARNINGS PER SHARE-DILUTED $3.51 $3.18 $0.33 10% Weighted average shares outstanding-diluted 708.3 715.9 (7.6) (1) %"),
+            ("22", "payable in two installments of $1.00 per share on January 22, 2027"),
+            ("12", "(2) Per share amounts are calculated using unrounded numbers and therefore may not recalculate. 12"),
+        ] {
+            for m in [Metric::EpsGaap, Metric::EpsNonGaap] {
+                let e = verify_figure(t, m, &raw(amount, "units", false, quote));
+                assert!(e.unwrap_err().contains("to the cent"), "{amount}: {quote}");
+            }
+        }
+        let f = verify_figure(
+            t,
+            Metric::EpsGaap,
+            &raw(
+                "$2.47",
+                "units",
+                false,
+                "Diluted net income per share $2.47 $2.19 $9.15 $5.73",
+            ),
+        );
+        assert_eq!(f.unwrap().value, 2.47);
     }
 }
