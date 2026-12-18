@@ -500,6 +500,20 @@ fn names_metric(
     ))
 }
 
+/// The figure is basic earnings per share: the last of "basic" and
+/// "diluted" before the amount, in its sentence, is "basic" ("Basic
+/// earnings per share $3.73 $3.63", "Earnings per share: Basic $3.43
+/// $2.39", "basic EPS was $1.01"). "Basic and diluted $1.99" (DUK's) is
+/// diluted. ("$1.01 per basic share" names no EPS: `names_metric`.)
+fn basic_at(label: &str) -> bool {
+    static WORD: OnceLock<Regex> = OnceLock::new();
+    let word = WORD
+        .get_or_init(|| Regex::new(r"(?i-u)\b(basic|diluted)\b").expect("valid built-in regex"));
+    word.find_iter(label)
+        .last()
+        .is_some_and(|w| w.as_str().eq_ignore_ascii_case("basic"))
+}
+
 /// The amount's own sentence in a quote, as cuts into the text before the
 /// amount (`label`, from the returned start) and after it (up to the
 /// returned end): a sentence ends at ".", "!" or "?" before a capital
@@ -755,6 +769,9 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
                 return Err(format!(
                     "the quote names {w:?}: a per-share figure that is not earnings"
                 ));
+            }
+            if basic_at(&label[from..]) {
+                return Err("basic earnings per share is not diluted".into());
             }
             // Next to another per-share figure with no words between
             // ("Diluted EPS $7.08 $6.45 ..."), the amount is one column of a
@@ -6221,5 +6238,27 @@ mod tests {
         let tjx = "The TJX Companies, Inc. (NYSE: TJX), the leading off-price apparel and home fashions retailer in the U.S. and worldwide, today announced sales and operating results for the third quarter ended October 31, 2026. Third quarter Fiscal 2027 diluted earnings per share were $1.39, up 9% versus $1.28 in the third quarter of Fiscal 2026.";
         let f = verify_figure(tjx, Metric::EpsGaap, &raw("$1.39", "units", false, tjx));
         assert_eq!(f.unwrap().value, 1.39);
+    }
+
+    #[test]
+    fn basic_eps_is_not_diluted() {
+        // Rows of real exhibits (HD, AMGN, CRWD) and a prose form.
+        let lines = [
+            ("$3.73", "Basic earnings per share $3.73 $3.63 2.8 $11.84 $11.68 1.4"),
+            ("$7.14", "Earnings per share: Basic $7.14 $5.98 $14.92 $11.86"),
+            ("$0.02", "Net income (loss) per share attributable to CrowdStrike common stockholders: Basic $0.02 $(0.03) $0.06 $(0.20)"),
+            ("$1.01", "Diluted EPS was $1.00 and basic EPS was $1.01 for the quarter."),
+        ];
+        let t = lines.map(|(_, q)| q).join("\n");
+        for (amount, quote) in lines {
+            for m in [Metric::EpsGaap, Metric::EpsNonGaap] {
+                let e = verify_figure(&t, m, &raw(amount, "units", false, quote));
+                assert!(e.unwrap_err().contains("basic"), "{quote}");
+            }
+        }
+        // DUK's "Basic and Diluted" row is diluted.
+        let duk = "Basic and Diluted $1.99 $1.81 $5.32 $4.81";
+        let f = verify_figure(duk, Metric::EpsGaap, &raw("$1.99", "units", false, duk));
+        assert_eq!(f.unwrap().value, 1.99);
     }
 }
