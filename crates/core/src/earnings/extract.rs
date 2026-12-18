@@ -593,6 +593,14 @@ fn other_basis(before: &str) -> Option<String> {
         .map(|w| w.as_str().to_ascii_lowercase())
 }
 
+/// Words that name a non-GAAP figure: `non_gaap_wording`, "Adj.", core.
+fn non_gaap_named(s: &str) -> bool {
+    static R: OnceLock<Regex> = OnceLock::new();
+    non_gaap_wording(s)
+        || R.get_or_init(|| Regex::new(r"(?i-u)\badj\.|\bcore\b").expect("valid built-in regex"))
+            .is_match(s)
+}
+
 /// A table title naming a basis other than GAAP's, for a GAAP EPS row:
 /// non-GAAP wording (NVDA's second summary table under "Non-GAAP", AMD's
 /// "Non-GAAP(*) Quarterly Financial Results"), another basis
@@ -953,6 +961,28 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
                     return Err(format!(
                         "the sentence names {w:?}: another basis than GAAP diluted EPS"
                     ));
+                }
+            }
+            // A non-GAAP figure says so: in the words before it in its
+            // sentence ("Adjusted EPS $2.65"), right after it up to the next
+            // figure or ";" (ADBE's "$6.38 on a non-GAAP basis"), in its
+            // row's group or in its table's title. MDT's "GAAP diluted EPS
+            // of $2.20; non-GAAP diluted EPS of $1.34" gives $2.20 none; a
+            // plain row ("Fully diluted EPS $3.89 ...") none either.
+            if metric == Metric::EpsNonGaap {
+                let tail = &after[..to];
+                let tail = &tail[..tail.find(['$', ';']).unwrap_or(tail.len())];
+                let says = non_gaap_named(&before[from..])
+                    || non_gaap_named(tail)
+                    || group.is_some_and(non_gaap_named)
+                    || table
+                        .as_ref()
+                        .is_some_and(|t| t.title().1.into_iter().any(non_gaap_named));
+                if !says {
+                    return Err(
+                        "a non-GAAP figure's quote, group or table title names no non-GAAP basis"
+                            .into(),
+                    );
                 }
             }
             // Next to another per-share figure with no words between
@@ -1405,6 +1435,54 @@ impl<'a> Table<'a> {
         Some((columns.len() == h.years.len()).then_some(columns))
     }
 
+    /// The table's head (the nearest period line above the quote: a year
+    /// header or period labels, else its scale heading) and its title: up
+    /// to six label lines right above the head, nearest first, up to a row
+    /// of figures or a footnote under the table before; a description or
+    /// other sentence in between is skipped.
+    fn title(&self) -> (usize, Vec<&'a str>) {
+        static LENGTH: OnceLock<Regex> = OnceLock::new();
+        let length = LENGTH.get_or_init(|| {
+            Regex::new(r"(?i)\b(?:months|weeks|quarters?|years?|q[1-4]|ytd|year-to-date)\b")
+                .expect("valid built-in regex")
+        });
+        let l = self.lines;
+        let (top, at) = (l.line_of(self.heading_at), l.line_of(self.quote_at));
+        let line = |i: usize| l.line(i, self.quote_at);
+        // A lone "September 30, 2025" heads a block within the table.
+        let period_line = |s: &str| {
+            header_years(s, false).is_some()
+                || (label_only(s) && period_words_only(s) && length.is_match(&strip_parens(s)))
+        };
+        let head_above = |below: usize| {
+            (top..below)
+                .rev()
+                .find(|&i| i == top || period_line(line(i)))
+                .unwrap_or(top)
+        };
+        // A period label right under a row ("Nine Months Ended" in CVS's
+        // segment reconciliation) starts a block of the table above.
+        let mut head = head_above(at);
+        for _ in 0..4 {
+            let block = head > top
+                && header_years(line(head), false).is_none()
+                && line(head - 1).len() <= PROSE_CHARS
+                && !label_only(line(head - 1));
+            if !block {
+                break;
+            }
+            head = head_above(head);
+        }
+        let above = (0..head)
+            .rev()
+            .take(6)
+            .map(line)
+            .filter(|s| s.len() <= PROSE_CHARS && !sentence(s))
+            .take_while(|s| label_only(s) && !footnote(s))
+            .collect();
+        (head, above)
+    }
+
     /// Why the quote's table or row group is about a part of the company,
     /// if it is. The table's head is the nearest period line above the
     /// quote (a year header or period labels), else its scale heading. Its
@@ -1423,51 +1501,14 @@ impl<'a> Table<'a> {
     /// "As Reported"), a title line above the head may not name another
     /// basis either (`other_basis_title`).
     fn part_of_company(&self, m: Metric, whole: bool, gaap_title: bool) -> Option<String> {
-        static LENGTH: OnceLock<Regex> = OnceLock::new();
-        let length = LENGTH.get_or_init(|| {
-            Regex::new(r"(?i)\b(?:months|weeks|quarters?|years?|q[1-4]|ytd|year-to-date)\b")
-                .expect("valid built-in regex")
-        });
         let l = self.lines;
-        let (top, at) = (l.line_of(self.heading_at), l.line_of(self.quote_at));
+        let at = l.line_of(self.quote_at);
         if !whole && l.starts[at] != self.quote_at {
             return None;
         }
         let line = |i: usize| l.line(i, self.quote_at);
         if whole {
-            // A lone "September 30, 2025" heads a block within the table.
-            let period_line = |s: &str| {
-                header_years(s, false).is_some()
-                    || (label_only(s) && period_words_only(s) && length.is_match(&strip_parens(s)))
-            };
-            let head_above = |below: usize| {
-                (top..below)
-                    .rev()
-                    .find(|&i| i == top || period_line(line(i)))
-                    .unwrap_or(top)
-            };
-            // A period label right under a row ("Nine Months Ended" in CVS's
-            // segment reconciliation) starts a block of the table above.
-            let mut head = head_above(at);
-            for _ in 0..4 {
-                let block = head > top
-                    && header_years(line(head), false).is_none()
-                    && line(head - 1).len() <= PROSE_CHARS
-                    && !label_only(line(head - 1));
-                if !block {
-                    break;
-                }
-                head = head_above(head);
-            }
-            // Up to a row of figures or a footnote under the table before;
-            // a description or other sentence in between is skipped.
-            let above: Vec<&str> = (0..head)
-                .rev()
-                .take(6)
-                .map(line)
-                .filter(|s| s.len() <= PROSE_CHARS && !sentence(s))
-                .take_while(|s| label_only(s) && !footnote(s))
-                .collect();
+            let (head, above) = self.title();
             let title = above
                 .iter()
                 .copied()
@@ -6670,5 +6711,33 @@ mod tests {
         let q = "Diluted EPS $3.10 $2.90 $12.00 $10.00";
         let f = verify_figure(t, Metric::EpsGaap, &raw("$3.10", "units", false, q));
         assert_eq!(f.unwrap().value, 3.10);
+    }
+
+    #[test]
+    fn a_non_gaap_figure_says_so() {
+        // Deere's plain GAAP row, MDT's GAAP half, ADBE's two bases.
+        let t = "(In millions, except per share amounts)\n2026 2025\nFully diluted EPS $3.89 $3.93\n\
+                 •GAAP diluted EPS of $2.20; non-GAAP diluted EPS of $1.34, ahead of guidance midpoint by 1 cent\n\
+                 Diluted earnings per share was $4.80 on a GAAP basis and $6.38 on a non-GAAP basis.\n\
+                 Non-GAAP earnings per share:\nDiluted $2.10 $1.95 $8.40 $7.80";
+        let adbe =
+            "Diluted earnings per share was $4.80 on a GAAP basis and $6.38 on a non-GAAP basis.";
+        let mdt = "GAAP diluted EPS of $2.20; non-GAAP diluted EPS of $1.34, ahead of guidance midpoint by 1 cent";
+        for (amount, quote) in [
+            ("$3.89", "Fully diluted EPS $3.89 $3.93"),
+            ("$2.20", mdt),
+            ("$4.80", adbe),
+        ] {
+            let e = verify_figure(t, Metric::EpsNonGaap, &raw(amount, "units", false, quote));
+            assert!(e.unwrap_err().contains("non-GAAP basis"), "{amount}");
+        }
+        for (amount, quote) in [
+            ("$1.34", mdt),
+            ("$6.38", adbe),
+            ("$2.10", "Diluted $2.10 $1.95 $8.40 $7.80"),
+        ] {
+            let f = verify_figure(t, Metric::EpsNonGaap, &raw(amount, "units", false, quote));
+            assert!(f.is_ok(), "{amount}: {f:?}");
+        }
     }
 }
