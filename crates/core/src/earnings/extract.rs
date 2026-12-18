@@ -562,45 +562,121 @@ fn sentence_bounds(label: &str, after: &str) -> (usize, usize) {
 }
 
 /// A basis other than GAAP that the words before a per-share figure, in
-/// its sentence, give it. Anywhere in them: non-GAAP wording
-/// (`non_gaap_wording`), "Adj.", pro forma, funds from operations; so a
-/// quote cut after its sentence's "Adjusted" ("or $2.06 per diluted
-/// share." of AIG's "Adjusted after-tax income was $1.1 billion, or $2.06
-/// per diluted share.") is still adjusted. In the words qualifying the
-/// figure (`metric_phrase`: "Core EPS of", "Diluted earnings from
-/// continuing operations"): core, operating, cash, comparable, underlying,
-/// organic, normalized, recurring, distributable, continuing or
-/// discontinued operations, noncontrolling interests; such words elsewhere
-/// in the sentence ("operating income was $3.9 billion, net income was
-/// $3.5 billion and diluted earnings per share was $2.09") qualify
-/// something else.
+/// its sentence, give it: a non-GAAP basis (`non_gaap_basis`), pro forma
+/// or funds from operations anywhere in them, or a part of the GAAP
+/// figures (`scope_named`). Anywhere: so a quote cut after its sentence's
+/// "Adjusted" ("or $2.06 per diluted share." of AIG's "Adjusted after-tax
+/// income was $1.1 billion, or $2.06 per diluted share.") is still
+/// adjusted. A qualifier only in the words qualifying the figure
+/// (`metric_phrase`: "Core EPS of", "Diluted earnings from continuing
+/// operations"); elsewhere in the sentence ("operating income was $3.9
+/// billion, net income was $3.5 billion and diluted earnings per share was
+/// $2.09") it qualifies something else.
 fn other_basis(before: &str) -> Option<String> {
     static ANYWHERE: OnceLock<Regex> = OnceLock::new();
-    static QUALIFIER: OnceLock<Regex> = OnceLock::new();
     let anywhere = ANYWHERE.get_or_init(|| {
-        Regex::new(r"(?i-u)\badj\.|\b(?:pro[\s-]?forma|ffo|affo|funds\s+from\s+operations)\b")
+        Regex::new(r"(?i-u)\b(?:pro[\s-]?forma|ffo|affo|funds\s+from\s+operations)\b")
             .expect("valid built-in regex")
     });
+    non_gaap_basis(before)
+        .or_else(|| {
+            anywhere
+                .find(before)
+                .map(|w| w.as_str().to_ascii_lowercase())
+        })
+        .or_else(|| scope_named(before))
+}
+
+/// Words a non-GAAP basis is named by, anywhere: "Adj.", "before special
+/// items" ("EPS before special items was $1.10").
+fn basis_anywhere() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        Regex::new(r"(?i-u)\badj\.|\bbefore\s+(?:special|certain|notable|significant|one-time|unusual)\s+items\b")
+            .expect("valid built-in regex")
+    })
+}
+
+/// The non-GAAP basis the words before a per-share figure, in its
+/// sentence, name, if any: non-GAAP wording (`non_gaap_wording`) or
+/// `basis_anywhere` anywhere in them; in the words qualifying the figure
+/// (`metric_phrase`) core, operating, cash, comparable, underlying,
+/// organic, normalized, recurring, distributable or ongoing ("Comparable
+/// EPS of $0.80", "Operating earnings per share were $2.45", "Ongoing
+/// earnings per share were $1.10"). The same words that refuse a GAAP EPS
+/// figure (`other_basis`) name a non-GAAP one.
+fn non_gaap_basis(before: &str) -> Option<String> {
+    static QUALIFIER: OnceLock<Regex> = OnceLock::new();
     let qualifier = QUALIFIER.get_or_init(|| {
-        Regex::new(r"(?i-u)\b(?:core|operating|cash|comparable|underlying|organic|normali[sz]ed|recurring|distributable|continuing\s+operations|discontinued|non-?\s?controlling)\b")
+        Regex::new(r"(?i-u)\b(?:core|operating|cash|comparable|underlying|organic|normali[sz]ed|recurring|distributable|ongoing)\b")
             .expect("valid built-in regex")
     });
     if non_gaap_wording(before) {
         return Some("non-GAAP wording".into());
     }
-    anywhere
+    basis_anywhere()
         .find(before)
         .or_else(|| qualifier.find(metric_phrase(Metric::EpsGaap, before)))
         .map(|w| w.as_str().to_ascii_lowercase())
 }
 
-/// Words that name a non-GAAP figure: `non_gaap_wording`, "Adj.", core.
+/// A part of the company's GAAP figures that the words qualifying a
+/// per-share figure (`metric_phrase`) name: continuing or discontinued
+/// operations, noncontrolling interests. AMD's "Diluted earnings from
+/// continuing operations $1.46 $1.39 ..." is neither its GAAP diluted EPS
+/// nor a non-GAAP one.
+fn scope_named(before: &str) -> Option<String> {
+    static SCOPE: OnceLock<Regex> = OnceLock::new();
+    SCOPE
+        .get_or_init(|| {
+            Regex::new(r"(?i-u)\b(?:continuing\s+operations|discontinued|non-?\s?controlling)\b")
+                .expect("valid built-in regex")
+        })
+        .find(metric_phrase(Metric::EpsGaap, before))
+        .map(|w| w.as_str().to_ascii_lowercase())
+}
+
+/// A group or title line that names a non-GAAP figure: `non_gaap_wording`,
+/// `basis_anywhere`, core, comparable, underlying, normalized, ongoing,
+/// recurring, distributable, operating or cash earnings ("Comparable
+/// Results", "Operating earnings per share:"); not "Operating Results" or
+/// "Cash Flows", titles of GAAP statements.
 fn non_gaap_named(s: &str) -> bool {
     static R: OnceLock<Regex> = OnceLock::new();
     non_gaap_wording(s)
-        || R.get_or_init(|| Regex::new(r"(?i-u)\badj\.|\bcore\b").expect("valid built-in regex"))
-            .is_match(s)
+        || basis_anywhere().is_match(s)
+        || R.get_or_init(|| {
+            Regex::new(r"(?i-u)\b(?:core|comparable|underlying|normali[sz]ed|ongoing|recurring|distributable|(?:operating|cash)\s+(?:earnings|eps))\b")
+                .expect("valid built-in regex")
+        })
+        .is_match(s)
 }
+
+/// The title of a table that has no scale heading (AMD's "Non-GAAP(*)
+/// Quarterly Financial Results" over "Q3'26 Q3'25 Y/Y ..." and its rows):
+/// the run of label lines nearest above the quote's line, past the rows of
+/// figures in between, up to `TITLE_REACH` lines up; none when prose comes
+/// first.
+fn title_above(lines: &Lines, quote_at: usize) -> Vec<&str> {
+    let at = lines.line_of(quote_at);
+    let mut title = Vec::new();
+    for i in (at.saturating_sub(TITLE_REACH)..at).rev() {
+        let s = lines.line(i, quote_at);
+        if s.len() > PROSE_CHARS || sentence(s) || footnote(s) {
+            break;
+        }
+        if label_only(s) {
+            title.push(s);
+        } else if !title.is_empty() {
+            break;
+        }
+    }
+    title
+}
+
+/// How far up `title_above` reads: AMD's title is nine lines above its EPS
+/// row.
+const TITLE_REACH: usize = 16;
 
 /// A table title naming a basis other than GAAP's, for a GAAP EPS row:
 /// non-GAAP wording (NVDA's second summary table under "Non-GAAP", AMD's
@@ -971,14 +1047,33 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
             // of $2.20; non-GAAP diluted EPS of $1.34" gives $2.20 none; a
             // plain row ("Fully diluted EPS $3.89 ...") none either.
             if metric == Metric::EpsNonGaap {
+                // "Adjusted earnings from continuing operations per share"
+                // (EMR's) is a non-GAAP figure of a part; a plain one is not.
+                let basis = non_gaap_basis(&before[from..]);
+                if let Some(w) = scope_named(&before[from..]).filter(|_| basis.is_none()) {
+                    return Err(format!(
+                        "the sentence names {w:?}: a part of the GAAP figures, not a non-GAAP basis"
+                    ));
+                }
                 let tail = &after[..to];
                 let tail = &tail[..tail.find(['$', ';']).unwrap_or(tail.len())];
-                let says = non_gaap_named(&before[from..])
-                    || non_gaap_named(tail)
+                let title = |t: &Table| t.title().1.into_iter().any(non_gaap_named);
+                let says = basis.is_some()
+                    || non_gaap_wording(tail)
+                    || basis_anywhere().is_match(tail)
                     || group.is_some_and(non_gaap_named)
-                    || table
-                        .as_ref()
-                        .is_some_and(|t| t.title().1.into_iter().any(non_gaap_named));
+                    || match &table {
+                        Some(t) => title(t),
+                        // Only for a row of figures: CSCO's highlight
+                        // "Earnings per Share: GAAP: $1.14; Non-GAAP: $1.40"
+                        // has no title.
+                        None => {
+                            after.trim_start().starts_with(['$', '('])
+                                && lines.as_ref().zip(quote_at).is_some_and(|(l, q)| {
+                                    title_above(l, q).into_iter().any(non_gaap_named)
+                                })
+                        }
+                    };
                 if !says {
                     return Err(
                         "a non-GAAP figure's quote, group or table title names no non-GAAP basis"
@@ -6744,6 +6839,53 @@ mod tests {
         ] {
             let f = verify_figure(t, Metric::EpsNonGaap, &raw(amount, "units", false, quote));
             assert!(f.is_ok(), "{amount}: {f:?}");
+        }
+    }
+
+    #[test]
+    fn a_basis_word_names_non_gaap_eps_and_a_scope_word_neither() {
+        // The words that make a figure not GAAP's name a non-GAAP one.
+        let lines = [
+            ("$0.80", "Comparable EPS of $0.80 grew 6%."),
+            ("$2.45", "Operating EPS was $2.45."),
+            ("$2.45", "Operating earnings per share were $2.45, up 9%."),
+            ("$1.10", "Ongoing earnings per share were $1.10."),
+            ("$1.10", "Underlying EPS was $1.10."),
+            ("$1.10", "EPS before special items was $1.10."),
+        ];
+        let t = lines.map(|(_, q)| q).join("\n");
+        for (amount, quote) in lines {
+            let f = verify_figure(&t, Metric::EpsNonGaap, &raw(amount, "units", false, quote));
+            assert!(f.is_ok(), "{quote}: {f:?}");
+            let e = verify_figure(&t, Metric::EpsGaap, &raw(amount, "units", false, quote));
+            assert!(e.unwrap_err().contains("another basis"), "{quote}");
+        }
+        // A plain row under a "Comparable Results" title, and AMD's under
+        // "Non-GAAP(*) Quarterly Financial Results", a table with no scale
+        // heading.
+        let t = "Comparable Results\n(In millions, except per share amounts)\n2026 2025\nDiluted EPS $0.80 $0.75";
+        let q = "Diluted EPS $0.80 $0.75";
+        let f = verify_figure(t, Metric::EpsNonGaap, &raw("$0.80", "units", false, q));
+        assert_eq!(f.unwrap().value, 0.80);
+        let amd = "GAAP Quarterly Financial Results\nQ3'26 Q3'25 Y/Y Q2'26 Q/Q\n\
+                   Revenue ($M) $13,377 $9,246 Up 45% $11,536 Up 16%\n\
+                   Diluted earnings per share $1.46 $0.75 Up 95% $1.38 Up 6%\n\
+                   Non-GAAP(*) Quarterly Financial Results\nQ3'26 Q3'25 Y/Y Q2'26 Q/Q\n\
+                   Revenue ($M) $13,377 $9,246 Up 45% $11,536 Up 16%\n\
+                   Net income ($M) $3,471 $1,965 Up 77% $2,760 Up 26%\n\
+                   Diluted earnings per share $2.09 $1.20 Up 74% $1.66 Up 26%\n\
+                   Diluted earnings from continuing operations $1.46 $1.39 $0.71 $3.69 $1.62";
+        let q = "Diluted earnings per share $2.09 $1.20 Up 74% $1.66 Up 26%";
+        let f = verify_figure(amd, Metric::EpsNonGaap, &raw("$2.09", "units", false, q));
+        assert_eq!(f.unwrap().value, 2.09);
+        let q = "Diluted earnings per share $1.46 $0.75 Up 95% $1.38 Up 6%";
+        let e = verify_figure(amd, Metric::EpsNonGaap, &raw("$1.46", "units", false, q));
+        assert!(e.unwrap_err().contains("non-GAAP basis"));
+        // Continuing operations is a part of the GAAP figures: neither.
+        let q = "Diluted earnings from continuing operations $1.46 $1.39 $0.71 $3.69 $1.62";
+        for m in [Metric::EpsGaap, Metric::EpsNonGaap] {
+            let e = verify_figure(amd, m, &raw("$1.46", "units", false, q));
+            assert!(e.unwrap_err().contains("continuing operations"), "{m:?}");
         }
     }
 
