@@ -1031,6 +1031,11 @@ impl<'a> Table<'a> {
     /// For a header whose own lines name no period length (`quarter_first`
     /// is `None`); the line is looked for where `period_lengths` looks.
     ///
+    /// Every line between the years and the quote must be a row of figures
+    /// (two cells or more): a heading of a block within the table, which a
+    /// footnote marker keeps from being a stop line ("Financial Services
+    /// (1)", "Adjusted (1)"), ends what the title orders.
+    ///
     /// Only in the release's first table: its summary of the company's
     /// results. A title cannot tell a company from a part of one ("Financial
     /// Services Fourth Quarter Full Year"), and the tables of parts come
@@ -1059,7 +1064,12 @@ impl<'a> Table<'a> {
             && unit.find_iter(&labels).count() == blocks
             && lengths[0]
             && !lengths[1..].contains(&true);
+        let rows_only = (i + 1..l.line_of(self.quote_at)).all(|a| {
+            let line = l.line(a, self.quote_at);
+            line.is_empty() || row_cells(line).len() >= 2
+        });
         quarter_first
+            && rows_only
             && scale_heading(&l.doc[..self.heading_at], &l.starts).is_none()
             && (0..j).all(|a| {
                 let line = l.line(a, self.quote_at);
@@ -1520,11 +1530,13 @@ fn basis_word() -> &'static Regex {
 
 /// The words a title line's period labels are made of (`titled_labels`):
 /// fewer than a label line's `PERIOD_WORDS`, so a month, "Inc", "Change" or
-/// "FY" at the end of a title is the title's.
+/// "FY" at the end of a title is the title's. No "quarters": "Three
+/// Quarters Ended" is nine months, which `period_length` would count as
+/// the quarter.
 const TITLE_LABEL_WORDS: &[&str] = &[
-    "first", "second", "third", "fourth", "quarter", "quarters", "year", "years", "full", "fiscal",
-    "three", "six", "nine", "twelve", "thirteen", "month", "months", "week", "weeks", "ended",
-    "ending", "for", "the", "ytd",
+    "first", "second", "third", "fourth", "quarter", "year", "years", "full", "fiscal", "three",
+    "six", "nine", "twelve", "thirteen", "month", "months", "week", "weeks", "ended", "ending",
+    "for", "the", "ytd",
 ];
 
 /// The period labels that end a line which starts with a table's title:
@@ -4954,6 +4966,9 @@ mod tests {
             "Acme Fourth Quarter Fiscal Year Twelve Weeks",
             "Acme Quarter Full Year Twelve Weeks Ended",
             "Acme Third Quarter Nine Months Twelve Weeks",
+            // Nine months, written as quarters.
+            "Acme Three Quarters Ended Twelve Months Ended",
+            "Acme Quarters Full Year",
             // Another basis, measure, period or part, by any word of the
             // line, with a filer's non-breaking hyphen too.
             "Acme Pro\u{2011}Forma Fourth Quarter Full Year",
@@ -5067,6 +5082,17 @@ mod tests {
             "Acme Corporation Fourth Quarter Full Year\n$ millions 2026 2025 2026 2025\nNet income $1,051 $1,065 $4,860 $5,027\n{part}"
         );
         assert_eq!(ni(&unscaled).unwrap_err(), CURRENT_COLUMN);
+
+        // A block within the first table, under a heading that a footnote
+        // marker keeps from being a stop line: not what the title orders.
+        for block in ["Financial Services (1)", "Adjusted (1)"] {
+            let within = format!(
+                "{}{block}\nNet income $231 $293 $901 $889\n",
+                table("Deere & Company Fourth Quarter Full Year")
+            );
+            assert_eq!(ni(&within).unwrap_err(), CURRENT_COLUMN, "{block}");
+            assert_eq!(gaap(&within, "$3.89").unwrap().value, 3.89);
+        }
 
         // Years that carry dates name no period length either, so the title
         // orders them too: the latest year's place in the first block.
