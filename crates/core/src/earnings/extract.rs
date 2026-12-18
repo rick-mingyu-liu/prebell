@@ -756,23 +756,29 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
                     .ok_or("per-share quote names neither $ nor per share")?;
                 bare = true;
                 stub_loss = loss_before(stub, stub.len());
-                // Under a loss stub, a row that signs some of its figures
-                // ("Diluted 0.50 (0.40) ...") marks its losses itself: its
-                // bare figure is no loss by the stub, nor surely a profit.
-                let signed = |t: &str| {
-                    t.trim_start_matches('$').starts_with(['(', '-'])
-                        && t.contains(|c: char| c.is_ascii_digit())
-                };
-                if stub_loss
-                    && !signed(&quote[at..])
-                    && !quote[..at].ends_with(['(', '-'])
-                    && quote.split_whitespace().any(signed)
-                {
-                    return Err(
-                        "under a loss heading, a bare figure in a row of signed figures has no sign"
-                            .into(),
-                    );
-                }
+            } else if let Some(g) = group {
+                // A "$" row under a loss heading ("Net loss per share:" over
+                // "Basic and diluted $0.50 $0.40") is a loss, as the bare
+                // row under a loss stub is.
+                stub_loss = has_word(&g.to_ascii_lowercase().replace("(loss)", ""), "loss");
+            }
+            // Under a loss stub or group, a row that signs some of its
+            // figures ("Diluted 0.50 (0.40) ...") marks its losses itself:
+            // its unsigned figure is no loss by the heading, nor surely a
+            // profit.
+            let signed = |t: &str| {
+                t.trim_start_matches('$').starts_with(['(', '-'])
+                    && t.contains(|c: char| c.is_ascii_digit())
+            };
+            if stub_loss
+                && !signed(&quote[at..])
+                && !quote[..at].trim_end_matches('$').ends_with(['(', '-'])
+                && quote.split_whitespace().any(signed)
+            {
+                return Err(
+                    "under a loss heading, a bare figure in a row of signed figures has no sign"
+                        .into(),
+                );
             }
             if !cents(&amount) {
                 return Err("a per-share amount is written to the cent (\"$3.89\")".into());
@@ -829,13 +835,13 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
     };
 
     let after = &quote[at + amount.len()..];
-    let parenthesised = (amount.starts_with('(')
-        || amount.starts_with("$(")
-        || quote[..at].ends_with('(')
-        || quote[..at].ends_with("$("))
-        && (amount.ends_with(')') || after.starts_with(')'));
-    let minus =
-        n.signed && n.value < 0.0 || quote[..at].ends_with('-') || quote[..at].ends_with('−');
+    // A sign before the "$" counts as one after it: "($2.89)", "-$3.89",
+    // "Diluted -$3.89 ..." quoted with the amount "3.89".
+    let lead = quote[..at].trim_end_matches('$');
+    let parenthesised =
+        (amount.starts_with('(') || amount.starts_with("$(") || lead.ends_with('('))
+            && (amount.ends_with(')') || after.starts_with(')'));
+    let minus = n.signed && n.value < 0.0 || lead.ends_with('-') || lead.ends_with('−');
     let loss = loss_before(&quote, at) || stub_loss;
     if loss && !raw.negative && !parenthesised && !minus {
         return Err("the quote calls this a loss but the figure is not negative".into());
@@ -6317,5 +6323,36 @@ mod tests {
             &raw("1,000", "millions", false, "Net income 1,000 900"),
         );
         assert_eq!(f.unwrap().value, 1_000e6);
+    }
+
+    #[test]
+    fn a_sign_before_the_dollar_and_a_loss_heading_count() {
+        // A minus or parenthesis before "$" (QCOM's "($2.89)") signs the
+        // amount quoted without its "$".
+        let t = "(In millions, except per share data)\nDiluted -$3.89 $1.00 $2.10 $4.00\nDiluted EPS ($2.89) $0.44 $5.45 $3.00";
+        for (amount, quote) in [
+            ("3.89", "Diluted -$3.89 $1.00 $2.10 $4.00"),
+            ("2.89", "Diluted EPS ($2.89) $0.44 $5.45 $3.00"),
+        ] {
+            let e = verify_figure(t, Metric::EpsGaap, &raw(amount, "units", false, quote));
+            assert!(e.is_ok_and(|f| f.value < 0.0), "{quote}");
+            let f = verify_figure(t, Metric::EpsGaap, &raw(amount, "units", true, quote));
+            assert!(f.unwrap().value < 0.0, "{quote}");
+        }
+        // "Earnings per share - $3.89": a dash and a space are a separator.
+        let t = "Earnings per share - $3.89";
+        let f = verify_figure(t, Metric::EpsGaap, &raw("3.89", "units", false, t));
+        assert_eq!(f.unwrap().value, 3.89);
+        // A "$" row under a loss heading is a loss; in a row that signs some
+        // of its figures, an unsigned one has no sign.
+        let t = "(In millions, except per share data)\nRevenue $100 $90\nNet loss per share:\nBasic and diluted $0.50 $0.40\nRevenue $100 $90\nNet loss per share:\nBasic and diluted $0.50 $(0.40)";
+        let row = "Basic and diluted $0.50 $0.40";
+        let e = verify_figure(t, Metric::EpsGaap, &raw("$0.50", "units", false, row));
+        assert!(e.unwrap_err().contains("loss"));
+        let f = verify_figure(t, Metric::EpsGaap, &raw("$0.50", "units", true, row));
+        assert_eq!(f.unwrap().value, -0.5);
+        let row = "Basic and diluted $0.50 $(0.40)";
+        let e = verify_figure(t, Metric::EpsGaap, &raw("$0.50", "units", true, row));
+        assert!(e.unwrap_err().contains("no sign"));
     }
 }
