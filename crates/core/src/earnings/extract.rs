@@ -560,6 +560,39 @@ fn sentence_bounds(label: &str, after: &str) -> (usize, usize) {
     (from, to)
 }
 
+/// A basis other than GAAP that the words before a per-share figure, in
+/// its sentence, give it. Anywhere in them: non-GAAP wording
+/// (`non_gaap_wording`), "Adj.", pro forma, funds from operations; so a
+/// quote cut after its sentence's "Adjusted" ("or $2.06 per diluted
+/// share." of AIG's "Adjusted after-tax income was $1.1 billion, or $2.06
+/// per diluted share.") is still adjusted. In the words qualifying the
+/// figure (`metric_phrase`: "Core EPS of", "Diluted earnings from
+/// continuing operations"): core, operating, cash, comparable, underlying,
+/// organic, normalized, recurring, distributable, continuing or
+/// discontinued operations, noncontrolling interests; such words elsewhere
+/// in the sentence ("operating income was $3.9 billion, net income was
+/// $3.5 billion and diluted earnings per share was $2.09") qualify
+/// something else.
+fn other_basis(before: &str) -> Option<String> {
+    static ANYWHERE: OnceLock<Regex> = OnceLock::new();
+    static QUALIFIER: OnceLock<Regex> = OnceLock::new();
+    let anywhere = ANYWHERE.get_or_init(|| {
+        Regex::new(r"(?i-u)\badj\.|\b(?:pro[\s-]?forma|ffo|affo|funds\s+from\s+operations)\b")
+            .expect("valid built-in regex")
+    });
+    let qualifier = QUALIFIER.get_or_init(|| {
+        Regex::new(r"(?i-u)\b(?:core|operating|cash|comparable|underlying|organic|normali[sz]ed|recurring|distributable|continuing\s+operations|discontinued|non-?\s?controlling)\b")
+            .expect("valid built-in regex")
+    });
+    if non_gaap_wording(before) {
+        return Some("non-GAAP wording".into());
+    }
+    anywhere
+        .find(before)
+        .or_else(|| qualifier.find(metric_phrase(Metric::EpsGaap, before)))
+        .map(|w| w.as_str().to_ascii_lowercase())
+}
+
 /// Why a per-share figure in prose is another period's or a forecast, if
 /// it is: the text before it in its sentence compares ("compared with
 /// third-quarter 2025 earnings of $1.7 billion, or $1.38 per share", COP;
@@ -882,6 +915,13 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
                 return Err(format!(
                     "the per-share figure {why}: not the current quarter's"
                 ));
+            }
+            if metric == Metric::EpsGaap {
+                if let Some(w) = other_basis(&before[from..]) {
+                    return Err(format!(
+                        "the sentence names {w:?}: another basis than GAAP diluted EPS"
+                    ));
+                }
             }
             // Next to another per-share figure with no words between
             // ("Diluted EPS $7.08 $6.45 ..."), the amount is one column of a
@@ -6488,5 +6528,33 @@ mod tests {
             let f = verify_figure(&t, Metric::EpsGaap, &raw(amount, "units", false, quote));
             assert!(f.is_ok(), "{amount}: {quote}: {f:?}");
         }
+    }
+
+    #[test]
+    fn gaap_eps_is_not_another_basis_in_its_sentence() {
+        // AIG's and MU's non-GAAP sentences quoted from after their
+        // "Adjusted" or "Non-GAAP"; AMD's continuing-operations row; a core
+        // EPS sentence.
+        let t = "In the third quarter, Adjusted after-tax income was $1.1 billion, or $2.06 per diluted share.\n\
+                 •Non-GAAP net income of $45.90 billion, or $39.93 per diluted share\n\
+                 Diluted earnings from continuing operations $1.46 $1.39 $0.71 $3.69 $1.62\n\
+                 Core EPS of $2.10 for the quarter, and GAAP diluted EPS of $1.90.";
+        for (amount, quote) in [
+            ("$2.06", "or $2.06 per diluted share."),
+            ("$39.93", "or $39.93 per diluted share"),
+            (
+                "$1.46",
+                "Diluted earnings from continuing operations $1.46 $1.39 $0.71 $3.69 $1.62",
+            ),
+            ("$2.10", "Core EPS of $2.10 for the quarter"),
+        ] {
+            let e = verify_figure(t, Metric::EpsGaap, &raw(amount, "units", false, quote));
+            assert!(e.unwrap_err().contains("another basis"), "{quote}");
+        }
+        // Another basis's word that qualifies another figure of the
+        // sentence is no bar (AMD's "operating income was $3.9 billion").
+        let t = "In the quarter, operating income was $3.9 billion, net income was $3.5 billion and diluted earnings per share was $2.09.";
+        let f = verify_figure(t, Metric::EpsGaap, &raw("$2.09", "units", false, t));
+        assert_eq!(f.unwrap().value, 2.09);
     }
 }
