@@ -1091,6 +1091,24 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
             if !cents(&amount) {
                 return Err("a per-share amount is written to the cent (\"$3.89\")".into());
             }
+            // The amount is on the quote's first line, or every line before
+            // it is `joinable`.
+            if let Some((l, q)) = lines.as_ref().zip(quote_at) {
+                let row = l.line_of(q + at);
+                let run_on = (l.line_of(q)..row).any(|i| {
+                    let end = l.starts.get(i + 1).map_or(l.doc.len(), |&e| e - 1);
+                    !joinable(l.doc[l.starts[i].max(q)..end.min(q + at)].trim())
+                });
+                // The amount's own line, up to it, is a row's label or one
+                // sentence's words, not a bullet or a new sentence (SO's
+                // "Notes" over "(1)Dilution is not material in any period
+                // presented. Diluted earnings per share was $1.76 ...").
+                let own = &l.doc[l.starts[row].max(q)..q + at];
+                let (from, _) = sentence_bounds(own, "");
+                if run_on || row > l.line_of(q) && from > 0 {
+                    return Err(NEXT_LINE.into());
+                }
+            }
             let after = &quote[at + amount.len()..];
             let (from, to) = sentence_bounds(label, after);
             if let Some(w) = per_share_other(&label[from..], &after[..to]) {
@@ -1100,11 +1118,6 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
             }
             if basic_at(&label[from..]) {
                 return Err("basic earnings per share is not diluted".into());
-            }
-            if let Some((l, q)) = lines.as_ref().zip(quote_at) {
-                if l.line_of(q) != l.line_of(q + at) {
-                    return Err(NEXT_LINE.into());
-                }
             }
             // The sentence the quote was cut from: a quote that starts
             // mid-sentence ("$1.38 per share." of COP's "... compared with
@@ -1245,6 +1258,32 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
         quote,
         table_scale,
     })
+}
+
+/// A line of a per-share quote before the amount's line that only labels
+/// it: a group ("Net income available to Duke Energy Corporation common
+/// stockholders" over DUK's "Basic and Diluted $1.99 ..."), a wrapped
+/// label or sentence. Not a line of figures (AMGN's "Basic $7.14 ..."
+/// over "Diluted $7.08 ..."), nor one with any digit (a date or year
+/// header: "October 30, 2026 October 31, 2025 Change"), a sentence
+/// (MET's "underwriting." over "•Adjusted earnings per share up 22% to
+/// $2.85,"), a scale heading
+/// ("(millions, except per share data)"), a bullet, or a basis of its own
+/// (CRM's "Non-GAAP diluted net income per share" over its "GAAP diluted
+/// net income per share $2.47 ..."): those are the row's table, read from
+/// the row itself.
+fn joinable(s: &str) -> bool {
+    static SCALE: OnceLock<Regex> = OnceLock::new();
+    let scale = SCALE.get_or_init(|| {
+        Regex::new(r"(?i-u)\b(?:thousands|millions|billions|except\s+per\s+share|unaudited)\b")
+            .expect("valid built-in regex")
+    });
+    label_only(s)
+        && !sentence(s)
+        && !s.contains(|c: char| c.is_ascii_digit() || "•▪■◦".contains(c))
+        && !scale.is_match(s)
+        && !non_gaap_wording(s)
+        && !names_gaap(s)
 }
 
 /// Places in the exhibit where a bare row's figure is written with "$"
@@ -6650,8 +6689,7 @@ mod tests {
     #[test]
     fn a_per_share_figure_that_is_not_earnings_is_refused() {
         // Lines of real exhibits: AIG's book value, SPG's buyback and
-        // preferred price, AMGN's and DIS's dividends, ORCL's offering, and
-        // the share-count row of a two-line quote (HD).
+        // preferred price, AMGN's and DIS's dividends, ORCL's offering.
         let lines = [
             ("$74.96", "Book value per share was $74.96 as of September 30, 2026, a decrease of 1% from September 30, 2025."),
             ("$75.45", "Book value per share (a÷f) $75.45 $74.96 (0.6) %"),
@@ -6660,7 +6698,6 @@ mod tests {
             ("$2.52", "2026 of $2.52 per share that was paid on September 11, 2026 to all stockholders of record as of August 21, 2026"),
             ("$1.00", "payable in two installments of $1.00 per share on January 22, 2027 (record date December 16, 2026)"),
             ("$116.00", "The offerings comprised approximately $10 billion from the issuance of 86.2 million shares of common stock at $116.00 per share"),
-            ("$3.72", "Diluted weighted average common shares 997 995 0.2% 996 994 0.2% Diluted earnings per share $3.72 $3.62 2.8 $11.82 $11.65 1.5"),
         ];
         let t = lines.map(|(_, q)| q).join("\n");
         for (amount, quote) in lines {
@@ -6711,6 +6748,26 @@ mod tests {
         let row = "Diluted $7.08 $5.93 $14.79 $11.77";
         let f = verify_figure(t, Metric::EpsGaap, &raw("$7.08", "units", false, row));
         assert_eq!(f.unwrap().value, 7.08);
+        // HD's share-count row run on into its EPS row.
+        let t = "Diluted weighted average common shares 997 995 0.2% 996 994 0.2%\nDiluted earnings per share $3.72 $3.62 2.8 $11.82 $11.65 1.5";
+        let joined = "Diluted weighted average common shares 997 995 0.2% 996 994 0.2% Diluted earnings per share $3.72 $3.62 2.8 $11.82 $11.65 1.5";
+        let e = verify_figure(t, Metric::EpsGaap, &raw("$3.72", "units", false, joined));
+        assert_eq!(e.unwrap_err(), NEXT_LINE);
+        // Lines of labels only before the amount: DUK's group over its row,
+        // a wrapped label, a wrapped sentence.
+        let t = "(In millions, except per share amounts)\n2026 2025\n\
+                 Net income available to Duke Energy Corporation common stockholders\n\
+                 Basic and Diluted $1.99 $1.81 $5.34 $4.81\n\
+                 Diluted earnings per share attributable to\ncommon stockholders $1.20 $1.07\n\
+                 Third quarter diluted EPS was\n$1.25, up 12%.";
+        for (amount, q) in [
+            ("$1.99", "Net income available to Duke Energy Corporation common stockholders Basic and Diluted $1.99 $1.81 $5.34 $4.81"),
+            ("$1.20", "Diluted earnings per share attributable to common stockholders $1.20 $1.07"),
+            ("$1.25", "Third quarter diluted EPS was $1.25, up 12%."),
+        ] {
+            let f = verify_figure(t, Metric::EpsGaap, &raw(amount, "units", false, q));
+            assert!(f.is_ok(), "{q}: {f:?}");
+        }
         // A bare table number too.
         let t = "(In millions)\nTotal revenues 8,893 9,008\nNet income 1,000 900";
         let e = verify_figure(
