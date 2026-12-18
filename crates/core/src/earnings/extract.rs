@@ -500,6 +500,68 @@ fn names_metric(
     ))
 }
 
+/// The amount's own sentence in a quote, as cuts into the text before the
+/// amount (`label`, from the returned start) and after it (up to the
+/// returned end): a sentence ends at ".", "!" or "?" before a capital
+/// letter (or a quotation mark and one), not after an abbreviation ("Inc.",
+/// "Corp.", "U.S.", "No."). TJX's paragraph "The TJX Companies, Inc. (NYSE:
+/// TJX), the leading off-price apparel ... retailer ... Third quarter Fiscal
+/// 2027 adjusted diluted earnings per share were $1.34, ..." gives the last
+/// sentence; a table row is one sentence.
+fn sentence_bounds(label: &str, after: &str) -> (usize, usize) {
+    static END: OnceLock<Regex> = OnceLock::new();
+    static ABBREVIATION: OnceLock<Regex> = OnceLock::new();
+    let end = END.get_or_init(|| {
+        Regex::new(r#"(?-u)[.!?]["')]?\s+(?:["(]|“)?[A-Z]"#).expect("valid built-in regex")
+    });
+    let abbreviation = ABBREVIATION.get_or_init(|| {
+        Regex::new(
+            r"(?i-u)\b(?:inc|corp|co|ltd|llc|plc|l\.p|n\.a|u\.s|no|nos|vs|mr|ms|dr|st|jr|sr)$",
+        )
+        .expect("valid built-in regex")
+    });
+    let breaks = |s: &'_ str| {
+        end.find_iter(s)
+            .filter(|m| !abbreviation.is_match(&s[..m.start()]))
+            .map(|m| (m.start(), m.end() - 1))
+            .collect::<Vec<_>>()
+    };
+    let from = breaks(label).last().map_or(0, |&(_, next)| next);
+    let to = breaks(after)
+        .first()
+        .map_or(after.len(), |&(dot, _)| dot + 1);
+    (from, to)
+}
+
+/// What a per-share quote names that is not earnings per share, if any. In
+/// the label or after the amount: a dividend in any wording (a "dividend",
+/// "$2.52 per share that was paid on September 11, 2026 to all
+/// stockholders of record", "payable in two installments of $1.00 per
+/// share"), book value or net asset value ("Book value per share $75.45
+/// $74.96", AIG's), revenue or sales per share, a price (SPG's "repurchased
+/// 1,137,182 shares of its common stock at an average price of $207.98 per
+/// share", "The closing price on September 30, 2026 was $53.39 per share",
+/// an offer of "$50.00 per share in cash"). In the label only: a share
+/// count ("Diluted shares 270.62", "Weighted-average shares used to compute
+/// net income per share"), as the plural "shares" or a weighted average;
+/// an earnings row names "per share", "per common share" or a class's
+/// "Share".
+fn per_share_other(label: &str, after: &str) -> Option<String> {
+    static ANY: OnceLock<Regex> = OnceLock::new();
+    static LABEL: OnceLock<Regex> = OnceLock::new();
+    let any = ANY.get_or_init(|| {
+        Regex::new(r"(?i-u)\b(?:dividends?|distributions?|payable|paid|of\s+record|record\s+date|book\s+value|net\s+asset\s+value|nav|(?:revenues?|sales)\s+per|prices?|repurchased?|repurchases|buybacks?|in\s+cash|tender\s+offer)\b")
+            .expect("valid built-in regex")
+    });
+    let count = LABEL.get_or_init(|| {
+        Regex::new(r"(?i-u)\b(?:shares|weighted[\s-]+average)\b").expect("valid built-in regex")
+    });
+    any.find(label)
+        .or_else(|| any.find(after))
+        .or_else(|| count.find(label))
+        .map(|w| w.as_str().to_ascii_lowercase())
+}
+
 /// The words between "per" and "share" in a label naming a share of some
 /// kind ("per average equivalent Class B Share"), up to four.
 fn per_class_share(label: &str) -> Option<&str> {
@@ -686,6 +748,13 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
             }
             if !cents(&amount) {
                 return Err("a per-share amount is written to the cent (\"$3.89\")".into());
+            }
+            let after = &quote[at + amount.len()..];
+            let (from, to) = sentence_bounds(label, after);
+            if let Some(w) = per_share_other(&label[from..], &after[..to]) {
+                return Err(format!(
+                    "the quote names {w:?}: a per-share figure that is not earnings"
+                ));
             }
             // Next to another per-share figure with no words between
             // ("Diluted EPS $7.08 $6.45 ..."), the amount is one column of a
@@ -6123,5 +6192,34 @@ mod tests {
             ),
         );
         assert_eq!(f.unwrap().value, 2.47);
+    }
+
+    #[test]
+    fn a_per_share_figure_that_is_not_earnings_is_refused() {
+        // Lines of real exhibits: AIG's book value, SPG's buyback and
+        // preferred price, AMGN's and DIS's dividends, ORCL's offering, and
+        // the share-count row of a two-line quote (HD).
+        let lines = [
+            ("$74.96", "Book value per share was $74.96 as of September 30, 2026, a decrease of 1% from September 30, 2025."),
+            ("$75.45", "Book value per share (a÷f) $75.45 $74.96 (0.6) %"),
+            ("$207.98", "the Company repurchased 1,137,182 shares of its common stock at an average price of $207.98 per share for a total investment of $236.5 million."),
+            ("$53.39", "The closing price on September 30, 2026 was $53.39 per share."),
+            ("$2.52", "2026 of $2.52 per share that was paid on September 11, 2026 to all stockholders of record as of August 21, 2026"),
+            ("$1.00", "payable in two installments of $1.00 per share on January 22, 2027 (record date December 16, 2026)"),
+            ("$116.00", "The offerings comprised approximately $10 billion from the issuance of 86.2 million shares of common stock at $116.00 per share"),
+            ("$3.72", "Diluted weighted average common shares 997 995 0.2% 996 994 0.2% Diluted earnings per share $3.72 $3.62 2.8 $11.82 $11.65 1.5"),
+        ];
+        let t = lines.map(|(_, q)| q).join("\n");
+        for (amount, quote) in lines {
+            for m in [Metric::EpsGaap, Metric::EpsNonGaap] {
+                let e = verify_figure(&t, m, &raw(amount, "units", false, quote));
+                assert!(e.unwrap_err().contains("not earnings"), "{quote}");
+            }
+        }
+        // Only the amount's own sentence counts: TJX's opening paragraph
+        // names an "off-price" retailer two sentences before its EPS.
+        let tjx = "The TJX Companies, Inc. (NYSE: TJX), the leading off-price apparel and home fashions retailer in the U.S. and worldwide, today announced sales and operating results for the third quarter ended October 31, 2026. Third quarter Fiscal 2027 diluted earnings per share were $1.39, up 9% versus $1.28 in the third quarter of Fiscal 2026.";
+        let f = verify_figure(tjx, Metric::EpsGaap, &raw("$1.39", "units", false, tjx));
+        assert_eq!(f.unwrap().value, 1.39);
     }
 }
