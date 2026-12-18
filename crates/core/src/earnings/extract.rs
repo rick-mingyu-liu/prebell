@@ -593,6 +593,35 @@ fn other_basis(before: &str) -> Option<String> {
         .map(|w| w.as_str().to_ascii_lowercase())
 }
 
+/// A table title naming a basis other than GAAP's, for a GAAP EPS row:
+/// non-GAAP wording (NVDA's second summary table under "Non-GAAP", AMD's
+/// "Non-GAAP(*) Quarterly Financial Results"), another basis
+/// (`basis_word`), core, comparable, underlying, distributable or FFO;
+/// unless it also names GAAP or the reported figure, as the title of a
+/// reconciliation does ("Reconciliation of Non-GAAP Adjusted EPS", "GAAP
+/// Non-GAAP"), whose GAAP row is the GAAP figure.
+fn other_basis_title(s: &str) -> bool {
+    static OTHER: OnceLock<Regex> = OnceLock::new();
+    let other = OTHER.get_or_init(|| {
+        Regex::new(r"(?i-u)\b(?:core|comparable|underlying|distributable|ffo|affo)\b")
+            .expect("valid built-in regex")
+    });
+    let other_basis = non_gaap_wording(s) || basis_word().is_match(s) || other.is_match(s);
+    other_basis && !names_gaap(s)
+}
+
+/// `s` names GAAP itself (not in "Non-GAAP"), the reported figure or a
+/// reconciliation.
+fn names_gaap(s: &str) -> bool {
+    static GAAP: OnceLock<Regex> = OnceLock::new();
+    GAAP.get_or_init(|| {
+        Regex::new(r"(?i-u)\bnon[\s-]?gaap\b|\b(gaap|reported|reconciliations?)\b")
+            .expect("valid built-in regex")
+    })
+    .captures_iter(s)
+    .any(|c| c.get(1).is_some())
+}
+
 /// Why a per-share figure in prose is another period's or a forecast, if
 /// it is: the text before it in its sentence compares ("compared with
 /// third-quarter 2025 earnings of $1.7 billion, or $1.38 per share", COP;
@@ -816,7 +845,10 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
             if !col.is_some_and(|col| current_column(table.as_ref(), &quote, &cells, col)) {
                 return Err(CURRENT_COLUMN.into());
             }
-            if let Some(e) = table.as_ref().and_then(|t| t.part_of_company(metric, true)) {
+            if let Some(e) = table
+                .as_ref()
+                .and_then(|t| t.part_of_company(metric, true, false))
+            {
                 return Err(e);
             }
             // The row's label, without the earlier columns.
@@ -947,10 +979,13 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
                     table_scale = table.as_ref().map(|t| t.scale);
                 }
                 // A lone per-share cell may be prose: only its group counts.
-                if let Some(e) = table
-                    .as_ref()
-                    .and_then(|t| t.part_of_company(metric, in_row))
-                {
+                if let Some(e) = table.as_ref().and_then(|t| {
+                    t.part_of_company(
+                        metric,
+                        in_row,
+                        metric == Metric::EpsGaap && !names_gaap(label),
+                    )
+                }) {
                     return Err(e);
                 }
             }
@@ -1383,8 +1418,11 @@ impl<'a> Table<'a> {
     /// its group, may not name a part (`part_named` for a row: DUK's
     /// "Income (loss) from discontinued operations ..." over "Basic and
     /// Diluted $0.02"), nor per-share rows for a figure that is not one.
-    /// Not `whole`: the group only, of a quote that starts its line.
-    fn part_of_company(&self, m: Metric, whole: bool) -> Option<String> {
+    /// Not `whole`: the group only, of a quote that starts its line. With
+    /// `gaap_title` (a GAAP EPS row whose label does not itself say GAAP or
+    /// "As Reported"), a title line above the head may not name another
+    /// basis either (`other_basis_title`).
+    fn part_of_company(&self, m: Metric, whole: bool, gaap_title: bool) -> Option<String> {
         static LENGTH: OnceLock<Regex> = OnceLock::new();
         let length = LENGTH.get_or_init(|| {
             Regex::new(r"(?i)\b(?:months|weeks|quarters?|years?|q[1-4]|ytd|year-to-date)\b")
@@ -1423,12 +1461,16 @@ impl<'a> Table<'a> {
             }
             // Up to a row of figures or a footnote under the table before;
             // a description or other sentence in between is skipped.
-            let title = (0..head)
+            let above: Vec<&str> = (0..head)
                 .rev()
                 .take(6)
                 .map(line)
                 .filter(|s| s.len() <= PROSE_CHARS && !sentence(s))
                 .take_while(|s| label_only(s) && !footnote(s))
+                .collect();
+            let title = above
+                .iter()
+                .copied()
                 .chain(Some(line(head)).filter(|s| label_only(s)))
                 .find_map(|s| part_named(m, s, false));
             let columns = (head + 1..at)
@@ -1437,6 +1479,17 @@ impl<'a> Table<'a> {
                 .find_map(|s| part_named(m, s, false).filter(|w| !w.starts_with("segment")));
             if let Some(w) = title.or(columns) {
                 return Some(format!("the table is about {w:?}, a part of the company"));
+            }
+            // A title of a few words, not a wrapped line of prose
+            // ("Adjusted operating margin and adjusted diluted earnings per
+            // share should not be considered an alternative to, or more").
+            if let Some(t) = above
+                .iter()
+                .find(|s| gaap_title && s.split_whitespace().count() <= 10 && other_basis_title(s))
+            {
+                return Some(format!(
+                    "the table's title {t:?} names another basis than GAAP diluted EPS"
+                ));
             }
         }
         let group = self.group()?;
@@ -6556,5 +6609,42 @@ mod tests {
         let t = "In the quarter, operating income was $3.9 billion, net income was $3.5 billion and diluted earnings per share was $2.09.";
         let f = verify_figure(t, Metric::EpsGaap, &raw("$2.09", "units", false, t));
         assert_eq!(f.unwrap().value, 2.09);
+    }
+
+    #[test]
+    fn a_gaap_eps_row_under_a_non_gaap_title_is_refused() {
+        // NVDA's two summary tables: the second is titled "Non-GAAP".
+        let t = "GAAP\n($ in billions, except earnings per share) Q3 FY27 Q2 FY27 Q3 FY26 Q/Q* Y/Y*\n\
+                 Revenue $115.8 $96.2 $57.0 20% 103%\n\
+                 Diluted earnings per share $2.70 $2.46 $1.30 10% 108%\n\
+                 *Q/Q and Y/Y calculated based on $ in millions\n\
+                 Non-GAAP\n($ in billions, except earnings per share) Q3 FY27 Q2 FY27 Q3 FY26 Q/Q* Y/Y*\n\
+                 Revenue $115.8 $96.2 $57.0 20% 103%\n\
+                 Diluted earnings per share $2.68 $2.22 $1.27 21% 111%";
+        let q = "Diluted earnings per share $2.68 $2.22 $1.27 21% 111%";
+        let e = verify_figure(t, Metric::EpsGaap, &raw("$2.68", "units", false, q));
+        assert!(e.unwrap_err().contains("another basis"));
+        assert!(verify_figure(t, Metric::EpsNonGaap, &raw("$2.68", "units", false, q)).is_ok());
+        let q = "Diluted earnings per share $2.70 $2.46 $1.30 10% 108%";
+        let f = verify_figure(t, Metric::EpsGaap, &raw("$2.70", "units", false, q));
+        assert_eq!(f.unwrap().value, 2.70);
+        // A reconciliation's title names GAAP too, and a row that says GAAP
+        // or "As Reported" is the GAAP figure (TGT, LOW).
+        let t = "Reconciliation of Non-GAAP Adjusted EPS Three Months Ended\n\
+                 (millions, except per share data) (unaudited)\n\
+                 GAAP diluted EPS $2.65 $1.51 74.8%\n\
+                 Adjusted Diluted Earnings Per Share\n\
+                 (millions, except per share data)\n\
+                 Diluted Earnings Per Share, As Reported $2.98 $2.88";
+        for (amount, q) in [
+            ("$2.65", "GAAP diluted EPS $2.65 $1.51 74.8%"),
+            (
+                "$2.98",
+                "Diluted Earnings Per Share, As Reported $2.98 $2.88",
+            ),
+        ] {
+            let f = verify_figure(t, Metric::EpsGaap, &raw(amount, "units", false, q));
+            assert!(f.is_ok(), "{q}: {f:?}");
+        }
     }
 }
