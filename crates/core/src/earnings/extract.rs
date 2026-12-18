@@ -523,7 +523,8 @@ fn basic_at(label: &str) -> bool {
 /// amount (`label`, from the returned start) and after it (up to the
 /// returned end): a sentence ends at ".", "!" or "?" before a capital
 /// letter (or a quotation mark and one), not after an abbreviation ("Inc.",
-/// "Corp.", "U.S.", "No."), and at a bullet ("•", "▪", "■", "◦") of a
+/// "Corp.", "U.S.", "No.") or a note's number ("see Note 2. Reconciliation"),
+/// and at a bullet ("•", "▪", "■", "◦") of a
 /// release's highlights. TJX's paragraph "The TJX Companies, Inc. (NYSE:
 /// TJX), the leading off-price apparel ... retailer ... Third quarter Fiscal
 /// 2027 adjusted diluted earnings per share were $1.34, ..." gives the last
@@ -536,7 +537,7 @@ fn sentence_bounds(label: &str, after: &str) -> (usize, usize) {
     });
     let abbreviation = ABBREVIATION.get_or_init(|| {
         Regex::new(
-            r"(?i-u)\b(?:inc|corp|co|ltd|llc|plc|l\.p|n\.a|u\.s|no|nos|vs|mr|ms|dr|st|jr|sr)$",
+            r"(?i-u)\b(?:inc|corp|co|ltd|llc|plc|l\.p|n\.a|u\.s|no|nos|vs|mr|ms|dr|st|jr|sr|notes?\s+\d+)$",
         )
         .expect("valid built-in regex")
     });
@@ -1618,22 +1619,27 @@ impl<'a> Table<'a> {
             let close = before.ends_with('(') && doc[end..].starts_with(')');
             (!glued).then_some((start, if close { end + 1 } else { end }))
         });
-        let other_table = |at: usize| {
-            scale_heading(&doc[..at], &l.starts).map(|(h, _)| h) != Some(self.heading_at)
+        // The row's own table is one run of places: those after its scale
+        // heading up to the next heading (the nearest heading above a place
+        // only moves forward), found in a few scale_heading reads, so the
+        // places skipped there cost nothing however many they are.
+        let places: Vec<(usize, usize)> = places.collect();
+        let own_table = |at: usize| {
+            scale_heading(&doc[..at], &l.starts).map(|(h, _)| h) == Some(self.heading_at)
         };
-        places
-            .filter(|&(at, _)| other_table(at))
+        let first = places.partition_point(|&(at, _)| at < self.heading_at);
+        let own = places[first..].partition_point(|&(at, _)| own_table(at));
+        places[..first]
+            .iter()
+            .chain(&places[first + own..])
             .take(CORROBORATING_PLACES)
-            .any(|(at, end)| {
+            .any(|&(at, end)| {
                 let i = l.line_of(at);
                 let (from, line) = (l.starts[i], l.line(i, doc.len()));
-                // The sentence: from after the last ". " before the amount
-                // to the next ". " after it, or the line's ends.
-                let lead = &line[..at - from];
-                let s = lead.rfind(". ").map_or(0, |d| d + 2);
-                let e = line[end - from..]
-                    .find(". ")
-                    .map_or(line.len(), |d| end - from + d + 1);
+                // The sentence (`sentence_bounds`: not cut at "Inc. ",
+                // "U.S. " or "Note 2. "), or the line's ends.
+                let (s, to) = sentence_bounds(&line[..at - from], &line[end - from..]);
+                let e = end - from + to;
                 let amount = &doc[at..end];
                 let states = |quote: &str| {
                     !non_gaap_wording(quote)
@@ -6739,5 +6745,31 @@ mod tests {
             let f = verify_figure(t, Metric::EpsNonGaap, &raw(amount, "units", false, quote));
             assert!(f.is_ok(), "{amount}: {f:?}");
         }
+    }
+
+    #[test]
+    fn a_corroborating_sentence_is_not_cut_at_an_abbreviation() {
+        // Deere without its own "$3.89" lines, and one sentence that states
+        // $2.10 only after "see Note 2. ": an adjusted figure, which a cut
+        // at "Note 2. " made a GAAP one.
+        let deere = include_str!("testdata/de_2026q4_ex99_excerpt.txt");
+        let cut: String = deere
+            .lines()
+            .filter(|l| !l.contains("or $3.89 per share") && !l.starts_with("Fully diluted EPS"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let q = "Diluted 3.89 3.93 17.95 18.50";
+        let gaap =
+            |text: &str| verify_figure(text, Metric::EpsGaap, &raw("3.89", "units", false, q));
+        let adjusted =
+            format!("Adjusted EPS, see Note 2. Reconciliation, was $3.89 per share.\n{cut}");
+        assert!(gaap(&adjusted)
+            .unwrap_err()
+            .contains("no other line states"));
+        // "Deere & Company Inc. " does not end the sentence either; the
+        // sentence still states the figure.
+        let stated =
+            format!("Deere & Company Inc. Diluted EPS was $3.89 per share for the quarter.\n{cut}");
+        assert_eq!(gaap(&stated).unwrap().value, 3.89);
     }
 }
