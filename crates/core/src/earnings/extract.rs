@@ -78,6 +78,19 @@ fn whole_match(quote: &str, amount: &str) -> Option<usize> {
     })
 }
 
+/// A per-share amount is written to the cent, two decimals ("$3.89",
+/// "(0.50)", "41.19"), as every release prints earnings per share. A whole
+/// number or one decimal in a per-share quote is something else: CRM's
+/// share count in "Diluted net income per share $2.47 ... Shares used in
+/// computing diluted net income per share 823 952 838 962", MCD's "Weighted
+/// average shares outstanding-diluted 708.3", the day in DIS's "$1.00 per
+/// share on January 22, 2027", a footnote marker or a page number.
+fn cents(amount: &str) -> bool {
+    amount
+        .split_once('.')
+        .is_some_and(|(_, d)| d.chars().take_while(char::is_ascii_digit).count() == 2)
+}
+
 /// "loss" just before the amount ("net loss of $25 million", "loss per
 /// share $(0.25)"), ignoring "(loss)" in a row label like "Net income (loss)".
 fn loss_before(quote: &str, at: usize) -> bool {
@@ -487,6 +500,157 @@ fn names_metric(
     ))
 }
 
+/// The figure is basic earnings per share: the last of "basic" and
+/// "diluted" before the amount, in its sentence, is "basic" ("Basic
+/// earnings per share $3.73 $3.63", "Earnings per share: Basic $3.43
+/// $2.39", "basic EPS was $1.01"). "Basic and Diluted $1.99" (DUK's) and
+/// "Diluted and basic EPS were $1.08" are diluted. ("$1.01 per basic
+/// share" names no EPS: `names_metric`.)
+fn basic_at(label: &str) -> bool {
+    static WORD: OnceLock<Regex> = OnceLock::new();
+    let word = WORD.get_or_init(|| {
+        Regex::new(
+            r"(?i-u)\b(?:(?:basic|diluted)\s*(?:and|&|/|or)\s*(?:basic|diluted)|basic|diluted)\b",
+        )
+        .expect("valid built-in regex")
+    });
+    word.find_iter(label)
+        .last()
+        .is_some_and(|w| w.as_str().eq_ignore_ascii_case("basic"))
+}
+
+/// A group heading that names a loss as what its rows report: "Net loss
+/// per share:", "Loss per share", "Net loss attributable to common
+/// stockholders per share:". Not "Net income/loss per share:", "Net income
+/// (loss) per share:" or "Earnings per share, excluding loss on
+/// extinguishment:".
+fn loss_heading(group: &str) -> bool {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        Regex::new(r"(?i-u)^(?:basic\s+and\s+diluted\s+)?(?:net\s+)?loss(?:es)?\s+(?:per|attributable|available|applicable)\b")
+            .expect("valid built-in regex")
+    })
+    .is_match(group.trim_start_matches(|c: char| !c.is_alphanumeric()))
+}
+
+/// The amount's own sentence in a quote, as cuts into the text before the
+/// amount (`label`, from the returned start) and after it (up to the
+/// returned end): a sentence ends at ".", "!" or "?" before a capital
+/// letter (or a quotation mark and one), not after an abbreviation ("Inc.",
+/// "Corp.", "U.S.", "No.") or a note's number ("see Note 2. Reconciliation"),
+/// and at a bullet ("•", "▪", "■", "◦") of a
+/// release's highlights. TJX's paragraph "The TJX Companies, Inc. (NYSE:
+/// TJX), the leading off-price apparel ... retailer ... Third quarter Fiscal
+/// 2027 adjusted diluted earnings per share were $1.34, ..." gives the last
+/// sentence; a table row is one sentence.
+fn sentence_bounds(label: &str, after: &str) -> (usize, usize) {
+    static END: OnceLock<Regex> = OnceLock::new();
+    static ABBREVIATION: OnceLock<Regex> = OnceLock::new();
+    let end = END.get_or_init(|| {
+        Regex::new(r#"(?-u)[.!?]["')]?\s+(?:["(]|“)?[A-Z]"#).expect("valid built-in regex")
+    });
+    let abbreviation = ABBREVIATION.get_or_init(|| {
+        Regex::new(
+            r"(?i-u)\b(?:inc|corp|co|ltd|llc|plc|l\.p|n\.a|u\.s|no|nos|vs|mr|ms|dr|st|jr|sr|notes?\s+\d+)$",
+        )
+        .expect("valid built-in regex")
+    });
+    // Each break as (where the sentence before it ends, where the next
+    // one starts).
+    let breaks = |s: &'_ str| {
+        let mut b: Vec<(usize, usize)> = end
+            .find_iter(s)
+            .filter(|m| !abbreviation.is_match(&s[..m.start()]))
+            .map(|m| (m.start() + 1, m.end() - 1))
+            .collect();
+        b.extend(
+            s.match_indices(['•', '▪', '■', '◦'])
+                .map(|(i, c)| (i, i + c.len())),
+        );
+        b.sort_unstable();
+        b
+    };
+    let from = breaks(label).last().map_or(0, |&(_, next)| next);
+    let to = breaks(after).first().map_or(after.len(), |&(end, _)| end);
+    (from, to)
+}
+
+/// A basis other than GAAP that the words before a per-share figure, in
+/// its sentence, give it: a non-GAAP basis (`non_gaap_basis`), pro forma
+/// or funds from operations anywhere in them, or a part of the GAAP
+/// figures (`scope_named`). Anywhere: so a quote cut after its sentence's
+/// "Adjusted" ("or $2.06 per diluted share." of AIG's "Adjusted after-tax
+/// income was $1.1 billion, or $2.06 per diluted share.") is still
+/// adjusted. A qualifier only in the words qualifying the figure
+/// (`metric_phrase`: "Core EPS of", "Diluted earnings from continuing
+/// operations"); elsewhere in the sentence ("operating income was $3.9
+/// billion, net income was $3.5 billion and diluted earnings per share was
+/// $2.09") it qualifies something else.
+fn other_basis(before: &str) -> Option<String> {
+    static ANYWHERE: OnceLock<Regex> = OnceLock::new();
+    let anywhere = ANYWHERE.get_or_init(|| {
+        Regex::new(r"(?i-u)\b(?:pro[\s-]?forma|ffo|affo|funds\s+from\s+operations)\b")
+            .expect("valid built-in regex")
+    });
+    non_gaap_basis(before)
+        .or_else(|| {
+            anywhere
+                .find(before)
+                .map(|w| w.as_str().to_ascii_lowercase())
+        })
+        .or_else(|| scope_named(before))
+}
+
+/// Words a non-GAAP basis is named by, anywhere: "Adj.", "before special
+/// items" ("EPS before special items was $1.10").
+fn basis_anywhere() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        Regex::new(r"(?i-u)\badj\.|\bbefore\s+(?:special|certain|notable|significant|one-time|unusual)\s+items\b")
+            .expect("valid built-in regex")
+    })
+}
+
+/// The non-GAAP basis the words before a per-share figure, in its
+/// sentence, name, if any: non-GAAP wording (`non_gaap_wording`) or
+/// `basis_anywhere` anywhere in them; in the words qualifying the figure
+/// (`metric_phrase`) core, operating, cash, comparable, underlying,
+/// organic, normalized, recurring, distributable or ongoing ("Comparable
+/// EPS of $0.80", "Operating earnings per share were $2.45", "Ongoing
+/// earnings per share were $1.10"). The same words that refuse a GAAP EPS
+/// figure (`other_basis`) name a non-GAAP one: with one, a figure of a part
+/// of the company (`scope_named`) is a non-GAAP figure.
+fn non_gaap_basis(before: &str) -> Option<String> {
+    static QUALIFIER: OnceLock<Regex> = OnceLock::new();
+    let qualifier = QUALIFIER.get_or_init(|| {
+        Regex::new(r"(?i-u)\b(?:core|operating|cash|comparable|underlying|organic|normali[sz]ed|recurring|distributable|ongoing)\b")
+            .expect("valid built-in regex")
+    });
+    if non_gaap_wording(before) {
+        return Some("non-GAAP wording".into());
+    }
+    basis_anywhere()
+        .find(before)
+        .or_else(|| qualifier.find(metric_phrase(Metric::EpsGaap, before)))
+        .map(|w| w.as_str().to_ascii_lowercase())
+}
+
+/// A part of the company's GAAP figures that the words qualifying a
+/// per-share figure (`metric_phrase`) name: continuing or discontinued
+/// operations, noncontrolling interests. AMD's "Diluted earnings from
+/// continuing operations $1.46 $1.39 ..." is neither its GAAP diluted EPS
+/// nor a non-GAAP one.
+fn scope_named(before: &str) -> Option<String> {
+    static SCOPE: OnceLock<Regex> = OnceLock::new();
+    SCOPE
+        .get_or_init(|| {
+            Regex::new(r"(?i-u)\b(?:continuing\s+operations|discontinued|non-?\s?controlling)\b")
+                .expect("valid built-in regex")
+        })
+        .find(metric_phrase(Metric::EpsGaap, before))
+        .map(|w| w.as_str().to_ascii_lowercase())
+}
+
 /// The words between "per" and "share" in a label naming a share of some
 /// kind ("per average equivalent Class B Share"), up to four.
 fn per_class_share(label: &str) -> Option<&str> {
@@ -571,7 +735,11 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
     // A per-share quote's table, read once for its group, its stub and its
     // columns.
     let lines = (unit == Unit::UsdPerShare).then(|| Lines::new(text));
-    let table = lines.as_ref().and_then(|l| Table::find(l, &quote));
+    let quote_at = lines.as_ref().and_then(|l| l.doc.find(&quote));
+    let table = lines
+        .as_ref()
+        .zip(quote_at)
+        .and_then(|(l, q)| Table::at(l, q));
     let group = table.as_ref().and_then(Table::group);
     names_metric(metric, label, &amount, &quote[at + amount.len()..], group)?;
     // Read the number in place, so a size word after it ("102.5 billion")
@@ -653,22 +821,64 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
                     .ok_or("per-share quote names neither $ nor per share")?;
                 bare = true;
                 stub_loss = loss_before(stub, stub.len());
-                // Under a loss stub, a row that signs some of its figures
-                // ("Diluted 0.50 (0.40) ...") marks its losses itself: its
-                // bare figure is no loss by the stub, nor surely a profit.
-                let signed = |t: &str| {
-                    t.trim_start_matches('$').starts_with(['(', '-'])
-                        && t.contains(|c: char| c.is_ascii_digit())
-                };
-                if stub_loss
-                    && !signed(&quote[at..])
-                    && !quote[..at].ends_with(['(', '-'])
-                    && quote.split_whitespace().any(signed)
-                {
-                    return Err(
-                        "under a loss heading, a bare figure in a row of signed figures has no sign"
-                            .into(),
-                    );
+            } else if let Some(g) = group {
+                // A "$" row under a loss heading ("Net loss per share:" over
+                // "Basic and diluted $0.50 $0.40") is a loss, as the bare
+                // row under a loss stub is (`loss_heading`).
+                stub_loss = loss_heading(g);
+            }
+            // Under a loss stub or group, a row that signs some of its
+            // figures ("Diluted 0.50 (0.40) ...") marks its losses itself:
+            // its unsigned figure is no loss by the heading, nor surely a
+            // profit.
+            let signed = |t: &str| {
+                t.trim_start_matches('$').starts_with(['(', '-'])
+                    && t.contains(|c: char| c.is_ascii_digit())
+            };
+            if stub_loss
+                && !signed(&quote[at..])
+                && !quote[..at].trim_end_matches('$').ends_with(['(', '-'])
+                && quote.split_whitespace().any(signed)
+            {
+                return Err(
+                    "under a loss heading, a bare figure in a row of signed figures has no sign"
+                        .into(),
+                );
+            }
+            if !cents(&amount) {
+                return Err("a per-share amount is written to the cent (\"$3.89\")".into());
+            }
+            let after = &quote[at + amount.len()..];
+            let (from, _) = sentence_bounds(label, after);
+            if basic_at(&label[from..]) {
+                return Err("basic earnings per share is not diluted".into());
+            }
+            // The sentence the quote was cut from: a quote that starts
+            // mid-sentence ("$1.38 per share." of COP's "... compared with
+            // third-quarter 2025 earnings of $1.7 billion, or $1.38 per
+            // share.") is read with the words before it on its line.
+            let lead = lines
+                .as_ref()
+                .zip(quote_at)
+                .map_or("", |(l, q)| &l.doc[l.starts[l.line_of(q)]..q]);
+            let before = format!("{lead}{label}");
+            let (from, _) = sentence_bounds(&before, after);
+            if metric == Metric::EpsGaap {
+                if let Some(w) = other_basis(&before[from..]) {
+                    return Err(format!(
+                        "the sentence names {w:?}: another basis than GAAP diluted EPS"
+                    ));
+                }
+            }
+            // A part of the GAAP figures is no non-GAAP basis: AMD's "Diluted
+            // earnings from continuing operations $1.46 ..." is refused;
+            // "Adjusted earnings from continuing operations per share"
+            // (EMR's) is a non-GAAP figure of a part.
+            if metric == Metric::EpsNonGaap && non_gaap_basis(&before[from..]).is_none() {
+                if let Some(w) = scope_named(&before[from..]) {
+                    return Err(format!(
+                        "the sentence names {w:?}: a part of the GAAP figures, not a non-GAAP basis"
+                    ));
                 }
             }
             // Next to another per-share figure with no words between
@@ -708,13 +918,13 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
     };
 
     let after = &quote[at + amount.len()..];
-    let parenthesised = (amount.starts_with('(')
-        || amount.starts_with("$(")
-        || quote[..at].ends_with('(')
-        || quote[..at].ends_with("$("))
-        && (amount.ends_with(')') || after.starts_with(')'));
-    let minus =
-        n.signed && n.value < 0.0 || quote[..at].ends_with('-') || quote[..at].ends_with('−');
+    // A sign before the "$" counts as one after it: "($2.89)", "-$3.89",
+    // "Diluted -$3.89 ..." quoted with the amount "3.89".
+    let lead = quote[..at].trim_end_matches('$');
+    let parenthesised =
+        (amount.starts_with('(') || amount.starts_with("$(") || lead.ends_with('('))
+            && (amount.ends_with(')') || after.starts_with(')'));
+    let minus = n.signed && n.value < 0.0 || lead.ends_with('-') || lead.ends_with('−');
     let loss = loss_before(&quote, at) || stub_loss;
     if loss && !raw.negative && !parenthesised && !minus {
         return Err("the quote calls this a loss but the figure is not negative".into());
@@ -909,7 +1119,11 @@ struct Table<'a> {
 
 impl<'a> Table<'a> {
     fn find(lines: &'a Lines, quote: &str) -> Option<Self> {
-        let quote_at = lines.doc.find(quote)?;
+        Self::at(lines, lines.doc.find(quote)?)
+    }
+
+    /// The table of a quote found at `quote_at` in `lines.doc`.
+    fn at(lines: &'a Lines, quote_at: usize) -> Option<Self> {
         let (heading_at, scale) = scale_heading(&lines.doc[..quote_at], &lines.starts)?;
         Some(Table {
             lines,
@@ -1268,22 +1482,27 @@ impl<'a> Table<'a> {
             let close = before.ends_with('(') && doc[end..].starts_with(')');
             (!glued).then_some((start, if close { end + 1 } else { end }))
         });
-        let other_table = |at: usize| {
-            scale_heading(&doc[..at], &l.starts).map(|(h, _)| h) != Some(self.heading_at)
+        // The row's own table is one run of places: those after its scale
+        // heading up to the next heading (the nearest heading above a place
+        // only moves forward), found in a few scale_heading reads, so the
+        // places skipped there cost nothing however many they are.
+        let places: Vec<(usize, usize)> = places.collect();
+        let own_table = |at: usize| {
+            scale_heading(&doc[..at], &l.starts).map(|(h, _)| h) == Some(self.heading_at)
         };
-        places
-            .filter(|&(at, _)| other_table(at))
+        let first = places.partition_point(|&(at, _)| at < self.heading_at);
+        let own = places[first..].partition_point(|&(at, _)| own_table(at));
+        places[..first]
+            .iter()
+            .chain(&places[first + own..])
             .take(CORROBORATING_PLACES)
-            .any(|(at, end)| {
+            .any(|&(at, end)| {
                 let i = l.line_of(at);
                 let (from, line) = (l.starts[i], l.line(i, doc.len()));
-                // The sentence: from after the last ". " before the amount
-                // to the next ". " after it, or the line's ends.
-                let lead = &line[..at - from];
-                let s = lead.rfind(". ").map_or(0, |d| d + 2);
-                let e = line[end - from..]
-                    .find(". ")
-                    .map_or(line.len(), |d| end - from + d + 1);
+                // The sentence (`sentence_bounds`: not cut at "Inc. ",
+                // "U.S. " or "Note 2. "), or the line's ends.
+                let (s, to) = sentence_bounds(&line[..at - from], &line[end - from..]);
+                let e = end - from + to;
                 let amount = &doc[at..end];
                 let states = |quote: &str| {
                     !non_gaap_wording(quote)
@@ -1508,11 +1727,15 @@ fn period_words_only(s: &str) -> bool {
 
 /// A period length named in a column label, the quarter in group 1: "Three
 /// Months Ended", "Thirteen Weeks", "Quarter", "Q3"; not the quarter: "Nine
-/// Months", "Year", "YTD", "Year-to-Date".
+/// Months", "Year", "Full Year", "FY" ("FY 2026 FY 2025 Q4 2026 Q4 2025"
+/// lists the year first), "YTD", "Year-to-Date". "FY" right before a year
+/// and a quarter or YTD label names the fiscal year of that one period:
+/// "FY 2026 Q3 FY 2025 Q3 FY 2026 YTD FY 2025 YTD" is two quarters, then
+/// two years to date.
 fn period_length() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:(three\s+months|thirteen\s+weeks|quarters?|q[1-4])|six\s+months|nine\s+months|twelve\s+months|years?|ytd|year-to-date)\b")
+        Regex::new(r"(?i)\b(?:(three\s+months|thirteen\s+weeks|quarters?|q[1-4]|fy\s*'?\d{2,4}\s+(?:q[1-4]|quarter))|six\s+months|nine\s+months|twelve\s+months|full[\s-]+year|fy\s*'?\d{2,4}\s+(?:ytd|year-to-date)|fy|years?|ytd|year-to-date)\b")
             .expect("valid built-in regex")
     })
 }
@@ -6071,5 +6294,239 @@ mod tests {
                 "{heading}"
             );
         }
+    }
+
+    #[test]
+    fn a_per_share_amount_is_written_to_the_cent() {
+        // Lines of real exhibits (CRM, MCD, DIS, UBER) whose numbers are no
+        // earnings per share: a share count, a day of the month, a footnote.
+        let t = "(In millions, except per share data)\n\
+                 Diluted net income per share $2.47 $2.19 $9.15 $5.73\n\
+                 Shares used in computing diluted net income per share 823 952 838 962\n\
+                 EARNINGS PER SHARE-DILUTED $3.51 $3.18 $0.33 10%\n\
+                 Weighted average shares outstanding-diluted 708.3 715.9 (7.6) (1) %\n\
+                 payable in two installments of $1.00 per share on January 22, 2027\n\
+                 (2) Per share amounts are calculated using unrounded numbers and therefore may not recalculate. 12";
+        for (amount, quote) in [
+            ("823", "Shares used in computing diluted net income per share 823 952 838 962"),
+            ("823", "Diluted net income per share $2.47 $2.19 $9.15 $5.73 Shares used in computing diluted net income per share 823 952 838 962"),
+            ("708.3", "EARNINGS PER SHARE-DILUTED $3.51 $3.18 $0.33 10% Weighted average shares outstanding-diluted 708.3 715.9 (7.6) (1) %"),
+            ("22", "payable in two installments of $1.00 per share on January 22, 2027"),
+            ("12", "(2) Per share amounts are calculated using unrounded numbers and therefore may not recalculate. 12"),
+        ] {
+            for m in [Metric::EpsGaap, Metric::EpsNonGaap] {
+                let e = verify_figure(t, m, &raw(amount, "units", false, quote));
+                assert!(e.unwrap_err().contains("to the cent"), "{amount}: {quote}");
+            }
+        }
+        let f = verify_figure(
+            t,
+            Metric::EpsGaap,
+            &raw(
+                "$2.47",
+                "units",
+                false,
+                "Diluted net income per share $2.47 $2.19 $9.15 $5.73",
+            ),
+        );
+        assert_eq!(f.unwrap().value, 2.47);
+    }
+
+    #[test]
+    fn basic_eps_is_not_diluted() {
+        // Rows of real exhibits (HD, AMGN, CRWD) and a prose form.
+        let lines = [
+            ("$3.73", "Basic earnings per share $3.73 $3.63 2.8 $11.84 $11.68 1.4"),
+            ("$7.14", "Earnings per share: Basic $7.14 $5.98 $14.92 $11.86"),
+            ("$0.02", "Net income (loss) per share attributable to CrowdStrike common stockholders: Basic $0.02 $(0.03) $0.06 $(0.20)"),
+            ("$1.01", "Diluted EPS was $1.00 and basic EPS was $1.01 for the quarter."),
+        ];
+        let t = lines.map(|(_, q)| q).join("\n");
+        for (amount, quote) in lines {
+            for m in [Metric::EpsGaap, Metric::EpsNonGaap] {
+                let e = verify_figure(&t, m, &raw(amount, "units", false, quote));
+                assert!(e.unwrap_err().contains("basic"), "{quote}");
+            }
+        }
+        // DUK's "Basic and Diluted" row is diluted, and so is "Diluted and
+        // basic".
+        for (amount, q) in [
+            ("$1.99", "Basic and Diluted $1.99 $1.81 $5.32 $4.81"),
+            ("$1.08", "Diluted and basic EPS were $1.08."),
+            ("$1.08", "Basic EPS was $1.10 and diluted EPS was $1.08."),
+        ] {
+            let f = verify_figure(q, Metric::EpsGaap, &raw(amount, "units", false, q));
+            assert!(f.is_ok(), "{q}: {f:?}");
+        }
+    }
+
+    #[test]
+    fn a_sign_before_the_dollar_and_a_loss_heading_count() {
+        // A minus or parenthesis before "$" (QCOM's "($2.89)") signs the
+        // amount quoted without its "$".
+        let t = "(In millions, except per share data)\nDiluted -$3.89 $1.00 $2.10 $4.00\nDiluted EPS ($2.89) $0.44 $5.45 $3.00";
+        for (amount, quote) in [
+            ("3.89", "Diluted -$3.89 $1.00 $2.10 $4.00"),
+            ("2.89", "Diluted EPS ($2.89) $0.44 $5.45 $3.00"),
+        ] {
+            let e = verify_figure(t, Metric::EpsGaap, &raw(amount, "units", false, quote));
+            assert!(e.is_ok_and(|f| f.value < 0.0), "{quote}");
+            let f = verify_figure(t, Metric::EpsGaap, &raw(amount, "units", true, quote));
+            assert!(f.unwrap().value < 0.0, "{quote}");
+        }
+        // "Earnings per share - $3.89": a dash and a space are a separator.
+        let t = "Earnings per share - $3.89";
+        let f = verify_figure(t, Metric::EpsGaap, &raw("3.89", "units", false, t));
+        assert_eq!(f.unwrap().value, 3.89);
+        // A "$" row under a loss heading is a loss; in a row that signs some
+        // of its figures, an unsigned one has no sign.
+        let t = "(In millions, except per share data)\nRevenue $100 $90\nNet loss per share:\nBasic and diluted $0.50 $0.40\nRevenue $100 $90\nNet loss per share:\nBasic and diluted $0.50 $(0.40)";
+        let row = "Basic and diluted $0.50 $0.40";
+        let e = verify_figure(t, Metric::EpsGaap, &raw("$0.50", "units", false, row));
+        assert!(e.unwrap_err().contains("loss"));
+        let f = verify_figure(t, Metric::EpsGaap, &raw("$0.50", "units", true, row));
+        assert_eq!(f.unwrap().value, -0.5);
+        let row = "Basic and diluted $0.50 $(0.40)";
+        let e = verify_figure(t, Metric::EpsGaap, &raw("$0.50", "units", true, row));
+        assert!(e.unwrap_err().contains("no sign"));
+        // Only a heading that reports a loss signs its rows.
+        for (m, heading) in [
+            (Metric::EpsGaap, "Net income/loss per share:"),
+            (
+                Metric::EpsNonGaap,
+                "Earnings per share, excluding loss on extinguishment:",
+            ),
+        ] {
+            let t = format!("(In millions, except per share data)\n2026 2025\n{heading}\nDiluted (in dollars) $0.45 $0.30");
+            let q = "Diluted (in dollars) $0.45 $0.30";
+            let f = verify_figure(&t, m, &raw("$0.45", "units", false, q));
+            assert_eq!(f.unwrap().value, 0.45, "{heading}");
+        }
+        // The plural heading reports a loss too.
+        let t = "(In millions, except per share data)\n2026 2025\nNet losses per share:\nDiluted (in dollars) $0.45 $0.30";
+        let q = "Diluted (in dollars) $0.45 $0.30";
+        let f = verify_figure(t, Metric::EpsGaap, &raw("$0.45", "units", true, q));
+        assert_eq!(f.unwrap().value, -0.45);
+    }
+
+    #[test]
+    fn gaap_eps_is_not_another_basis_in_its_sentence() {
+        // AIG's and MU's non-GAAP sentences quoted from after their
+        // "Adjusted" or "Non-GAAP"; AMD's continuing-operations row; a core
+        // EPS sentence.
+        let t = "In the third quarter, Adjusted after-tax income was $1.1 billion, or $2.06 per diluted share.\n\
+                 •Non-GAAP net income of $45.90 billion, or $39.93 per diluted share\n\
+                 Diluted earnings from continuing operations $1.46 $1.39 $0.71 $3.69 $1.62\n\
+                 Core EPS of $2.10 for the quarter, and GAAP diluted EPS of $1.90.";
+        for (amount, quote) in [
+            ("$2.06", "or $2.06 per diluted share."),
+            ("$39.93", "or $39.93 per diluted share"),
+            (
+                "$1.46",
+                "Diluted earnings from continuing operations $1.46 $1.39 $0.71 $3.69 $1.62",
+            ),
+            ("$2.10", "Core EPS of $2.10 for the quarter"),
+        ] {
+            let e = verify_figure(t, Metric::EpsGaap, &raw(amount, "units", false, quote));
+            assert!(e.unwrap_err().contains("another basis"), "{quote}");
+        }
+        // Another basis's word that qualifies another figure of the
+        // sentence is no bar (AMD's "operating income was $3.9 billion").
+        let t = "In the quarter, operating income was $3.9 billion, net income was $3.5 billion and diluted earnings per share was $2.09.";
+        let f = verify_figure(t, Metric::EpsGaap, &raw("$2.09", "units", false, t));
+        assert_eq!(f.unwrap().value, 2.09);
+    }
+
+    #[test]
+    fn a_full_year_label_is_no_quarter() {
+        // "FY" and "Full Year" name the year: with them first, the first
+        // column is not the quarter.
+        for head in [
+            "FY 2026 FY 2025 Q4 2026 Q4 2025",
+            "Full Year 2026 Full Year 2025 Q4 2026 Q4 2025",
+        ] {
+            let t = format!("(In millions, except per share data)\n{head}\nTotal revenues 9,000 8,000 2,500 2,200\nDiluted EPS $12.00 $10.00 $3.10 $2.90");
+            let q = "Diluted EPS $12.00 $10.00 $3.10 $2.90";
+            let e = verify_figure(&t, Metric::EpsGaap, &raw("$12.00", "units", false, q));
+            assert_eq!(e.unwrap_err(), CURRENT_COLUMN, "{head}");
+            let q = "Total revenues 9,000 8,000 2,500 2,200";
+            let e = verify_figure(&t, Metric::Revenue, &raw("9,000", "millions", false, q));
+            assert_eq!(e.unwrap_err(), CURRENT_COLUMN, "{head}");
+        }
+        // A quarter first still reads its first column.
+        let q = "Diluted EPS $3.10 $2.90 $12.00 $10.00";
+        // "FY" before a year and a quarter label is that quarter's fiscal
+        // year.
+        for head in [
+            "Q4 2026 Q4 2025 FY 2026 FY 2025",
+            "FY 2026 Q4 FY 2025 Q4 FY 2026 YTD FY 2025 YTD",
+            "Q4 FY 2026 Q4 FY 2025 YTD FY 2026 YTD FY 2025",
+        ] {
+            let t = format!("(In millions, except per share data)\n{head}\n{q}");
+            let f = verify_figure(&t, Metric::EpsGaap, &raw("$3.10", "units", false, q));
+            assert_eq!(f.unwrap().value, 3.10, "{head}");
+        }
+    }
+
+    #[test]
+    fn a_basis_word_names_non_gaap_eps_and_a_scope_word_neither() {
+        // The words that make a figure not GAAP's name a non-GAAP one.
+        let lines = [
+            ("$0.80", "Comparable EPS of $0.80 grew 6%."),
+            ("$2.45", "Operating EPS was $2.45."),
+            ("$2.45", "Operating earnings per share were $2.45, up 9%."),
+            ("$1.10", "Ongoing earnings per share were $1.10."),
+            ("$1.10", "Underlying EPS was $1.10."),
+            ("$1.10", "EPS before special items was $1.10."),
+        ];
+        let t = lines.map(|(_, q)| q).join("\n");
+        for (amount, quote) in lines {
+            let f = verify_figure(&t, Metric::EpsNonGaap, &raw(amount, "units", false, quote));
+            assert!(f.is_ok(), "{quote}: {f:?}");
+            let e = verify_figure(&t, Metric::EpsGaap, &raw(amount, "units", false, quote));
+            assert!(e.unwrap_err().contains("another basis"), "{quote}");
+        }
+        // Continuing operations is a part of the GAAP figures: AMD's row is
+        // neither EPS; EMR's adjusted one is a non-GAAP figure of a part.
+        let amd = "Non-GAAP(*) Quarterly Financial Results\nQ3'26 Q3'25 Y/Y Q2'26 Q/Q\n\
+                   Diluted earnings per share $2.09 $1.20 Up 74% $1.66 Up 26%\n\
+                   Diluted earnings from continuing operations $1.46 $1.39 $0.71 $3.69 $1.62\n\
+                   Adjusted earnings from continuing operations per share $1.62 $1.86";
+        let q = "Adjusted earnings from continuing operations per share $1.62 $1.86";
+        let f = verify_figure(amd, Metric::EpsNonGaap, &raw("$1.62", "units", false, q));
+        assert_eq!(f.unwrap().value, 1.62);
+        let e = verify_figure(amd, Metric::EpsGaap, &raw("$1.62", "units", false, q));
+        assert!(e.unwrap_err().contains("another basis"));
+        let q = "Diluted earnings from continuing operations $1.46 $1.39 $0.71 $3.69 $1.62";
+        for m in [Metric::EpsGaap, Metric::EpsNonGaap] {
+            let e = verify_figure(amd, m, &raw("$1.46", "units", false, q));
+            assert!(e.unwrap_err().contains("continuing operations"), "{m:?}");
+        }
+    }
+
+    #[test]
+    fn a_corroborating_sentence_is_not_cut_at_an_abbreviation() {
+        // Deere without its own "$3.89" lines, and one sentence that states
+        // $2.10 only after "see Note 2. ": an adjusted figure, which a cut
+        // at "Note 2. " made a GAAP one.
+        let deere = include_str!("testdata/de_2026q4_ex99_excerpt.txt");
+        let cut: String = deere
+            .lines()
+            .filter(|l| !l.contains("or $3.89 per share") && !l.starts_with("Fully diluted EPS"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let q = "Diluted 3.89 3.93 17.95 18.50";
+        let gaap =
+            |text: &str| verify_figure(text, Metric::EpsGaap, &raw("3.89", "units", false, q));
+        let adjusted =
+            format!("Adjusted EPS, see Note 2. Reconciliation, was $3.89 per share.\n{cut}");
+        assert!(gaap(&adjusted)
+            .unwrap_err()
+            .contains("no other line states"));
+        // "Deere & Company Inc. " does not end the sentence either; the
+        // sentence still states the figure.
+        let stated =
+            format!("Deere & Company Inc. Diluted EPS was $3.89 per share for the quarter.\n{cut}");
+        assert_eq!(gaap(&stated).unwrap().value, 3.89);
     }
 }
