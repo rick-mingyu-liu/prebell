@@ -1218,12 +1218,29 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
                         "the sentence names {w:?}: a part of the GAAP figures, not a non-GAAP basis"
                     ));
                 }
+                // The words after the figure name it up to the next figure,
+                // ";" or "and": ORCL's "GAAP earnings per share of $1.58 and
+                // Q2 Non-GAAP earnings per share of $2.04" names $2.04.
                 let tail = &after[..to];
                 let tail = &tail[..tail.find(['$', ';']).unwrap_or(tail.len())];
+                let tail = &tail[..tail
+                    .to_ascii_lowercase()
+                    .find(" and ")
+                    .unwrap_or(tail.len())];
+                let own =
+                    basis.is_some() || non_gaap_wording(tail) || basis_anywhere().is_match(tail);
+                // A figure whose own words say GAAP is the GAAP one, whatever
+                // its group or table is titled: the first row of a
+                // reconciliation ("GAAP diluted net income per share $4.80
+                // ...", ADBE's, under "Reconciliation of GAAP to Non-GAAP").
+                if !own && names_gaap(&before[from..]) {
+                    return Err(
+                        "a non-GAAP figure's own label says GAAP or reported: the GAAP figure"
+                            .into(),
+                    );
+                }
                 let title = |t: &Table| t.title().1.into_iter().any(non_gaap_named);
-                let says = basis.is_some()
-                    || non_gaap_wording(tail)
-                    || basis_anywhere().is_match(tail)
+                let says = own
                     || group.is_some_and(non_gaap_named)
                     || match &table {
                         Some(t) => title(t),
@@ -7143,8 +7160,9 @@ mod tests {
             ("$2.20", mdt),
             ("$4.80", adbe),
         ] {
+            // Deere's names no basis; MDT's and ADBE's say GAAP.
             let e = verify_figure(t, Metric::EpsNonGaap, &raw(amount, "units", false, quote));
-            assert!(e.unwrap_err().contains("non-GAAP basis"), "{amount}");
+            assert!(e.unwrap_err().contains("a non-GAAP figure's"), "{amount}");
         }
         for (amount, quote) in [
             ("$1.34", mdt),
@@ -7153,6 +7171,49 @@ mod tests {
         ] {
             let f = verify_figure(t, Metric::EpsNonGaap, &raw(amount, "units", false, quote));
             assert!(f.is_ok(), "{amount}: {f:?}");
+        }
+    }
+
+    #[test]
+    fn a_figure_labelled_gaap_is_not_the_non_gaap_one() {
+        // The GAAP row of a reconciliation (ADBE's, HD's, LOW's wording):
+        // its table's title names non-GAAP, its own label says GAAP.
+        let t = "Reconciliation of GAAP to Non-GAAP Results\n(In millions, except per share amounts)\n2026 2025\n\
+                 GAAP diluted net income per share $4.80 $4.45\n\
+                 Diluted earnings per share (GAAP) $3.72 $3.62\n\
+                 Diluted Earnings Per Share, As Reported $2.98 $2.88\n\
+                 Non-GAAP diluted net income per share $6.38 $5.50";
+        for (amount, quote) in [
+            ("$4.80", "GAAP diluted net income per share $4.80 $4.45"),
+            ("$3.72", "Diluted earnings per share (GAAP) $3.72 $3.62"),
+            (
+                "$2.98",
+                "Diluted Earnings Per Share, As Reported $2.98 $2.88",
+            ),
+        ] {
+            let e = verify_figure(t, Metric::EpsNonGaap, &raw(amount, "units", false, quote));
+            assert!(e.unwrap_err().contains("says GAAP"), "{quote}");
+        }
+        let q = "Non-GAAP diluted net income per share $6.38 $5.50";
+        let f = verify_figure(t, Metric::EpsNonGaap, &raw("$6.38", "units", false, q));
+        assert_eq!(f.unwrap().value, 6.38);
+        // In prose, the words after a figure name it only up to "and": what
+        // follows "and" names the next figure (ORCL's, COP's, AIG's).
+        let lines = [
+            ("$1.58", "$2.04", "Q2 GAAP earnings per share of $1.58 and Q2 Non-GAAP earnings per share of $2.04."),
+            ("$3.34", "$3.27", "Reported third-quarter 2026 earnings per share of $3.34 and adjusted earnings per share of $3.27."),
+            ("$1.60", "$2.06", "Net income per diluted share of $1.60 and Adjusted after-tax income* (AATI) per diluted share of $2.06"),
+        ];
+        let t = lines.map(|(_, _, q)| q).join("\n");
+        for (gaap, non_gaap, quote) in lines {
+            let e = verify_figure(&t, Metric::EpsNonGaap, &raw(gaap, "units", false, quote));
+            assert!(e.is_err(), "{quote}: {e:?}");
+            let f = verify_figure(
+                &t,
+                Metric::EpsNonGaap,
+                &raw(non_gaap, "units", false, quote),
+            );
+            assert!(f.is_ok(), "{quote}: {f:?}");
         }
     }
 
