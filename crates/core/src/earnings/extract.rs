@@ -6402,6 +6402,11 @@ mod tests {
             let f = verify_figure(&t, m, &raw("$0.45", "units", false, q));
             assert_eq!(f.unwrap().value, 0.45, "{heading}");
         }
+        // The plural heading reports a loss too.
+        let t = "(In millions, except per share data)\n2026 2025\nNet losses per share:\nDiluted (in dollars) $0.45 $0.30";
+        let q = "Diluted (in dollars) $0.45 $0.30";
+        let f = verify_figure(t, Metric::EpsGaap, &raw("$0.45", "units", true, q));
+        assert_eq!(f.unwrap().value, -0.45);
     }
 
     #[test]
