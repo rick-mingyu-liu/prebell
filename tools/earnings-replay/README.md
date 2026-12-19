@@ -28,7 +28,8 @@ line each: `same`, `DIFFERENT value …` or `REFUSED …`.
 ## Run
 
 From the repository root. `WORK` defaults to `tools/earnings-replay/work`
-(git-ignored).
+(git-ignored). Keep it out of `/tmp`: a clean-up there once removed the
+exhibits in the middle of a comparison.
 
 ```bash
 # Once: the published checks' facts (live D1 and R2, read-only) and their
