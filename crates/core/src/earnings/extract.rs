@@ -704,13 +704,32 @@ fn total_revenue_row(label: &str) -> bool {
 /// carry no size word, are not dividends and, in a row of several periods,
 /// follow the same column rule; a sign has evidence next to it.
 pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figure, String> {
+    verify(text, metric, raw, None).map(|(f, _)| f)
+}
+
+/// `verify_figure`, and whether the figure is a cell of a row whose column
+/// a trusted year header gave (`column_trust`). With `own`, the quote is a
+/// line or a sentence of the release that the checker reads itself
+/// (`Table::corroborated`, `other_period_row`): it is in the release, so
+/// only its length is checked; the lines are not built again; and it is not
+/// held against the other rows in turn (`other_period_row` would call back).
+fn verify(
+    text: &str,
+    metric: Metric,
+    raw: &RawFigure,
+    own: Option<&Lines>,
+) -> Result<(Figure, bool), String> {
     let unit = metric.unit();
     let quote = collapse(&raw.quote);
     let amount = collapse(&raw.amount);
     if amount.is_empty() {
         return Err("empty amount".into());
     }
-    if !verify_quote(text, &quote) {
+    let found = match own {
+        Some(_) => verify_quote(&quote, &quote),
+        None => verify_quote(text, &quote),
+    };
+    if !found {
         return Err("quote not found in the press release".into());
     }
     if extract_numbers(&amount, Lang::En).len() != 1 {
@@ -734,12 +753,10 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
     }
     // A per-share quote's table, read once for its group, its stub and its
     // columns.
-    let lines = (unit == Unit::UsdPerShare).then(|| Lines::new(text));
-    let quote_at = lines.as_ref().and_then(|l| l.doc.find(&quote));
-    let table = lines
-        .as_ref()
-        .zip(quote_at)
-        .and_then(|(l, q)| Table::at(l, q));
+    let built = (own.is_none() && unit == Unit::UsdPerShare).then(|| Lines::new(text));
+    let lines: Option<&Lines> = own.or(built.as_ref()).filter(|_| unit == Unit::UsdPerShare);
+    let quote_at = lines.and_then(|l| l.doc.find(&quote));
+    let table = lines.zip(quote_at).and_then(|(l, q)| Table::at(l, q));
     let group = table.as_ref().and_then(Table::group);
     names_metric(metric, label, &amount, &quote[at + amount.len()..], group)?;
     // Read the number in place, so a size word after it ("102.5 billion")
@@ -764,6 +781,9 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
     // A bare per-share row read through its stub (`Table::per_share_stub`),
     // whose figure must be stated elsewhere too (`Table::corroborated`).
     let mut bare = false;
+    // A per-share figure that is one cell of a row of periods, and whether
+    // a trusted header gave its column; `None` for a figure in prose.
+    let mut row = None;
     let scale = match unit {
         Unit::Usd if n.multiplier == 1.0 => {
             // A bare table number: only a scale the document itself states,
@@ -858,7 +878,6 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
             // third-quarter 2025 earnings of $1.7 billion, or $1.38 per
             // share.") is read with the words before it on its line.
             let lead = lines
-                .as_ref()
                 .zip(quote_at)
                 .map_or("", |(l, q)| &l.doc[l.starts[l.line_of(q)]..q]);
             let before = format!("{lead}{label}");
@@ -898,10 +917,12 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
                         .is_some_and(|&(s, _)| no_words(at + amount.len(), s)),
                     _ => no_words(cells[col - 1].1, at),
                 };
-                if in_row && !current_column(table.as_ref(), &quote, &cells, col) {
-                    return Err(CURRENT_COLUMN.into());
-                }
                 if in_row {
+                    let (current, trusted) = column_trust(table.as_ref(), &quote, &cells, col);
+                    if !current {
+                        return Err(CURRENT_COLUMN.into());
+                    }
+                    row = Some(trusted);
                     table_scale = table.as_ref().map(|t| t.scale);
                 }
                 // A lone per-share cell may be prose: only its group counts.
@@ -946,14 +967,102 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
             value.abs()
         ));
     }
-    Ok(Figure {
-        value,
-        unit,
-        amount,
-        scale,
-        quote,
-        table_scale,
-    })
+    // A GAAP EPS figure in prose that the release's own table gives to
+    // another period (`other_period_row`).
+    if metric == Metric::EpsGaap && row.is_none() && own.is_none() {
+        let span = quote_at.map(|q| (q, q + quote.len()));
+        if let Some(r) = lines.and_then(|l| other_period_row(text, l, span, value)) {
+            let cut: String = r.chars().take(60).collect();
+            return Err(format!(
+                "the release's table gives this amount to another period (row {cut:?})"
+            ));
+        }
+    }
+    Ok((
+        Figure {
+            value,
+            unit,
+            amount,
+            scale,
+            quote,
+            table_scale,
+        },
+        row == Some(true),
+    ))
+}
+
+/// The table row that gives a prose GAAP EPS figure to another period, if
+/// one does: Deere's "For fiscal year 2026, net income ... was $4.860
+/// billion, or $17.95 per share" against its "Fully diluted EPS $3.89 $3.93
+/// $17.95 $18.50", LOW's "compared to diluted EPS of $2.88 in the third
+/// quarter of 2025". A row testifies when it holds the amount as one of its
+/// per-share cells, the checker itself verifies it as GAAP diluted EPS at
+/// another cell (`verify`: it names the metric, is not basic or another
+/// basis, and so on), and a trusted year header gave that cell's column
+/// (`column_trust`): a row read by the first-number fallback proves
+/// nothing, its order is a guess. No row testifies once any row verifies at
+/// the amount itself, trusted or not ("$1.20 $1.07" in the quarter's table
+/// and "$3.50 $1.20" in the year to date's). The rows are the lines where
+/// the amount is written outside the quote's own, in document order, at
+/// most `CORROBORATING_PLACES` of them; an amount no row holds is left
+/// alone.
+fn other_period_row<'a>(
+    text: &str,
+    l: &'a Lines,
+    quote: Option<(usize, usize)>,
+    value: f64,
+) -> Option<&'a str> {
+    let doc = l.doc.as_str();
+    let digits = format!("{:.2}", value.abs());
+    let own = quote.map(|(s, e)| l.line_of(s)..=l.line_of(e.saturating_sub(1)));
+    let verifies = |row: &str, amount: &str, negative: bool| {
+        let raw = RawFigure {
+            amount: amount.into(),
+            scale: "units".into(),
+            negative,
+            quote: row.into(),
+        };
+        verify(text, Metric::EpsGaap, &raw, Some(l)).ok()
+    };
+    let mut against = None;
+    let mut read: Vec<usize> = Vec::new();
+    for (at, _) in doc.match_indices(&digits) {
+        let i = l.line_of(at);
+        if read.contains(&i) || own.as_ref().is_some_and(|o| o.contains(&i)) {
+            continue;
+        }
+        // A row of per-share figures with the amount as one whole cell.
+        let row = l.line(i, doc.len());
+        let cells: Vec<&str> = row_cells(row)
+            .into_iter()
+            .map(|(s, e)| &row[s..e])
+            .filter(|c| c.contains('.'))
+            .collect();
+        if cells.len() < 2 || !cells.contains(&digits.as_str()) || non_gaap_wording(row) {
+            continue;
+        }
+        if read.len() == CORROBORATING_PLACES {
+            break;
+        }
+        read.push(i);
+        if verifies(row, &digits, value < 0.0).is_some_and(|(f, _)| f.value == value) {
+            return None;
+        }
+        if against.is_none() {
+            // The cell the row verifies at, if any, with its own sign.
+            let other = row_cells(row).into_iter().find_map(|(s, e)| {
+                let cell = &row[s..e];
+                let negative = row[..s].trim_end_matches('$').ends_with(['(', '-', '−']);
+                (cell.contains('.') && cell != digits)
+                    .then(|| verifies(row, cell, negative))
+                    .flatten()
+            });
+            if other.is_some_and(|(_, trusted)| trusted) {
+                against = Some(row);
+            }
+        }
+    }
+    against
 }
 
 /// Places in the exhibit where a bare row's figure is written with "$"
@@ -1506,7 +1615,7 @@ impl<'a> Table<'a> {
                 let amount = &doc[at..end];
                 let states = |quote: &str| {
                     !non_gaap_wording(quote)
-                        && verify_figure(
+                        && verify(
                             text,
                             Metric::EpsGaap,
                             &RawFigure {
@@ -1515,8 +1624,9 @@ impl<'a> Table<'a> {
                                 negative: value < 0.0,
                                 quote: quote.into(),
                             },
+                            Some(l),
                         )
-                        .is_ok_and(|f| f.value == value)
+                        .is_ok_and(|(f, _)| f.value == value)
                 };
                 let sentence = &line[s..e];
                 states(sentence) || sentence != line && states(line)
@@ -1910,8 +2020,20 @@ fn current_column(
     cells: &[(usize, usize)],
     col: usize,
 ) -> bool {
+    column_trust(table, quote, cells, col).0
+}
+
+/// `current_column`, and whether a trusted header gave the column: the
+/// header's years place the latest one. The first-number fallbacks (no
+/// header, an untrusted one) and the pro forma reading are not trusted.
+fn column_trust(
+    table: Option<&Table>,
+    quote: &str,
+    cells: &[(usize, usize)],
+    col: usize,
+) -> (bool, bool) {
     let Some((t, h)) = table.and_then(|t| Some((t, t.header()?))) else {
-        return col == 0;
+        return (col == 0, false);
     };
     let years = &h.years;
     // Pro forma (or other unreported) columns are never the figure; with
@@ -1934,10 +2056,10 @@ fn current_column(
                 .is_some_and(|p| p.contains(&true) && p.contains(&false))
     }) {
         let Some(pro_forma) = bases else {
-            return false;
+            return (false, false);
         };
         if pro_forma.len() != cells.len() || pro_forma[col] || !t.quarter_only(h.line) {
-            return false;
+            return (false, false);
         }
         let reported: Vec<usize> = (0..years.len()).filter(|&i| !pro_forma[i]).collect();
         let latest = years.iter().max().copied();
@@ -1946,12 +2068,12 @@ fn current_column(
             .copied()
             .filter(|&i| Some(years[i]) == latest)
             .collect();
-        return current == [col];
+        return (current == [col], false);
     }
     if col == 0 && cells.len() > years.len() {
         let (s, e) = cells[0];
         if e - s <= 2 && quote[..s].ends_with('(') && quote[e..].starts_with(')') {
-            return false;
+            return (false, false);
         }
     }
     let mut distinct = years.clone();
@@ -1966,7 +2088,7 @@ fn current_column(
         Some(true)
     };
     if quarter_first == Some(false) {
-        return false;
+        return (false, false);
     }
     let blocks = k >= 2
         && years.len() % k == 0
@@ -1987,7 +2109,10 @@ fn current_column(
         && (quarter_first == Some(true)
             || quarter_first.is_none() && t.titled_quarter_first(h.line, years.len() / k));
     if trusted {
-        years[..k].iter().position(|&y| y == latest) == Some(col)
+        (
+            years[..k].iter().position(|&y| y == latest) == Some(col),
+            true,
+        )
     } else {
         // Repeated years with no period labels at all, neither a period
         // length on the header or its label line ("Three Months Ended ...")
@@ -1995,7 +2120,10 @@ fn current_column(
         let unlabelled = repeated
             && quarter_first.is_none()
             && (0..years.len()).all(|i| years[i] != latest || h.periods[i].is_none());
-        col == 0 && years[0] == latest && !unlabelled && first_is_newest(&h, &distinct)
+        (
+            col == 0 && years[0] == latest && !unlabelled && first_is_newest(&h, &distinct),
+            false,
+        )
     }
 }
 
@@ -6528,5 +6656,123 @@ mod tests {
         let stated =
             format!("Deere & Company Inc. Diluted EPS was $3.89 per share for the quarter.\n{cut}");
         assert_eq!(gaap(&stated).unwrap().value, 3.89);
+    }
+
+    const OTHER_PERIOD: &str = "the release's table gives this amount to another period";
+
+    #[test]
+    fn a_row_read_by_the_first_number_fallback_is_no_witness() {
+        // An oldest-first row with no year header is read at its first
+        // number, here the prior year's: a guess. The sentence stating the
+        // quarter's $1.20 still verifies.
+        let q = "Diluted earnings per share were $1.20 in the third quarter.";
+        let t = format!(
+            "{q}\n(In millions, except per share data)\nDiluted earnings per share $1.07 $1.20"
+        );
+        let row = "Diluted earnings per share $1.07 $1.20";
+        let f = verify_figure(&t, Metric::EpsGaap, &raw("$1.07", "units", false, row));
+        assert_eq!(f.unwrap().value, 1.07);
+        let f = verify_figure(&t, Metric::EpsGaap, &raw("$1.20", "units", false, q));
+        assert_eq!(f.unwrap().value, 1.20);
+        // A table with no scale heading at all: the same.
+        let t = format!("{q}\nDiluted earnings per share $1.07 $1.20");
+        let f = verify_figure(&t, Metric::EpsGaap, &raw("$1.20", "units", false, q));
+        assert_eq!(f.unwrap().value, 1.20);
+        // An untrusted header (more cells than years): the same.
+        let t = format!(
+            "{q}\n(In millions, except per share data)\n2026 2025\nDiluted earnings per share $1.07 $1.20 $3.10"
+        );
+        let f = verify_figure(&t, Metric::EpsGaap, &raw("$1.20", "units", false, q));
+        assert_eq!(f.unwrap().value, 1.20);
+    }
+
+    #[test]
+    fn a_prose_eps_figure_the_table_gives_to_another_period_is_refused() {
+        // Deere: the full year's and the prior year's figures in prose are
+        // cells of "Fully diluted EPS $3.89 $3.93 $17.95 $18.50".
+        let deere = include_str!("testdata/de_2026q4_ex99_excerpt.txt");
+        let sentence = |from: &str, to: &str| {
+            let s = deere.find(from).unwrap();
+            let e = s + deere[s..].find(to).unwrap() + to.len();
+            &deere[s..e]
+        };
+        let opening = sentence("Deere & Company reported net income", "November 2, 2025.");
+        let year = sentence("For fiscal year 2026", "in fiscal 2025.");
+        for (amount, quote) in [("$3.93", opening), ("$17.95", year), ("$18.50", year)] {
+            let e = verify_figure(deere, Metric::EpsGaap, &raw(amount, "units", false, quote));
+            assert!(e.unwrap_err().starts_with(OTHER_PERIOD), "{amount}");
+        }
+        // Quoted from after the comma, as a model cuts it.
+        let cut = "or $17.95 per share, compared with $5.027 billion, or $18.50 per share, in fiscal 2025.";
+        let e = verify_figure(deere, Metric::EpsGaap, &raw("$17.95", "units", false, cut));
+        assert!(e.unwrap_err().starts_with(OTHER_PERIOD));
+        // The quarter's own figure verifies, in prose as in its rows.
+        let f = verify_figure(
+            deere,
+            Metric::EpsGaap,
+            &raw("$3.89", "units", false, opening),
+        );
+        assert_eq!(f.unwrap().value, 3.89);
+        // The rule is for GAAP EPS: not for the same sentence as non-GAAP.
+        let r = verify_figure(
+            deere,
+            Metric::EpsNonGaap,
+            &raw("$17.95", "units", false, year),
+        );
+        assert!(!r.is_err_and(|e| e.starts_with(OTHER_PERIOD)));
+
+        // A header read newest-last: the row is trusted at its second cell,
+        // and the prior year's sentence (LOW's wording) is refused.
+        let now = "Diluted earnings per share were $2.98 in the third quarter.";
+        let prior = "compared to diluted EPS of $2.88 in the third quarter of 2025.";
+        let t = format!(
+            "{now}\n{prior}\n(In millions, except per share data)\n2025 2026\nDiluted earnings per common share $2.88 $2.98"
+        );
+        let f = verify_figure(&t, Metric::EpsGaap, &raw("$2.98", "units", false, now));
+        assert_eq!(f.unwrap().value, 2.98);
+        let e = verify_figure(&t, Metric::EpsGaap, &raw("$2.88", "units", false, prior));
+        assert!(e.unwrap_err().starts_with(OTHER_PERIOD));
+    }
+
+    #[test]
+    fn a_prose_eps_figure_no_row_gives_to_another_period_verifies() {
+        let head = "(In millions, except per share data)\n2026 2025";
+        let q = "Diluted earnings per share were $1.20 in the third quarter.";
+        let ok = |t: &str| {
+            let f = verify_figure(t, Metric::EpsGaap, &raw("$1.20", "units", false, q));
+            assert_eq!(f.unwrap().value, 1.20, "{t}");
+        };
+        // The amount is in no table.
+        ok(&format!(
+            "{q}\n{head}\nDiluted earnings per share $2.34 $2.10"
+        ));
+        // It is the prior cell of the year to date's row and the current
+        // cell of the quarter's, which comes later.
+        ok(&format!(
+            "{q}\n{head}\nNine months\nDiluted earnings per share $3.50 $1.20\n{head}\nThree months\nDiluted earnings per share $1.20 $1.07"
+        ));
+        // Both of a row's cells say it.
+        ok(&format!(
+            "{q}\n{head}\nDiluted earnings per share $1.20 $1.20"
+        ));
+        // A basic row, an adjusted row and a row of another kind of share
+        // figure are no witnesses: none verifies as GAAP diluted EPS.
+        ok(&format!(
+            "{q}\n{head}\nBasic earnings per share $1.25 $1.20"
+        ));
+        ok(&format!(
+            "{q}\n{head}\nAdjusted diluted earnings per share $1.31 $1.20"
+        ));
+        ok(&format!(
+            "{q}\n{head}\nDiluted earnings from continuing operations $1.31 $1.20"
+        ));
+        // A row is refused or read by its own column, as before: the rule
+        // is for prose.
+        let t = format!(
+            "{head}\nDiluted earnings per share $1.31 $1.20\n{head}\nDiluted EPS $1.20 $1.07"
+        );
+        let row = "Diluted EPS $1.20 $1.07";
+        let f = verify_figure(&t, Metric::EpsGaap, &raw("$1.20", "units", false, row));
+        assert_eq!(f.unwrap().value, 1.20);
     }
 }
