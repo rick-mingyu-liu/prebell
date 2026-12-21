@@ -711,13 +711,16 @@ pub fn verify_figure(text: &str, metric: Metric, raw: &RawFigure) -> Result<Figu
 /// a trusted year header gave (`column_trust`). With `own`, the quote is a
 /// line or a sentence of the release that the checker reads itself
 /// (`Table::corroborated`, `other_period_row`): it is in the release, so
-/// only its length is checked; the lines are not built again; and it is not
-/// held against the other rows in turn (`other_period_row` would call back).
+/// only its length is checked, and not even that when the flag with the
+/// lines says any length will do (a row as short as "Diluted $1.20 $1.07"
+/// is under the 20 characters asked of a model's quote); the lines are not
+/// built again; and it is not held against the other rows in turn
+/// (`other_period_row` would call back).
 fn verify(
     text: &str,
     metric: Metric,
     raw: &RawFigure,
-    own: Option<&Lines>,
+    own: Option<(&Lines, bool)>,
 ) -> Result<(Figure, bool), String> {
     let unit = metric.unit();
     let quote = collapse(&raw.quote);
@@ -726,7 +729,7 @@ fn verify(
         return Err("empty amount".into());
     }
     let found = match own {
-        Some(_) => verify_quote(&quote, &quote),
+        Some((_, any_length)) => any_length || verify_quote(&quote, &quote),
         None => verify_quote(text, &quote),
     };
     if !found {
@@ -754,7 +757,10 @@ fn verify(
     // A per-share quote's table, read once for its group, its stub and its
     // columns.
     let built = (own.is_none() && unit == Unit::UsdPerShare).then(|| Lines::new(text));
-    let lines: Option<&Lines> = own.or(built.as_ref()).filter(|_| unit == Unit::UsdPerShare);
+    let lines: Option<&Lines> = own
+        .map(|(l, _)| l)
+        .or(built.as_ref())
+        .filter(|_| unit == Unit::UsdPerShare);
     let quote_at = lines.and_then(|l| l.doc.find(&quote));
     let table = lines.zip(quote_at).and_then(|(l, q)| Table::at(l, q));
     let group = table.as_ref().and_then(Table::group);
@@ -1002,7 +1008,9 @@ fn verify(
 /// (`column_trust`): a row read by the first-number fallback proves
 /// nothing, its order is a guess. No row testifies once any row verifies at
 /// the amount itself, trusted or not ("$1.20 $1.07" in the quarter's table
-/// and "$3.50 $1.20" in the year to date's). The rows are the lines where
+/// and "$3.50 $1.20" in the year to date's). A row is the release's own
+/// line whatever its length: "Diluted $1.20 $1.07" keeps a figure and
+/// testifies like a longer one. The rows are the lines where
 /// the amount is written outside the quote's own, in document order, at
 /// most `CORROBORATING_PLACES` of them; an amount no row holds is left
 /// alone.
@@ -1022,7 +1030,7 @@ fn other_period_row<'a>(
             negative,
             quote: row.into(),
         };
-        verify(text, Metric::EpsGaap, &raw, Some(l)).ok()
+        verify(text, Metric::EpsGaap, &raw, Some((l, true))).ok()
     };
     let mut against = None;
     let mut read: Vec<usize> = Vec::new();
@@ -1624,7 +1632,7 @@ impl<'a> Table<'a> {
                                 negative: value < 0.0,
                                 quote: quote.into(),
                             },
-                            Some(l),
+                            Some((l, false)),
                         )
                         .is_ok_and(|(f, _)| f.value == value)
                 };
@@ -6766,6 +6774,18 @@ mod tests {
         ok(&format!(
             "{q}\n{head}\nDiluted earnings from continuing operations $1.31 $1.20"
         ));
+        // A row under a quote's 20 characters is the release's own line all
+        // the same: it keeps the figure, and right under its year header
+        // it testifies. (Under a group line such as "Earnings per share:"
+        // the header is not trusted, and the row keeps but does not
+        // testify.)
+        ok(&format!(
+            "{q}\n{head}\nNine months\nDiluted earnings per share $3.50 $1.20\n{head}\nThree months\nEarnings per share:\nDiluted $1.20 $1.07"
+        ));
+        let prior = "compared to diluted EPS of $1.07 in the third quarter of 2025.";
+        let t = format!("{q}\n{prior}\n{head}\nDiluted $1.20 $1.07");
+        let e = verify_figure(&t, Metric::EpsGaap, &raw("$1.07", "units", false, prior));
+        assert!(e.unwrap_err().starts_with(OTHER_PERIOD));
         // A row is refused or read by its own column, as before: the rule
         // is for prose.
         let t = format!(
