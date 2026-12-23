@@ -1731,11 +1731,14 @@ fn period_words_only(s: &str) -> bool {
 /// lists the year first), "YTD", "Year-to-Date". "FY" right before a year
 /// and a quarter or YTD label names the fiscal year of that one period:
 /// "FY 2026 Q3 FY 2025 Q3 FY 2026 YTD FY 2025 YTD" is two quarters, then
-/// two years to date.
+/// two years to date. A count of quarters is the year to date or the year
+/// ("Three Quarters Ended", "First Two Quarters", "Four Fiscal Quarters",
+/// "3 Quarters Ended");
+/// "Quarters Ended" with no count (MCD's) is each year's quarter.
 fn period_length() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:(three\s+months|thirteen\s+weeks|quarters?|q[1-4]|fy\s*'?\d{2,4}\s+(?:q[1-4]|quarter))|six\s+months|nine\s+months|twelve\s+months|full[\s-]+year|fy\s*'?\d{2,4}\s+(?:ytd|year-to-date)|fy|years?|ytd|year-to-date)\b")
+        Regex::new(r"(?i)\b(?:(?:two|three|four|[2-4])\s+(?:fiscal\s+)?quarters|(three\s+months|thirteen\s+weeks|quarters?|q[1-4]|fy\s*'?\d{2,4}\s+(?:q[1-4]|quarter))|six\s+months|nine\s+months|twelve\s+months|full[\s-]+year|fy\s*'?\d{2,4}\s+(?:ytd|year-to-date)|fy|years?|ytd|year-to-date)\b")
             .expect("valid built-in regex")
     })
 }
@@ -6465,6 +6468,41 @@ mod tests {
             let t = format!("(In millions, except per share data)\n{head}\n{q}");
             let f = verify_figure(&t, Metric::EpsGaap, &raw("$3.10", "units", false, q));
             assert_eq!(f.unwrap().value, 3.10, "{head}");
+        }
+    }
+
+    #[test]
+    fn several_quarters_are_no_quarter() {
+        // "Three Quarters Ended" is the year to date: with it first, the
+        // first column is not the quarter (it read as "Quarters", the
+        // quarter, and gave the nine months' $3.50 as the quarter's EPS).
+        let q = "Diluted EPS $3.50 $3.10 $1.20 $1.07";
+        for labels in [
+            "Three Quarters Ended Quarter Ended",
+            "Three Quarters Ended Third Quarter Ended",
+            "Three Quarters Ended Three Months Ended",
+            "First Three Quarters Third Quarter",
+            "Three Fiscal Quarters Ended Fiscal Quarter Ended",
+            "Two Quarters Ended Quarter Ended",
+            "3 Quarters Ended Quarter Ended",
+        ] {
+            let t =
+                format!("(In millions, except per share data)\n{labels}\n2026 2025 2026 2025\n{q}");
+            let e = verify_figure(&t, Metric::EpsGaap, &raw("$3.50", "units", false, q));
+            assert_eq!(e.unwrap_err(), CURRENT_COLUMN, "{labels}");
+        }
+        // The quarter first still reads its first column, and "Quarters
+        // Ended" with no count (MCD's) is the quarter of each year.
+        let q = "Diluted EPS $1.20 $1.07 $3.50 $3.10";
+        for labels in [
+            "Quarter Ended Three Quarters Ended",
+            "Third Quarter First Three Quarters",
+            "Quarters Ended September 30, Nine Months Ended September 30,",
+        ] {
+            let t =
+                format!("(In millions, except per share data)\n{labels}\n2026 2025 2026 2025\n{q}");
+            let f = verify_figure(&t, Metric::EpsGaap, &raw("$1.20", "units", false, q));
+            assert_eq!(f.unwrap().value, 1.20, "{labels}");
         }
     }
 
