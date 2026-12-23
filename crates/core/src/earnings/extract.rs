@@ -1732,12 +1732,13 @@ fn period_words_only(s: &str) -> bool {
 /// and a quarter or YTD label names the fiscal year of that one period:
 /// "FY 2026 Q3 FY 2025 Q3 FY 2026 YTD FY 2025 YTD" is two quarters, then
 /// two years to date. A count of quarters is the year to date or the year
-/// ("Three Quarters Ended", "First Two Quarters", "Four Fiscal Quarters");
+/// ("Three Quarters Ended", "First Two Quarters", "Four Fiscal Quarters",
+/// "3 Quarters Ended");
 /// "Quarters Ended" with no count (MCD's) is each year's quarter.
 fn period_length() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:(?:two|three|four)\s+(?:fiscal\s+)?quarters|(three\s+months|thirteen\s+weeks|quarters?|q[1-4]|fy\s*'?\d{2,4}\s+(?:q[1-4]|quarter))|six\s+months|nine\s+months|twelve\s+months|full[\s-]+year|fy\s*'?\d{2,4}\s+(?:ytd|year-to-date)|fy|years?|ytd|year-to-date)\b")
+        Regex::new(r"(?i)\b(?:(?:two|three|four|[2-4])\s+(?:fiscal\s+)?quarters|(three\s+months|thirteen\s+weeks|quarters?|q[1-4]|fy\s*'?\d{2,4}\s+(?:q[1-4]|quarter))|six\s+months|nine\s+months|twelve\s+months|full[\s-]+year|fy\s*'?\d{2,4}\s+(?:ytd|year-to-date)|fy|years?|ytd|year-to-date)\b")
             .expect("valid built-in regex")
     })
 }
@@ -6483,6 +6484,7 @@ mod tests {
             "First Three Quarters Third Quarter",
             "Three Fiscal Quarters Ended Fiscal Quarter Ended",
             "Two Quarters Ended Quarter Ended",
+            "3 Quarters Ended Quarter Ended",
         ] {
             let t =
                 format!("(In millions, except per share data)\n{labels}\n2026 2025 2026 2025\n{q}");
