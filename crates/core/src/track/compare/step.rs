@@ -16,7 +16,8 @@
 //! 2. `Write`: claim a call, count the try, call the writer, store its reply
 //!    as `Replied`. No parse and no check; no pattern is compiled.
 //! 3. `Replied`: count the check try, compile the checks' patterns, read the
-//!    stored reply and run the code checks. "Nothing" is `empty`, no point
+//!    stored reply and run the code checks; a was-point they pass is also
+//!    looked for in the new report's stored text. "Nothing" is `empty`, no point
 //!    left is `refused` (final, no judge). Else, in the same message:
 //! 4. `Checked`: claim a call, count the judge try, call the judge, store
 //!    its reply as `Judged`, and in the same message:
@@ -43,12 +44,12 @@
 //!   measured in V8, up to 76 on a first call.
 //! - `track:compare` 11: a last writer or judge call that fails, 7 D1
 //!   queries, the call, an alert (2) and the next message. The check stage
-//!   with its judge uses 10, the brief stage 9. Up to `TAKE_UP_MAX` (10)
+//!   with its judge uses 11 too (10 without a was-point), the brief stage 9. Up to `TAKE_UP_MAX` (10)
 //!   more for rows of reports seen first. CPU: the brief stage builds
 //!   one brief (about 20 ms, up to 57 on a first call) from up to five
 //!   reports' stored sections, plus reading them; the check stage compiles
-//!   its patterns and checks 8 points on a brief at its ceiling (7 ms,
-//!   about 50 on a first call).
+//!   its patterns, checks 8 points on a brief at its ceiling and looks for a
+//!   was-point's words in 500 KB of text (24 ms, up to 65 on a first call).
 //!
 //! Alert delivery after the job adds at most `alerts::MAX_ALERTS` (20) posts
 //! and `alerts::DELIVERY_D1` (2) queries to either.
@@ -577,6 +578,36 @@ fn check_points(rec: &mut Record, items: Vec<Result<Point, String>>, brief: &Bri
     !kept.is_empty()
 }
 
+/// Refuses the was-points the other checks passed whose words still stand in
+/// the new report's stored text (one D1 query, made only for such a point),
+/// or all of them when that text cannot be read; whether any point is left.
+async fn refuse_still_said(rec: &mut Record, brief: &Brief, texts: &dyn TextStore) -> bool {
+    let points = sent(rec);
+    let of: Vec<(usize, &str)> = points
+        .iter()
+        .filter(|(_, p)| p.quote.is_none())
+        .filter_map(|(i, p)| Some((*i, p.was.as_deref()?)))
+        .collect();
+    if of.is_empty() {
+        return !points.is_empty();
+    }
+    let wases: Vec<&str> = of.iter().map(|(_, w)| *w).collect();
+    let refusals = match texts.report_texts(&[&rec.accession]).await {
+        Ok(t) if t.iter().any(|t| !t.body.trim().is_empty()) => {
+            check::still_said(&wases, brief, &t)
+        }
+        unread => {
+            let why = unread.err().unwrap_or("no text is stored for it".into());
+            let why = format!("was: not looked for in the new report's text: {why}");
+            vec![Some(why); of.len()]
+        }
+    };
+    for ((i, _), why) in of.iter().zip(refusals) {
+        rec.points[*i].refusals.extend(why);
+    }
+    !sent(rec).is_empty()
+}
+
 /// The points sent to the judge, with their positions: usable and not
 /// refused by code (read before verdicts are applied).
 fn sent(rec: &Record) -> Vec<(usize, Point)> {
@@ -691,7 +722,8 @@ impl Open<'_> {
 /// candidates, the comparison, the month's count, the claim, the try's
 /// write, the reply's write); check with the judge 7 (the candidates, the
 /// comparison, the check try's write, the claim, the judge try's write, the
-/// reply's write, the final write), 4 when it ends without the judge; a
+/// reply's write, the final write), 4 when it ends without the judge, and 1
+/// more (the new report's text) when a was-point passed the other checks; a
 /// judge retry 6; the verdicts alone 3; a comparison past its deadline 3.
 /// Plus 1 (the report rows) for a later stage while another comparison is at
 /// its brief stage, 1 for each other report seen first (`TAKE_UP_MAX` at
@@ -827,7 +859,7 @@ pub async fn compare_tick(
         }
     };
     match l.rec.stage {
-        Stage::Replied => step.check(l, models.judge).await,
+        Stage::Replied => step.check(l, models.judge, texts).await,
         Stage::Checked => step.judge(l, models.judge).await,
         Stage::Judged => step.verdicts(l.rec).await,
         _ => step.write(l, models.writer).await,
@@ -1096,7 +1128,12 @@ impl Step<'_> {
 
     /// Stage `Replied`: the code checks over the stored reply, then the
     /// judge.
-    async fn check(&self, mut l: Loaded, judge_llm: &dyn LlmProvider) -> Result<Tick, String> {
+    async fn check(
+        &self,
+        mut l: Loaded,
+        judge_llm: &dyn LlmProvider,
+        texts: &dyn TextStore,
+    ) -> Result<Tick, String> {
         if l.rec.check_tries >= MAX_CHECK_TRIES {
             return self
                 .fail(l.rec, "the code checks never finished on the stored reply")
@@ -1120,7 +1157,9 @@ impl Step<'_> {
             }
             Ok(Written::Points(items)) => items,
         };
-        if !check_points(&mut l.rec, items, &l.brief) {
+        let is_any_left = check_points(&mut l.rec, items, &l.brief)
+            && refuse_still_said(&mut l.rec, &l.brief, texts).await;
+        if !is_any_left {
             l.rec.state = State::Refused;
             l.rec.stage = Stage::Done;
             l.rec.note = Some("no point passed the code checks; the judge was not called".into());

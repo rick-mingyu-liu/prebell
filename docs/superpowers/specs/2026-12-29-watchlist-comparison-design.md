@@ -649,7 +649,7 @@ summary's). One message does one stage of one comparison:
 - **A message's cost on the Free plan** (its limits an invocation: 50 fetches, 50 D1 queries, 10
   ms of CPU; `docs/runbook.md`, "Free plan"). Counted from the code, the D1 counts asserted by
   tests: `track:text` at most 5 D1 queries, the one EDGAR request, the queue send and its mark;
-  `track:compare` at most 7 D1 queries, the model call, 2 queries for an alert and the queue
+  `track:compare` at most 7 D1 queries (8 in a check stage whose reply has a was-point), the model call, 2 queries for an alert and the queue
   send, and 1 more query for each other report it sees for the first time (its `pending` row; 10
   a message at most); delivering an alert adds at most 20 posts and 2 queries; in shadow a `track:check` gains
   a kv read, the send and the mark. CPU
