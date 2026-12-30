@@ -248,9 +248,11 @@ pub struct Brief {
     pub left_out: LeftOut,
     /// Sections not found in the new or the previous report: not compared.
     pub missing: Vec<Section>,
-    /// Baseline reports left out: the accession of one that could not be
-    /// read, or for one the table never held, its form and period in words.
-    /// Set by the step that knows them, not by the diff.
+    /// What of the baseline is missing. From the step that knows them, the
+    /// reports left out: the accession of one that could not be read, or for
+    /// one the table never held, its form and period in words. Then, from
+    /// the diff, each compared section an older report lacks, as
+    /// "accession: section".
     pub baseline_missing: Vec<String>,
     /// Characters the units take in the writer's prompt, labels included
     /// (`Unit::sent_chars` over all units).
