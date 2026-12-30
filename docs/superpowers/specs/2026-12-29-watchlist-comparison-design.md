@@ -266,7 +266,13 @@ have it.
    it), so it never looks for an earlier wording, and the old 10-K's sentence would be left
    over as gone. The second review found 108 of about 422 gone sentences of the three real
    annual briefs to be such (Nvidia's list of regulators "... South Korea and China", which the
-   new report has with Japan added). What this hides is words dropped inside such a sentence;
+   new report has with Japan added). Over the three annual comparisons the rule drops 154
+   candidates; I read the 38 matched at the lowest overlap without containment, and three of
+   them hide a real removal behind a lookalike of another matter (Tesla's crypto-assets
+   standard's effective date beside another accounting update's; Nvidia's buyback
+   authorization of August 2024 beside the one of August 2025, twice). A hidden removal is a
+   point not made, never a false one, so they stand as a known limit. What the rule also
+   hides is words dropped inside such a sentence;
    the comparison of that year's 10-Q is where that change shows. Not in a 10-Q: there the
    other baseline reports are older than the previous one, so a sentence that went back to
    older wording really lost something.
