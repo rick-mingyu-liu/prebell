@@ -79,7 +79,10 @@ fn file(store: &MemCompareStore, acc: &str, filed: &str) {
 async fn with_brief(store: &MemCompareStore, acc: &str, filed: &str) {
     file(store, acc, filed);
     let b = brief();
-    let rec = Record::new(&candidate(acc, filed), Some(&b), &cfg());
+    let rec = Record {
+        brief_tries: 1,
+        ..Record::new(&candidate(acc, filed), Some(&b), &cfg())
+    };
     let row = CompareRow {
         brief: Some(serde_json::to_string(&b).unwrap()),
         ..rec.row(now()).unwrap()
@@ -512,7 +515,11 @@ async fn two_unreadable_writer_replies_fail_the_comparison() {
     let rec = record(&s, Q3);
     assert_eq!(rec.earlier, [format!("try 1: {why}")]);
     assert_eq!((rec.check_tries, &rec.writer_error), (0, &None));
-    assert_eq!(rec.brief.units, 3, "the brief's counts are carried over");
+    assert_eq!(
+        (rec.brief.units, rec.brief_tries),
+        (3, 1),
+        "what the brief stage stored is carried over"
+    );
     let t = run(&s, &alerts, &w, &j).await;
     assert_eq!(
         t.line,

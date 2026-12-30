@@ -216,6 +216,10 @@ pub struct Record {
     /// The report it is compared with; `None` while unknown.
     pub previous: Option<ReportFacts>,
     pub brief: BriefCounts,
+    /// Tries of the brief stage, each counted before it reads the texts.
+    pub brief_tries: i64,
+    /// Why the brief could not be built, when its tries ran out.
+    pub brief_error: Option<String>,
     /// Writer tries started.
     pub attempts: i64,
     /// Model calls over all tries, counted as each is claimed (never lower
@@ -277,6 +281,8 @@ impl Record {
                     baseline_missing: b.baseline_missing.clone(),
                 })
                 .unwrap_or_default(),
+            brief_tries: 0,
+            brief_error: None,
             attempts: 0,
             calls: 0,
             check_tries: 0,
