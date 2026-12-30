@@ -116,6 +116,24 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
+/// What the writer's prompt puts around a unit's text, at most. The brief's
+/// ceiling counts these with the text, so it bounds the prompt itself (the
+/// labels come to a quarter of the text in a real brief). `compare::write`
+/// has the test that its labels stay within them.
+///
+/// A unit's own line: blank line, number, section and kind.
+pub const UNIT_LABEL_CHARS: usize = 50;
+/// The tags a text block stands between.
+pub const BLOCK_CHARS: usize = 29;
+/// The line that names a context block.
+pub const CONTEXT_LABEL_CHARS: usize = 10;
+/// The line that names a run (`now`, `earlier`, `gone`).
+pub const RUN_LABEL_CHARS: usize = 12;
+/// What that line gains when it names the report an earlier wording is from.
+pub const FROM_LABEL_CHARS: usize = 48;
+/// The line that names the sentence before a run.
+pub const AFTER_LABEL_CHARS: usize = 17;
+
 /// A passage: in `now` and `gone`, consecutive sentences of one paragraph
 /// joined by a space; in `earlier`, one sentence.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -131,6 +149,21 @@ pub struct Run {
     /// that is not the previous report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+}
+
+impl Run {
+    /// Characters the run takes in the writer's prompt: its text, the
+    /// sentence before it and their labels.
+    pub fn sent_chars(&self) -> usize {
+        RUN_LABEL_CHARS
+            + BLOCK_CHARS
+            + self.text.chars().count()
+            + self.from.as_ref().map_or(0, |_| FROM_LABEL_CHARS)
+            + self
+                .after
+                .as_ref()
+                .map_or(0, |a| AFTER_LABEL_CHARS + BLOCK_CHARS + a.chars().count())
+    }
 }
 
 /// One changed passage. Never all three lists empty.
@@ -161,6 +194,23 @@ pub struct Unit {
     /// A run was longer than the cap and cut at a sentence end.
     #[serde(default, skip_serializing_if = "is_false")]
     pub cut: bool,
+}
+
+impl Unit {
+    /// Characters the unit takes in the writer's prompt: what the brief's
+    /// ceiling and `Brief::chars` count.
+    pub fn sent_chars(&self) -> usize {
+        UNIT_LABEL_CHARS
+            + self
+                .context
+                .as_ref()
+                .map_or(0, |c| CONTEXT_LABEL_CHARS + BLOCK_CHARS + c.chars().count())
+            + [&self.now, &self.earlier, &self.gone]
+                .into_iter()
+                .flatten()
+                .map(Run::sent_chars)
+                .sum::<usize>()
+    }
 }
 
 /// What of one section did not fit under the brief's ceiling.
@@ -202,7 +252,8 @@ pub struct Brief {
     /// read, or for one the table never held, its form and period in words.
     /// Set by the step that knows them, not by the diff.
     pub baseline_missing: Vec<String>,
-    /// Characters of every run's text and context over all units.
+    /// Characters the units take in the writer's prompt, labels included
+    /// (`Unit::sent_chars` over all units).
     pub chars: u32,
 }
 
@@ -255,12 +306,15 @@ mod tests {
             left_out: LeftOut::default(),
             missing: vec![Section::Other],
             baseline_missing: vec![],
-            chars: 69,
+            chars: 199,
         };
+        // 50 for the unit's line, 10 + 29 + 41 for the context, 12 + 29 + 28
+        // for the run.
+        assert_eq!(brief.units[0].sent_chars(), 199);
         let json = serde_json::to_string(&brief).unwrap();
         assert_eq!(
             json,
-            r#"{"v":1,"new":{"accession":"0000000000-26-000002","form":"10-Q","period":"2026-07-26","filed":"2026-08-27"},"previous":{"accession":"0000000000-26-000001","form":"10-K","period":"2026-01-25","filed":"2026-02-26"},"like_for_like":false,"units":[{"id":1,"section":"legal","kind":"changed","now":[{"text":"The lawsuit has been stayed."}],"context":"On October 21, 2022, a lawsuit was filed."}],"left_out":{"units":0,"chars":0},"missing":["other"],"baseline_missing":[],"chars":69}"#
+            r#"{"v":1,"new":{"accession":"0000000000-26-000002","form":"10-Q","period":"2026-07-26","filed":"2026-08-27"},"previous":{"accession":"0000000000-26-000001","form":"10-K","period":"2026-01-25","filed":"2026-02-26"},"like_for_like":false,"units":[{"id":1,"section":"legal","kind":"changed","now":[{"text":"The lawsuit has been stayed."}],"context":"On October 21, 2022, a lawsuit was filed."}],"left_out":{"units":0,"chars":0},"missing":["other"],"baseline_missing":[],"chars":199}"#
         );
         assert_eq!(serde_json::from_str::<Brief>(&json).unwrap(), brief);
         assert!(serde_json::from_str::<ReportFacts>(

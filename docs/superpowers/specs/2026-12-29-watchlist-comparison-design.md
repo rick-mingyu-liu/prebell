@@ -95,8 +95,9 @@ record (`baseline_missing`); the comparison goes on.
   Eight paragraphs in the eleven documents go on after the break with a capital or a digit:
   Nvidia's third-quarter report has one that begins "2026 failed to disclose ...", cut from
   its sentence in the account of a new lawsuit.
-- Measured on 2026-12-30 in V8 on the Wasm build (the CPU probe's `track_sections`, on this
-  Mac; nothing is measured on Workers): the lines and sections of the largest document on hand,
+- Measured on 2026-12-30 in V8 on the Wasm build (the CPU probe's `track_sections` code over
+  the real document through a temporary export; the committed export reads a fixture of 25 KB;
+  on this Mac; nothing is measured on Workers): the lines and sections of the largest document on hand,
   a 2.6 MB 10-K, take 41 to 42 ms, at most 57, and 68 to 69 ms on the first call in a fresh
   instance; nearly all of it is `notice::text`. That is above the free plan's nominal 10 ms and
   below what completes there (earnings polls at 84 to 179 ms, runbook "Mover insights"). So
@@ -136,7 +137,13 @@ its heading. A section runs from its heading to the next item or part heading.
   footnotes full of amounts that are kept.
 - A heading is an item heading only when nothing, a mark or a capital letter follows the item's
   number ("Item 1A of this report ..." is a cross-reference). One with nothing under it is a
-  contents line. "None." under a heading makes the section found and empty.
+  contents line. A section with no prose is found only when a short answer stands under its
+  heading ("None.", "Not applicable."); otherwise it is missing: where a body heading is not
+  recognised, the contents page's heading would stand in for it, the section would read as
+  found and empty, and every sentence of it in the previous report would read as removed. A
+  heading identical to the one in force is ignored (a running "PART I" at the top of each page).
+- A section of over `SECTION_MAX_BYTES` (1.5 MB) of prose makes the report `failed` at once: it
+  cannot be stored in one D1 value, and no real section is a tenth of that.
 - `notes` is in because two of the four companies give their legal matters only in the notes
   (Nvidia's and Tesla's "Legal Proceedings" items are one line pointing there). In Nvidia's 10-K
   Item 8 is itself one line and the statements sit under Item 15: when a 10-K's Item 8 holds
@@ -188,7 +195,11 @@ have it.
    opening bracket or a bullet; never after an abbreviation of a fixed list in code, which has
    at least `U.S.`, `Inc.`, `Corp.`, `Co.`, `Ltd.`, `No.`, `Nos.`, `v.`, `vs.`, `al.`, `e.g.`,
    `i.e.`, `etc.`, `Mr.`, `Ms.`, `Dr.`, `Jr.`, `Sr.` and the short month names, nor after a
-   single capital letter: a case name such as "Smith v. Tesla, Inc. et al." stays whole). The
+   single capital letter that is a word of its own or follows a full stop or `&` (an initial:
+   "J. Smith", "U.S."): a case name such as "Smith v. Tesla, Inc. et al." stays whole, and
+   "... on Form 10-Q." ends its sentence, the `Q` there being no initial. The first build took
+   any capital after a non-letter for one, so the 19 sentences in ten real reports that end in
+   "10-Q." or "10-K." ran into the next, and a sentence still standing was reported as gone). The
    same rule reads every report, so an odd split falls the same way on both sides.
 2. **Keys.** A sentence's key is its text in lower case with every run of characters that are
    not letters or digits turned into one space. Its masked key is made the same way after each
@@ -201,7 +212,9 @@ have it.
    sections (section 2):
    - `same`: its key is among them; or its masked key is and, against one such sentence, every
      item that differs is explained by the calendar:
-     - the other report's period-end month name or day against the new report's;
+     - the other report's period-end month name against the new report's, and the period-end
+       day where a month stands just before it in both sentences (so "$30 million" becoming
+       "$31 million" is never read as July 30 becoming October 31);
      - a year that moved by exactly the difference between the two reports' period-end years,
        the new one no later than the year after the new report's period end (a prior-year
        comparison rolling forward);
@@ -215,9 +228,11 @@ have it.
      else;
    - `figures`: its masked key is among them and it is not `same`: the same sentence with a
      different amount, count, term or date. Its earlier form is that sentence in the newest
-     baseline report that has it, the previous report first, the same section first; where
-     several sentences there have the masked key (repeated boilerplate), they are taken in
-     order, each once, and the last of them again when they run out;
+     baseline report that has it, the previous report first, the same section first. Where
+     several sentences there have the masked key (the same line for three, six and nine months),
+     the one whose own period length and quarter stand to the new sentence's as the two reports
+     do is taken, each once in order; when none fits, the unit has no earlier form, since a
+     nine-month amount beside a three-month one is worse than none;
    - else a candidate, settled by rule 5.
 
    Run over seven real pairs by the design review, the first revision (every masked match
@@ -229,20 +244,38 @@ have it.
    still (tax credits that "may expire beginning in 2035", then "2036", read as a year rolling
    forward).
 4. **Each sentence of the previous report**, in a like-for-like comparison only, is a removal
-   candidate when neither its key nor its masked key is in the new report. Never in `risks` when
-   the new report is a 10-Q (an update list drops what did not change), and never in a comparison
+   candidate when neither its key nor its masked key is anywhere in the new report (all of its
+   sections: a sentence that moved to another item was not removed). Never in `risks` when the
+   new report is a 10-Q (an update list drops what did not change), and never in a comparison
    that is not like for like.
-5. **Reworded.** Candidates of the new report are taken in order, section by section. A
-   candidate's earlier wording is the sentence with the highest word overlap with it, when that
-   overlap is at least `REWORDED_OVERLAP` (0.6), looked for in the same section: first among the
-   previous report's sentences that are not `same` or `figures` to anything and not yet used
-   (all of them, also where rule 4 makes no removal candidates); then, when none is found there,
-   among the sentences of the other baseline reports, newest report first, that do not stand in
-   the new report by key or masked key (a sentence still there was not replaced). On a tie the earlier
-   sentence wins. Word overlap is the number of distinct words (runs of letters or digits,
-   lower case) the two share over the number either has. With an earlier wording the sentence
-   is `reworded`; one taken from the previous report is used up (it is not a removal). Without
-   one it is `added`. What is left of the removal candidates is `removed`.
+5. **Reworded.** Candidates of the new report are taken in order, section by section, and each
+   is given an earlier wording where there is one, looked for in the same section: first among
+   the previous report's sentences that are not `same` or `figures` to anything and not yet
+   used (all of them, also where rule 4 makes no removal candidates); then, when none is found
+   there, among the sentences of the other baseline reports, newest report first, that do not
+   stand in the new report by key or masked key (a sentence still there was not replaced). An
+   earlier wording is:
+   - a sentence whose key contains the candidate's key, or is contained in it, on word
+     boundaries, the shorter of them at least `CONTAIN_MIN_WORDS` (6) words: a sentence that
+     was only extended or cut short ("... filed their notice of appeal." becoming "... filed
+     their notice of appeal and oral argument was held on January 6, 2026.");
+   - else the sentence with the highest word overlap with it, when that overlap is at least
+     `REWORDED_OVERLAP` (0.6); on a tie the earlier sentence. Word overlap is the number of
+     distinct words (runs of letters or digits, lower case) the two share over the number
+     either has.
+
+   With an earlier wording the sentence is `reworded`; one taken from the previous report is
+   used up (it is not a removal). Then **the words still stand**: a candidate of at least
+   `CONTAIN_MIN_WORDS` words whose key stands, on word boundaries, inside a paragraph of the
+   same section of a baseline report is `same`, and a removal candidate whose key stands so
+   inside a paragraph of the new report is not removed, however the sentences were split.
+   What is left is `added` on the new side and `removed` on the previous one.
+
+   The containment rule and this last check came from the code review, which searched every
+   added and gone sentence of four real briefs for its words in the other reports: eight gone
+   sentences still stood, word for word, as the opening of a longer sentence (overlap divides
+   by the words of both, so a long addition takes it under 0.6), and a risk the company had
+   only cut short read as new.
 6. **Counterparts.** New paragraphs are taken in order. A new paragraph's counterpart is the
    previous report's paragraph of the same section, not yet taken, that shares the most sentences
    with it, counting `same`, `figures` and `reworded` pairs within the previous report (at least
@@ -265,13 +298,14 @@ have it.
      units with one, 682 held only earlier wordings, which a point could then have presented
      as dropped.)
    - A run longer than `RUN_MAX_CHARS` (6,000) is cut at a sentence end and the unit is marked
-     `cut`. No unit has all three lists empty.
+     `cut`; what was cut away is counted in `left_out`, and no earlier wording is listed for a
+     sentence that was cut away. No unit has all three lists empty.
    - A `notes` unit whose `now` and `gone` sentences all stand, by key, in units of `legal` is
      not made: Meta gives its legal matters in Item 3 and again in the notes (72 of 96 changed
      sentences word for word).
 
    **Context**, never quotable, each piece cut to `CONTEXT_MAX_CHARS` (300) at a word end and
-   counted in the brief's characters. In real `changed` units the added sentences often do not
+   counted in the brief's characters with its label. In real `changed` units the added sentences often do not
    name their subject ("The lawsuit has been stayed."): in three of five units the review
    printed, a reader could not tell which case was meant.
    - On the unit, from its own report (the new report; a `removed` unit's from the previous
@@ -285,8 +319,11 @@ have it.
    - On each run of `now` and `gone` that does not start its paragraph: the sentence just before
      it (`after`), when that is not the first sentence already given. One paragraph can cover
      several groups of cases, and a later run is about the nearest of them.
-8. **The brief** is the list of units handed to the writer, at most `BRIEF_MAX_CHARS` (160,000)
-   characters of runs and context together.
+8. **The brief** is the list of units handed to the writer, at most `BRIEF_MAX_CHARS` (180,000)
+   characters **as the writer's prompt carries them**: every run and context with the labels
+   and tags around it (`Unit::sent_chars`; the labels come to a quarter of the text in a real
+   brief, and counting the text alone let real prompts reach 206,000 characters). Every share
+   below is counted the same way.
    - **Parts**, in order: `controls`, `legal`, the legal part of `notes`, `risks`, `other`,
      `mda`, `market`, the rest of `notes`.
    - **The legal part of `notes`** is every unit of it whose paragraph (the whole paragraph, not
@@ -328,7 +365,9 @@ Building the brief is the heavy part of its message: the reworded rule pairs sen
 reports (the largest real section, Tesla's annual notes, has about 350 candidates against 240
 unused sentences). Not every pair is scored: an index on each sentence's rarest words finds the
 candidates, with the same result. Measured on 2026-12-30 in V8 on the Wasm build (the probe's
-`track_brief`; text already in memory, so without the reads and the JSON): 16 to 20 ms, at most
+`track_brief` code over the real documents through a temporary export, since they are too large
+to commit; the committed export runs the same code on the fixtures and is smaller; text already
+in memory, so without the reads and the JSON): 16 to 20 ms, at most
 39, and 31 to 48 ms on a first call, for Meta's two annual reports, for Nvidia's third quarter
 with its three baseline reports, and for an annual report against four others.
 
@@ -348,7 +387,9 @@ bounded here. What the shipped code makes of the seven real pairs on hand (the d
 
 All seven sections were found on both sides of every pair, every unit of the legal parts is in
 every brief, and the five lawsuits filed against Nvidia in November and December 2026 are in
-its third-quarter brief. Two limits on these numbers: the three annual pairs and Tesla's
+its third-quarter brief. (The table is from before the code review's fixes and the ceiling's
+new count; the trial tool's `brief` command prints the current figures.) Two limits on these
+numbers: the three annual pairs and Tesla's
 quarter ran without part of their baseline (the prior year's 10-Qs and Tesla's first quarter
 are not on disk), so more reads as new there than will in production; and that the sections
 are found in whole documents is seen with the dev tool, not tested, because the fixtures are
@@ -365,6 +406,15 @@ Known limits of the rule, accepted for the shadow stage:
   (tax credits that "may expire beginning in 2035", then "2036").
 - Legal matters whose paragraph uses none of the legal words stay in the general notes and can
   be left out at the ceiling (Tesla's "claims and regulatory scrutiny" over new technologies).
+- A matter rewritten from scratch gives a `removed` unit for its old paragraph and a `new` one
+  for its new paragraph (Meta's account of the Kadrey copyright suits). "Gone" is true of the
+  passage, not of the matter: the writer, which sees both units, is told to write about the new
+  passage and not to present the old one as dropped, and a later page must label a was-point
+  "this passage is not in the new report", never "no longer an issue".
+- A report that ends with a cross-reference index of its items would have that index taken for
+  its sections (the last occurrence of a heading wins). None of the four companies files one.
+- A section missing from an older baseline report makes that report's sentences of it read as
+  new; the brief names the report and the section in `baseline_missing`.
 
 Shared types (`track::compare::brief`): `Section`, `Kind`, `ReportFacts { accession, report,
 period, filed }`, `ReportText { facts, sections }`, `Run { text, after, from }`, `Unit { id,
@@ -425,7 +475,9 @@ report no longer has.
    now-point's `was` inside one `earlier` run of that unit, word for word
    (`anchor::verify_quote`), and each is a sound passage by the summaries' quote rules (length,
    no HTML entity, whole words and figures, no dropped negation or condition). A passage found
-   only in context is refused.
+   only in context is refused. So is a `quote` that also stands in an `earlier` or `gone` run of
+   its unit, and a `was` that also stands in a `now` run: a point must rest on words that
+   differ, not on the unchanged part of a reworded sentence.
 3. `en` and `zh` pass the summaries' point rules (`track::summary::check::check`) against the
    passage they describe. The source that check reads is built from the report the passage came
    from (the brief's `new` facts for a now-point, its `previous` facts for a was-point: form,
@@ -488,7 +540,7 @@ summary's). One message does one stage of one comparison:
 
   | | Reads at most | Writes at most | Worst case | Expected |
   |---|---|---|---|---|
-  | writer call | 190,000 characters (the brief's 160,000, its labels, the prompt): 63,000 tokens, $0.13 | 16,000 tokens, $0.16 | $0.29 | $0.06 to $0.15 |
+  | writer call | 190,000 characters (the brief's 180,000 with its labels; the prompt and the reports' facts, at most 10,000, held by a test): 63,000 tokens, $0.13 | 16,000 tokens, $0.16 | $0.29 | $0.06 to $0.15 |
   | judge call | 114,000 characters (8 points of two 6,000-character runs, the prompt): 38,000 tokens, $0.08 | 16,000 tokens, $0.16 | $0.24 | $0.02 to $0.03 |
   | a comparison | | | $1.54 (2 writer tries, 4 judge calls) | $0.08 to $0.18 (one of each) |
   | a month | | | $5.80 (the cap's 20 calls, all writer calls at the worst case) | under $1 (at most 4 reports) |
