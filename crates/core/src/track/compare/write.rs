@@ -131,7 +131,7 @@ A matter the company rewrote from scratch comes as two units: a "removed" one wi
 
 The fields:
 - "unit": the unit's number.
-- "quote" and "was": words copied exactly from one passage, character for character, {QUOTE_MIN_CHARS} to {QUOTE_MAX_CHARS} characters. Never join two passages. Start and end at whole words, never inside a word or a figure, and never leave out a "not", "if", "may", "unless" or other condition before it that changes what it says: when in doubt, start where the sentence starts. The copied words must include what differs: words that stand unchanged in both a "now" passage and an "earlier" or "gone" passage of the unit are not a change, and a point that copies only those is refused.
+- "quote" and "was": words copied exactly from one passage, character for character, {QUOTE_MIN_CHARS} to {QUOTE_MAX_CHARS} characters. Never join two passages. Start and end at whole words, never inside a word or a figure, and never leave out a "not", "if", "may", "unless" or other condition before it that changes what it says: when in doubt, start where the sentence starts. The copied words must include what differs: words that stand unchanged in both a "now" passage and an "earlier" or "gone" passage of the unit are not a change, and a point that copies only those is refused. So is a was-point whose "was" still stands in the "now" passage of any other unit.
 - "en": one English sentence of at most {EN_MAX_CHARS} characters. In a now-point it says what "quote" says, as the company's statement: "<company> says ...", "The filing states ...". In a was-point it says what "was" says, and always opens "In the previous report, <company> said ...", with the company's name as "comparison" gives it.
 - "zh": the same statement in natural simplified Chinese, one sentence of at most {ZH_MAX_CHARS} characters. In a now-point: "<公司>称……", "<公司>表示……", "<公司>披露……" or "文件显示……". In a was-point it always opens "<公司>在上一份报告中称……".
 
@@ -350,6 +350,7 @@ pub(crate) mod tests {
             "never state any other fact from them",
             "write no was-point for the old text",
             "The copied words must include what differs",
+            "still stands in the \"now\" passage of any other unit",
             "JSON only",
             "{\"nothing\":",
         ] {

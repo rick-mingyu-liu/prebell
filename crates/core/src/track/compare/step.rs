@@ -1027,8 +1027,9 @@ impl Step<'_> {
             rec.form, rec.ticker, rec.filing_date
         );
         let key = format!("track-compare-failed:{}", rec.accession);
-        // Before the row is final: a message killed between the two raises
-        // the alert again (once), never leaves `failed` without one.
+        // Before the row is final, so a message killed between the two does
+        // not leave `failed` without its alert. An alert that cannot be
+        // written is noted in the line and does not hold up the row.
         let note = alert_once(self.alerts, &key, &msg).await;
         let mut t = self.done(&rec).await?;
         t.line.push_str(&note);

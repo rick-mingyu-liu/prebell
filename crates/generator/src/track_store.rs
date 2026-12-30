@@ -494,11 +494,12 @@ pub(crate) const REPORT_ROWS: &str = "SELECT f.accession, f.ticker, f.form, f.fi
 
 /// Every 10-Q and 10-K filed on `?1` or later, and any older one whose
 /// comparison is pending, with that row's state and stage. A record that is
-/// not JSON has no stage and does not fail the query.
+/// not JSON has no stage, and a stage that is not text is read as text: no
+/// row fails the query.
 pub(crate) const COMPARE_CANDIDATES: &str = "SELECT f.accession, f.ticker, f.form, \
      f.filing_date, f.accepted_at, f.period, c.state, \
      CASE WHEN c.state = 'pending' AND json_valid(c.record) \
-     THEN json_extract(c.record, '$.stage') END AS stage, \
+     THEN CAST(json_extract(c.record, '$.stage') AS TEXT) END AS stage, \
      c.attempts, c.calls \
      FROM tracked_filings f \
      LEFT JOIN tracked_comparisons c ON c.accession = f.accession \
@@ -819,6 +820,9 @@ mod tests {
             }
         }
         assert!(COMPARE_CANDIDATES.ends_with("(f.filing_date >= ?1 OR c.state = 'pending')"));
+        // A number there would fail the whole list's decoding.
+        assert!(COMPARE_CANDIDATES
+            .contains("THEN CAST(json_extract(c.record, '$.stage') AS TEXT) END AS stage"));
         assert!(!REPORT_ROWS.contains("?1"));
         assert!(report_texts_sql(3).ends_with("WHERE accession IN (?1, ?2, ?3)"));
     }

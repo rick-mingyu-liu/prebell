@@ -1291,7 +1291,7 @@ async fn a_report_never_read_has_its_row_and_ends_with_its_alert() {
 /// ends at once with its alert, whether its texts are read or not.
 #[tokio::test]
 async fn a_row_at_an_unknown_stage_is_failed() {
-    for record_json in [r#"{"stage":"drafted"}"#, "{}", "not json"] {
+    for record_json in [r#"{"stage":"drafted"}"#, r#"{"stage":3}"#, "{}", "not json"] {
         let d = Desk::new(nvidia());
         d.run().await;
         d.s.comparisons.borrow_mut()[0].record = record_json.into();
@@ -1304,6 +1304,20 @@ async fn a_row_at_an_unknown_stage_is_failed() {
         );
         assert_eq!(d.s.row(NEW).unwrap().state, "failed");
     }
+}
+
+/// An alert that cannot be written is noted in the line, and the row ends
+/// all the same.
+#[tokio::test]
+async fn a_failed_alert_does_not_hold_up_the_failed_row() {
+    let d = Desk::new(nvidia());
+    d.run().await;
+    d.s.comparisons.borrow_mut()[0].record = "{}".into();
+    d.alerts.fail_alerts.set(true);
+    let t = d.run().await;
+    let note = format!("; alert track-compare-failed:{NEW} failed: ");
+    assert!(t.line.contains(&note), "{}", t.line);
+    assert_eq!(d.s.row(NEW).unwrap().state, "failed");
 }
 
 /// Killed right after the final row is stored, a failed comparison has its
