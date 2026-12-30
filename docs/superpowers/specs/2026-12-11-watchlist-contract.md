@@ -284,7 +284,7 @@ write the analysis report? ... i mean we compare with its previous seasons repor
 PreBell should write for each new 10-Q and 10-K, he chose "Both, numbers first (Recommended)": a
 table written by code first, then a model-written comparison of the report's text, built switched
 off, with a trial budget confirmed before any model call. This section is the table. The written
-comparison is not built and has no design yet.
+comparison has its own design: `2026-12-29-watchlist-comparison-design.md`.
 
 ### What it is
 
