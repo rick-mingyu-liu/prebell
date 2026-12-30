@@ -432,7 +432,7 @@ fn is_legal(key: &str) -> bool {
         "tax court",
         "opened an investigation",
     ]) || (any(&["derivative"]) && any(&["shareholder", "stockholder", "purported", "putative"]))
-        || (any(&["investigation", "inquiry", "inquiries"]) && any(&["government", "regulatory"]))
+        || (any(&["investigat", "inquiry", "inquiries"]) && any(&["government", "regulatory"]))
 }
 
 /// "• our ability to ...", "– ...", "(a) ...", "(iv) ..." or a line that
@@ -649,6 +649,8 @@ const PARTS: [(Section, bool); 8] = [
     (Section::Market, false),
     (Section::Notes, false),
 ];
+/// The place of the legal part of `notes` in `PARTS`.
+const LEGAL_NOTES: usize = 2;
 const REST_OF_NOTES: usize = PARTS.len() - 1;
 
 /// Where a unit stands inside its part.
@@ -1032,13 +1034,14 @@ fn units(new: &Prose, baseline: &[Prose], like: bool, report: Report) -> Vec<Dra
     out
 }
 
-/// Rule 8: the brief's units, numbered, their characters and what did not
-/// fit.
-fn fill(mut drafts: Vec<Draft>) -> (Vec<Unit>, usize, LeftOut) {
+/// Rule 8: the brief's units, numbered, their characters, what did not fit,
+/// and the numbers of the units in the legal part of `notes`.
+fn fill(mut drafts: Vec<Draft>) -> (Vec<Unit>, usize, LeftOut, Vec<u32>) {
     // Stable: inside a turn the order of the reports stays.
     drafts.sort_by_key(|d| (d.unit.kind == Kind::Figures, d.part, d.turn));
     let mut drafts: Vec<Option<Draft>> = drafts.into_iter().map(Some).collect();
     let mut units: Vec<Unit> = Vec::new();
+    let mut legal_notes = Vec::new();
     let mut chars = 0;
     let mut in_part = [0usize; PARTS.len()];
     let is_figures = |d: &Draft| d.unit.kind == Kind::Figures;
@@ -1078,6 +1081,9 @@ fn fill(mut drafts: Vec<Draft>) -> (Vec<Unit>, usize, LeftOut) {
             }
             chars += d.chars;
             let id = units.len() as u32 + 1;
+            if d.part == LEGAL_NOTES {
+                legal_notes.push(id);
+            }
             units.extend(slot.take().map(|d| Unit { id, ..d.unit }));
         }
     }
@@ -1100,7 +1106,7 @@ fn fill(mut drafts: Vec<Draft>) -> (Vec<Unit>, usize, LeftOut) {
             chars,
         });
     }
-    (units, chars, left)
+    (units, chars, left, legal_notes)
 }
 
 /// What changed in `new` against `previous`, a sentence being new only when
@@ -1108,6 +1114,18 @@ fn fill(mut drafts: Vec<Draft>) -> (Vec<Unit>, usize, LeftOut) {
 /// `baseline_missing` is left empty: only the caller knows which reports it
 /// could not read.
 pub fn brief(new: &ReportText, previous: &ReportText, others: &[ReportText]) -> Brief {
+    build(new, previous, others).0
+}
+
+/// The ids of the units that `brief`, given the same reports, puts in the
+/// legal part of `notes`. For reporting only: the brief does not say it, and
+/// a unit alone cannot, since the whole paragraph decides. The brief is built
+/// again, so the two cannot disagree.
+pub fn legal_notes(new: &ReportText, previous: &ReportText, others: &[ReportText]) -> Vec<u32> {
+    build(new, previous, others).1
+}
+
+fn build(new: &ReportText, previous: &ReportText, others: &[ReportText]) -> (Brief, Vec<u32>) {
     let (compared, missing): (Vec<Section>, Vec<Section>) = Section::ALL
         .into_iter()
         .partition(|s| new.section(*s).is_some() && previous.section(*s).is_some());
@@ -1132,8 +1150,8 @@ pub fn brief(new: &ReportText, previous: &ReportText, others: &[ReportText]) -> 
         like_for_like,
         new.facts.report,
     );
-    let (units, chars, left_out) = fill(drafts);
-    Brief {
+    let (units, chars, left_out, legal_notes) = fill(drafts);
+    let brief = Brief {
         v: VERSION,
         new: new.facts.clone(),
         previous: previous.facts.clone(),
@@ -1144,7 +1162,8 @@ pub fn brief(new: &ReportText, previous: &ReportText, others: &[ReportText]) -> 
         missing,
         baseline_missing: Vec::new(),
         chars: chars as u32,
-    }
+    };
+    (brief, legal_notes)
 }
 
 #[cfg(test)]

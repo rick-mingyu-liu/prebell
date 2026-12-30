@@ -163,6 +163,13 @@ fn new_lawsuits_in_the_notes_are_in_the_brief() {
     let first_risk = b.units.iter().find(|u| u.section == Section::Risks);
     assert!(unit(&b, "Vanegas v. Huang").id < first_risk.unwrap().id);
     assert!(unit(&b, "Sherrill v. Huang").id < first_risk.unwrap().id);
+    // "Government entities, including the SEC, ... are investigating matters
+    // related to Megaspeed": a government matter without the noun.
+    let government = b.units.iter().find(|u| {
+        let is_it = |r: &Run| r.text.starts_with("Government entities,");
+        u.section == Section::Notes && u.now.iter().any(is_it)
+    });
+    assert!(government.unwrap().id < first_risk.unwrap().id);
     // One sentence of these paragraphs is an older case's, reworded.
     for case in ["Kistenmacher v. NVIDIA", "Lee v. NVIDIA"] {
         let u = unit(&b, case);
@@ -326,6 +333,69 @@ fn a_legal_matter_repeated_in_the_notes_is_one_unit() {
     };
     let b = brief(&notes_only(new), &notes_only(old), &[]);
     assert!(b.units.len() >= 2);
+}
+
+/// The whole paragraph decides, in whichever report it stands.
+#[test]
+fn the_legal_notes_are_told_apart_from_the_others() {
+    let stayed = "A former supplier filed a lawsuit against us in Tarrow. ";
+    let changed = format!("{stayed}The hearing is now set for next autumn.");
+    let earlier = format!("{stayed}Nobody has told our counsel when judges will meet.");
+    let lost = "Our Calder warehouse holds dyed yarn for three mills.";
+    let lost_more = format!("{lost} A plaintiff wants the rent of that building repaid.");
+    let q = |period, legal: &[(Section, Vec<&str>)]| report(Report::Quarterly, period, legal);
+    let new = q(
+        "2026-07-26",
+        &[
+            (
+                Section::Legal,
+                vec!["A jury will hear the case over our Ostrow mill."],
+            ),
+            (
+                Section::Risks,
+                vec!["Bad weather may close the port that we ship from."],
+            ),
+            (
+                Section::Notes,
+                vec![&changed, lost, "Leases of looms are carried at their cost."],
+            ),
+        ],
+    );
+    let old = q(
+        "2026-04-26",
+        &[
+            (Section::Legal, vec!["None."]),
+            (Section::Risks, vec!["None."]),
+            (
+                Section::Notes,
+                vec![
+                    &earlier,
+                    &lost_more,
+                    "The subpoena from Halvorsen was withdrawn.",
+                ],
+            ),
+        ],
+    );
+    let b = brief(&new, &old, &[]);
+    let legal = legal_notes(&new, &old, &[]);
+    let is_legal_note = |part: &str| {
+        let is_it = |u: &&Unit| u.now.iter().chain(&u.gone).any(|r| r.text.contains(part));
+        let u = b
+            .units
+            .iter()
+            .find(is_it)
+            .unwrap_or_else(|| panic!("{part}"));
+        legal.contains(&u.id)
+    };
+    // The changed sentence has no legal word; its paragraph has.
+    assert!(is_legal_note("The hearing is now set"));
+    assert!(is_legal_note("The subpoena from Halvorsen"));
+    // The new report's paragraph decides, and it has none.
+    assert!(!is_legal_note("A plaintiff wants the rent"));
+    assert!(!is_legal_note("Leases of looms"));
+    // Legal, and not in the notes.
+    assert!(!is_legal_note("A jury will hear"));
+    assert_eq!(legal.len(), 2);
 }
 
 #[test]
