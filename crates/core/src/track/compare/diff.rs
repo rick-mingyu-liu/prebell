@@ -128,7 +128,7 @@ fn is_one_of(word: &str, of: &[&str]) -> bool {
 
 /// Something a masked key has `#` for, as written.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Item<'a> {
+pub(super) enum Item<'a> {
     Month(&'a str),
     /// Before "quarter".
     Ordinal(&'a str),
@@ -142,15 +142,15 @@ enum Item<'a> {
 }
 
 /// What a sentence is compared by (rule 2).
-struct Keyed<'a> {
-    key: String,
+pub(super) struct Keyed<'a> {
+    pub(super) key: String,
     /// The key with `#` for each of `items`.
-    masked: String,
+    pub(super) masked: String,
     /// In order.
-    items: Vec<Item<'a>>,
+    pub(super) items: Vec<Item<'a>>,
 }
 
-fn keyed(sentence: &str) -> Keyed<'_> {
+pub(super) fn keyed(sentence: &str) -> Keyed<'_> {
     let mut key = String::with_capacity(sentence.len());
     let mut masked = String::with_capacity(sentence.len());
     let mut items: Vec<Item> = Vec::new();
@@ -259,7 +259,7 @@ fn with_figures<'a>(
 }
 
 /// A report's own period, as its sentences write it.
-struct Calendar {
+pub(super) struct Calendar {
     month: &'static str,
     day: String,
     year: i32,
@@ -270,7 +270,7 @@ struct Calendar {
 impl Calendar {
     /// `annuals`: the 10-Ks of the baseline, whose period ends a 10-Q's
     /// quarter is counted from.
-    fn of(r: &ReportFacts, annuals: &[&ReportFacts]) -> Calendar {
+    pub(super) fn of(r: &ReportFacts, annuals: &[&ReportFacts]) -> Calendar {
         let quarter = match r.report {
             Report::Annual => Some(4),
             Report::Quarterly => annuals
@@ -305,7 +305,7 @@ fn year(figure: &str) -> Option<i32> {
 }
 
 /// The calendar explains why `new` stands where `old` stood (rule 3).
-fn is_redated(new: Item, now: &Calendar, old: Item, then: &Calendar) -> bool {
+pub(super) fn is_redated(new: Item, now: &Calendar, old: Item, then: &Calendar) -> bool {
     match (new, old) {
         (Item::Month(n), Item::Month(o)) => {
             n.eq_ignore_ascii_case(o)

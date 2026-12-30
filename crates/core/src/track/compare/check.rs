@@ -3,8 +3,10 @@
 //! about ("unit", "quote", "was", "en", "zh").
 
 use super::brief::{Brief, ReportFacts, Run, Unit};
+use super::diff::{is_redated, keyed, Calendar, Item, Keyed};
 use super::write::{Point, MAX_UNIT_POINTS};
 use crate::anchor::{has_word, normalize, verify_quote};
+use crate::track::fiscal::Report;
 use crate::track::store::SummarySource;
 use crate::track::summary::{self, check as summary_check};
 
@@ -106,17 +108,89 @@ fn names_previous_en(en: &str) -> bool {
         .any(|a| REPORT_EN.iter().any(|b| has_word(en, &format!("{a} {b}"))))
 }
 
-/// Why a passage the point rests on does not differ: it stands in one of
-/// `runs` too, passages of the other report, each with its unit's id.
-fn unchanged<'a>(
-    mut runs: impl Iterator<Item = (u32, &'a Run)>,
-    passage: &str,
-    field: &str,
-    lists: &str,
-) -> Option<String> {
-    let (unit, _) = runs.find(|(_, r)| verify_quote(&r.text, passage))?;
+/// Where `words` stand in `text`, both keys, on word boundaries: what `text`
+/// has before and after them.
+fn places<'a>(text: &'a str, words: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
+    let is_edge = |c: Option<char>| c.is_none_or(|c| c == ' ');
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        let at = from + text[from..].find(words)?;
+        // Past the first character: places may overlap.
+        from = at + words.chars().next()?.len_utf8();
+        Some((&text[..at], &text[at + words.len()..]))
+    })
+    .filter(move |(before, after)| {
+        is_edge(before.chars().next_back()) && is_edge(after.chars().next())
+    })
+}
+
+/// `words` stand in `text` as the comparison reads both: the same key, or
+/// the same masked key with every item the `same` one.
+fn stands(words: &Keyed, text: &Keyed, same: impl Fn(Item, Item) -> bool) -> bool {
+    let is_digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    // A key writes "5.2" as two words, and "5" is not a part of it.
+    let is_whole = |(before, after): (&str, &str)| {
+        let (first, last) = (words.key.chars().next(), words.key.chars().next_back());
+        !(is_digit(first) && is_digit(before.trim_end().chars().next_back())
+            || is_digit(last) && is_digit(after.trim_start().chars().next()))
+    };
+    places(&text.key, &words.key).any(is_whole)
+        || places(&text.masked, &words.masked).any(|(before, _)| {
+            let of = &text.items[before.matches('#').count()..];
+            words.items.iter().zip(of).all(|(w, t)| same(*w, *t))
+        })
+}
+
+/// The report an `earlier` or `gone` run is from.
+fn report_of<'a>(brief: &'a Brief, run: &Run) -> &'a ReportFacts {
+    let from = run.from.as_ref();
+    from.and_then(|acc| brief.others.iter().find(|r| r.accession == *acc))
+        .unwrap_or(&brief.previous)
+}
+
+/// Why `passage`, words of the report `of`, does not differ: a passage of
+/// any unit from the other side has them too, but for case, marks and the
+/// calendar. A `quote` is looked for in every `earlier` and `gone`, a `was`
+/// in every `now`. Of every unit, because a matter rewritten from scratch is
+/// two: a `removed` one and a `new` one.
+fn unchanged(brief: &Brief, passage: &str, field: &str, of: &ReportFacts) -> Option<String> {
+    let annuals: Vec<&ReportFacts> = std::iter::once(&brief.previous)
+        .chain(&brief.others)
+        .filter(|r| r.report == Report::Annual)
+        .collect();
+    let is_quote = field == "quote";
+    let words = keyed(passage);
+    let ours = Calendar::of(of, &annuals);
+    let has = |run: &Run| {
+        let other = if is_quote {
+            report_of(brief, run)
+        } else {
+            &brief.new
+        };
+        let theirs = Calendar::of(other, &annuals);
+        stands(&words, &keyed(&run.text), |w, t| {
+            if is_quote {
+                is_redated(w, &ours, t, &theirs)
+            } else {
+                is_redated(t, &theirs, w, &ours)
+            }
+        })
+    };
+    let unit = brief.units.iter().find(|u| {
+        if is_quote {
+            u.earlier.iter().chain(&u.gone).any(has)
+        } else {
+            u.now.iter().any(has)
+        }
+    })?;
+    let lists = if is_quote {
+        "an \"earlier\" or \"gone\""
+    } else {
+        "a \"now\""
+    };
     Some(format!(
-        "{field}: also in {lists} passage of unit {unit}; copy words that differ"
+        "{field}: also in {lists} passage of unit {}; copy words that differ",
+        unit.id
     ))
 }
 
@@ -148,17 +222,7 @@ pub fn check(p: &Point, brief: &Brief, ticker: &str, name: &str, kept: &[Point])
     match place(runs, passage, field, list, unit.id) {
         Err(why) => out.push(why),
         Ok(run) => {
-            out.extend(if p.quote.is_some() {
-                let other = unit.earlier.iter().chain(&unit.gone);
-                let other = other.map(|r| (unit.id, r));
-                unchanged(other, passage, field, "an \"earlier\" or \"gone\"")
-            } else {
-                // Of every unit: a matter rewritten from scratch is a
-                // `removed` unit, with no `now` of its own, and a `new` one.
-                let units = brief.units.iter();
-                let now = units.flat_map(|u| u.now.iter().map(|r| (u.id, r)));
-                unchanged(now, passage, field, "a \"now\"")
-            });
+            out.extend(unchanged(brief, passage, field, report));
             // What names the passage's subject: a figure in the sentence may
             // be that name's.
             let about: Vec<&str> = [&unit.context, &run.after]
@@ -182,10 +246,7 @@ pub fn check(p: &Point, brief: &Brief, ticker: &str, name: &str, kept: &[Point])
         if let Some(w) = &p.was {
             out.extend(match place(&unit.earlier, w, "was", "earlier", unit.id) {
                 Err(why) => Some(why),
-                Ok(_) => {
-                    let now = unit.now.iter().map(|r| (unit.id, r));
-                    unchanged(now, w, "was", "a \"now\"")
-                }
+                Ok(run) => unchanged(brief, w, "was", report_of(brief, run)),
             });
             if wases.iter().any(|k| normalize(k) == normalize(w)) {
                 out.push("was: the same as an earlier point's".into());
@@ -551,9 +612,9 @@ mod tests {
 
     /// A lawsuit the company rewrote from scratch is a `removed` unit and a
     /// `new` one: words of the old text that the new one still has make no
-    /// was-point, words it dropped do. A quote answers to its own unit only.
+    /// was-point, and neither do they make a point on the new report.
     #[test]
-    fn a_was_point_rests_on_words_no_unit_of_the_new_report_has() {
+    fn a_matter_rewritten_from_scratch_answers_to_both_its_units() {
         const KEPT: &str = "Meta Platforms, Inc. et al., which was subsequently transferred to the U.S. District Court for the Northern District of California)";
         const DROPPED: &str = "the plaintiffs also claimed a share of our revenue";
         let old = format!(
@@ -579,14 +640,232 @@ mod tests {
             ["was: also in a \"now\" passage of unit 17; copy words that differ"]
         );
         assert_eq!(was(DROPPED), Vec::<String>::new());
-        let p = point(
-            17,
-            Some(KEPT),
-            None,
-            "Halvorsen Mills says a lawsuit was transferred to another court.",
-            "Halvorsen Mills称，一宗诉讼已移交另一法院。",
+        let quote = |words: &str| {
+            let p = point(
+                17,
+                Some(words),
+                None,
+                "Halvorsen Mills says it was sued.",
+                "Halvorsen Mills称，公司遭到起诉。",
+            );
+            check(&p, &b, "HALV", CO, &[])
+        };
+        assert_eq!(
+            quote(KEPT),
+            ["quote: also in an \"earlier\" or \"gone\" passage of unit 20; copy words that differ"]
         );
-        assert_eq!(check(&p, &b, "HALV", CO, &[]), Vec::<String>::new());
+        assert_eq!(
+            quote("Several authors sued us over our models"),
+            Vec::<String>::new()
+        );
+        // The earlier wording beside a quote, kept by another unit.
+        let now = "The court ruled for us on one claim of the lawsuit in Calder.";
+        let earlier = "The court in Calder has yet to hear the claims of our former dealers.";
+        let b = brief(vec![
+            unit(1, Kind::Changed, &[now], &[earlier], &[]),
+            unit(2, Kind::New, &[&format!("As before: {earlier}")], &[], &[]),
+        ]);
+        let p = point(
+            1,
+            Some(now),
+            Some(earlier),
+            "Halvorsen Mills says the court ruled for it on one claim.",
+            "Halvorsen Mills称，法院在一项诉求上判公司胜诉。",
+        );
+        assert_eq!(
+            check(&p, &b, "HALV", CO, &[]),
+            ["was: also in a \"now\" passage of unit 2; copy words that differ"]
+        );
+    }
+
+    /// Why `words` of the new report, or of the previous one when `is_was`,
+    /// do not differ from `other` on the other side: the new report is a
+    /// third quarter to 2026-09-30, the previous one the second to 06-30.
+    fn same(words: &str, other: &str, is_was: bool) -> bool {
+        let facts = |report, period: &str| ReportFacts {
+            accession: period.into(),
+            report,
+            period: period.parse().unwrap(),
+            filed: period.parse().unwrap(),
+        };
+        let mut b = if is_was {
+            brief(vec![
+                unit(1, Kind::Removed, &[], &[], &[words]),
+                unit(2, Kind::New, &[other], &[], &[]),
+            ])
+        } else {
+            brief(vec![
+                unit(1, Kind::New, &[words], &[], &[]),
+                unit(2, Kind::Removed, &[], &[], &[other]),
+            ])
+        };
+        b.new = facts(Report::Quarterly, "2026-09-30");
+        b.previous = facts(Report::Quarterly, "2026-06-30");
+        b.others = vec![facts(Report::Annual, "2025-12-31")];
+        let (field, of) = if is_was {
+            ("was", &b.previous)
+        } else {
+            ("quote", &b.new)
+        };
+        unchanged(&b, words, field, of).is_some()
+    }
+
+    /// The comparison drops case and marks, so words that differ only in
+    /// those are no change; words are still whole words, and figures whole
+    /// figures.
+    #[test]
+    fn words_that_differ_only_in_case_or_marks_do_not_differ() {
+        for (words, other, want) in [
+            (
+                "The accompanying unaudited Condensed Consolidated Financial Statements",
+                "The accompanying unaudited condensed consolidated financial statements were prepared by us.",
+                true,
+            ),
+            ("our investment-grade rating", "We may lose our investment grade rating.", true),
+            ("our investment-grade rating", "We may lose our investment grade ratings.", false),
+            ("we may not sell the plant", "We may sell the plant.", false),
+            // A figure is not a part of a longer one.
+            ("our prices rose by 5%", "In June our prices rose by 5.2%.", false),
+            ("234 plants were leased", "In June 1,234 plants were leased.", false),
+            ("our prices rose by 5", "Our prices rose by 5, 2 of them twice.", true),
+            // Every place counts, also one that overlaps another.
+            ("5 and 6", "4 and 5 and 6 of them", true),
+        ] {
+            assert_eq!(same(words, other, false), want, "{words} / {other}");
+            assert_eq!(same(words, other, true), want, "was: {words} / {other}");
+        }
+    }
+
+    /// Nor do words re-dated from one report to the next; a date, an amount
+    /// or a term the calendar does not explain differs.
+    #[test]
+    fn words_that_differ_only_by_the_calendar_do_not_differ() {
+        for (new, old, want) in [
+            (
+                "As of September 30, 2026, we lease nine plants in Ohio",
+                "As of June 30, 2026, we lease nine plants in Ohio",
+                true,
+            ),
+            (
+                "Sales fell in the third quarter and the nine months",
+                "Sales fell in the second quarter and the six months",
+                true,
+            ),
+            (
+                "described in Note 7 to our statements",
+                "described in Note 6 to our statements",
+                true,
+            ),
+            (
+                "As of September 30, 2026, we lease 12 plants in Ohio",
+                "As of June 30, 2026, we lease 14 plants in Ohio",
+                false,
+            ),
+            (
+                "The hearing is set for October 14, 2026",
+                "The hearing is set for August 4, 2026",
+                false,
+            ),
+            (
+                "We expect to open the plant in 2028",
+                "We expect to open the plant in 2027",
+                false,
+            ),
+        ] {
+            let around = |s: &str| format!("In Calder, too: {s}, as we said.");
+            assert_eq!(same(new, &around(old), false), want, "{new}");
+            assert_eq!(same(old, &around(new), true), want, "was: {old}");
+        }
+    }
+
+    /// The same through `check`: each passage is read by the calendar of the
+    /// report it is from, an `earlier` run's own one when it names another.
+    #[test]
+    fn a_point_is_read_by_the_calendar_of_its_own_report() {
+        let facts = |report, period: &str| ReportFacts {
+            accession: period.into(),
+            report,
+            period: period.parse().unwrap(),
+            filed: period.parse().unwrap(),
+        };
+        let leases = |day: &str| format!("As of {day}, 2026, we lease nine plants in Ohio");
+        let (march, june, september) = (
+            leases("March 31"),
+            leases("June 30"),
+            leases("September 30"),
+        );
+        let of = |units: Vec<Unit>, quote: Option<&str>, was: Option<&str>| {
+            let mut b = brief(units);
+            b.new = facts(Report::Quarterly, "2026-09-30");
+            b.previous = facts(Report::Quarterly, "2026-06-30");
+            b.others = vec![
+                facts(Report::Quarterly, "2026-03-31"),
+                facts(Report::Annual, "2025-12-31"),
+            ];
+            let (en, zh) = if quote.is_some() {
+                (
+                    "Halvorsen Mills says it leases plants in Ohio.",
+                    "Halvorsen Mills称，公司在俄亥俄州租用工厂。",
+                )
+            } else {
+                (
+                    "In the previous report, Halvorsen Mills said it leased plants in Ohio.",
+                    "Halvorsen Mills在上一份报告中称，公司在俄亥俄州租用工厂。",
+                )
+            };
+            check(&point(1, quote, was, en, zh), &b, "HALV", CO, &[])
+        };
+        let not_a_change = |field: &str, lists: &str| {
+            [format!(
+                "{field}: also in {lists} passage of unit 2; copy words that differ"
+            )]
+        };
+        let (old, now) = ("an \"earlier\" or \"gone\"", "a \"now\"");
+        let new_unit = |text: &str| unit(1, Kind::New, &[text], &[], &[]);
+
+        let gone = unit(2, Kind::Removed, &[], &[], &[&june]);
+        let got = of(vec![new_unit(&september), gone], Some(&september), None);
+        assert_eq!(got, not_a_change("quote", old));
+
+        // The earlier wording from the first quarter's report: March is its
+        // month, and is not the second quarter's.
+        for (from, want) in [(Some("2026-03-31"), true), (None, false)] {
+            let mut other = unit(2, Kind::Changed, &["We sold one."], &[&march], &[]);
+            other.earlier[0].from = from.map(String::from);
+            let got = of(vec![new_unit(&september), other], Some(&september), None);
+            assert_eq!(!got.is_empty(), want, "{from:?}: {got:?}");
+        }
+
+        let units = vec![
+            unit(1, Kind::Removed, &[], &[], &[&june]),
+            unit(2, Kind::New, &[&september], &[], &[]),
+        ];
+        assert_eq!(of(units, None, Some(&june)), not_a_change("was", now));
+
+        const LEASE: &str = "We lease nine plants in Ohio and have an option on a tenth one there.";
+        let mut own = unit(1, Kind::Changed, &[LEASE], &[&march], &[]);
+        own.earlier[0].from = Some("2026-03-31".into());
+        let units = vec![own, unit(2, Kind::New, &[&september], &[], &[])];
+        assert_eq!(
+            of(units, Some(LEASE), Some(&march)),
+            not_a_change("was", now)
+        );
+
+        // Case and marks.
+        let units = vec![
+            new_unit("We may lose our investment-grade rating this year."),
+            unit(
+                2,
+                Kind::Removed,
+                &[],
+                &[],
+                &["You know we may lose our investment grade rating."],
+            ),
+        ];
+        assert_eq!(
+            of(units, Some("We may lose our investment-grade rating"), None),
+            not_a_change("quote", old)
+        );
     }
 
     /// The subject's name may carry the context's date, count or figure; a
