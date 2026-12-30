@@ -20,7 +20,7 @@ const GAP_MS: u64 = 350;
 
 const USAGE: &str = "usage:
   compare-trial fetch --docs DIR --ticker T [--ticker T ...] --since YYYY-MM-DD [--submissions DIR]
-  compare-trial brief --docs DIR [--json DIR]";
+  compare-trial brief --docs DIR [--only ACCESSION ...] [--json DIR]";
 
 #[derive(Default)]
 struct Args {
@@ -29,16 +29,27 @@ struct Args {
     since: Option<NaiveDate>,
     submissions: Option<PathBuf>,
     json: Option<PathBuf>,
+    only: Vec<String>,
 }
 
 /// The options of one command; an option of the other one is an error.
 fn options(allowed: &[&str], mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = Args::default();
-    while let Some(k) = it.next() {
+    let mut last = String::new();
+    while let Some(word) = it.next() {
+        // `--only A B` as `--only A --only B`.
+        let (k, given) = if last == "--only" && !word.starts_with("--") {
+            (last.clone(), Some(word))
+        } else {
+            (word, None)
+        };
         if !allowed.contains(&k.as_str()) {
             return Err(format!("unknown option {k}\n{USAGE}"));
         }
-        let v = it.next().ok_or(format!("{k} needs a value"))?;
+        last.clone_from(&k);
+        let v = given
+            .or_else(|| it.next())
+            .ok_or(format!("{k} needs a value"))?;
         match k.as_str() {
             "--docs" => a.docs = Some(v.into()),
             "--ticker" => a.tickers.push(v),
@@ -48,6 +59,7 @@ fn options(allowed: &[&str], mut it: impl Iterator<Item = String>) -> Result<Arg
                     .map_err(|_| format!("--since is YYYY-MM-DD, not {v}"))?;
                 a.since = Some(day);
             }
+            "--only" => a.only.push(v),
             "--submissions" => a.submissions = Some(v.into()),
             _ => a.json = Some(v.into()),
         }
@@ -108,7 +120,7 @@ async fn run_brief(a: Args) -> Result<bool, String> {
     if entries.is_empty() {
         return Err(format!("{} has no manifest; run fetch", docs.display()));
     }
-    let all = compare_all(&docs, &entries).await?;
+    let all = compare_all(&docs, &entries, &a.only).await?;
     if let Some(dir) = &a.json {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         for (e, o) in &all {
@@ -131,7 +143,7 @@ async fn main() -> ExitCode {
             Ok(a) => run_fetch(a).await,
             Err(e) => Err(e),
         },
-        Some("brief") => match options(&["--docs", "--json"], it) {
+        Some("brief") => match options(&["--docs", "--json", "--only"], it) {
             Ok(a) => run_brief(a).await,
             Err(e) => Err(e),
         },
@@ -144,5 +156,25 @@ async fn main() -> ExitCode {
             eprintln!("compare-trial: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_takes_one_accession_or_more() {
+        let of = |words: &str| {
+            options(
+                &["--docs", "--only", "--json"],
+                words.split(' ').map(String::from),
+            )
+        };
+        let a = of("--only A B --docs D --only C --json J").unwrap();
+        assert_eq!(a.only, ["A", "B", "C"]);
+        assert_eq!((a.docs, a.json), (Some("D".into()), Some("J".into())));
+        assert!(of("--docs D E").is_err());
+        assert!(of("--since 2026-01-01").is_err());
     }
 }

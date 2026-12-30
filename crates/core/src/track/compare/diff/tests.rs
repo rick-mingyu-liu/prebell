@@ -93,17 +93,6 @@ fn is_in_now(b: &Brief, part: &str) -> bool {
         .any(|u| u.now.iter().any(|r| r.text.contains(part)))
 }
 
-/// Characters as rule 8 counts them.
-fn size(u: &Unit) -> usize {
-    [&u.now, &u.earlier, &u.gone]
-        .into_iter()
-        .flatten()
-        .flat_map(|r| std::iter::once(&r.text).chain(&r.after))
-        .chain(&u.context)
-        .map(|t| t.chars().count())
-        .sum()
-}
-
 /// One paragraph of `mda` in each report.
 fn pair(new: (Report, &str, &str), old: (Report, &str, &str), others: &[ReportText]) -> Brief {
     let one = |(r, period, text)| report(r, period, &[(Section::Mda, vec![text])]);
@@ -532,6 +521,15 @@ fn only_the_calendar_explains_a_different_figure() {
     assert_eq!(days(&debt("October 26"), &debt("July 26")), 0);
     assert_eq!(days(&debt("October 24"), &debt("July 26")), 1);
 
+    // An amount is no day.
+    let amount = |n| format!("We bought back ${n} million of shares in the period.");
+    let b = pair(
+        (Quarterly, "2026-10-31", &amount(31)),
+        (Quarterly, "2026-07-30", &amount(30)),
+        &[],
+    );
+    assert_eq!(texts(&unit(&b, "$31 million").earlier), [amount(30)]);
+
     let years = |new, old| {
         let b = pair(
             (Annual, "2025-12-31", new),
@@ -656,7 +654,7 @@ fn the_ceiling_takes_the_parts_in_order_and_says_what_it_left() {
             .collect()
     };
     let lawsuit = format!("A lawsuit was filed. {}", long("suit"));
-    let (risks, mda, notes) = (tags("risk", 12), tags("mda", 20), tags("note", 10));
+    let (risks, mda, notes) = (tags("risk", 12), tags("mda", 23), tags("note", 10));
     let mut in_notes: Vec<&str> = notes.iter().map(String::as_str).collect();
     in_notes.push(&lawsuit);
     fn all(p: &[String]) -> Vec<&str> {
@@ -682,7 +680,7 @@ fn the_ceiling_takes_the_parts_in_order_and_says_what_it_left() {
         ],
     );
     let b = brief(&new, &old, &[]);
-    let sizes: usize = b.units.iter().map(size).sum();
+    let sizes: usize = b.units.iter().map(Unit::sent_chars).sum();
     assert_eq!(b.chars as usize, sizes);
     assert!(sizes <= BRIEF_MAX_CHARS);
     assert!(b
@@ -691,35 +689,36 @@ fn the_ceiling_takes_the_parts_in_order_and_says_what_it_left() {
         .enumerate()
         .all(|(i, u)| u.id as usize == i + 1));
 
-    // A risk is 4,986 characters, one of the discussion 4,984 and the
-    // lawsuit 5,005. The first pass takes the lawsuit, then 8 risks and 8 of
-    // the discussion (at most 40,000 a part) and the discussion's one short
-    // sentence that is gone.
+    // A unit of one run takes 91 characters around its text: a risk and a
+    // general note are 5,077, one of the discussion 5,075, the lawsuit 5,096
+    // and a short sentence that is gone 116. The first pass takes the
+    // lawsuit, then 7 risks and 7 of the discussion (at most 40,000 a part)
+    // and the discussion's sentence that is gone.
     let order: Vec<Section> = b.units.iter().map(|u| u.section).collect();
     assert!(b.units[0].now[0].text.starts_with("A lawsuit was filed."));
-    assert_eq!(order[1..9], [Section::Risks; 8]);
-    assert_eq!(order[9..18], [Section::Mda; 9]);
-    assert_eq!(b.units[17].kind, Kind::Removed);
-    // The second takes the other 4 risks and 11 of the discussion's 12; of
+    assert_eq!(order[1..8], [Section::Risks; 7]);
+    assert_eq!(order[8..16], [Section::Mda; 8]);
+    assert_eq!(b.units[15].kind, Kind::Removed);
+    // The second takes the other 5 risks and 15 of the discussion's 16; of
     // the general notes only the sentence that is gone still fits.
-    assert_eq!(order[18..22], [Section::Risks; 4]);
-    assert_eq!(order[22..33], [Section::Mda; 11]);
-    assert_eq!(order[33..], [Section::Notes]);
-    assert_eq!(b.units[33].kind, Kind::Removed);
-    assert_eq!(sizes, 5_005 + 12 * 4_986 + 19 * 4_984 + 2 * 25);
-    let left: Vec<(Section, u32, u32)> = b
-        .left_out
-        .sections
-        .iter()
-        .map(|l| (l.section, l.units, l.chars))
-        .collect();
-    let mut expected = vec![(Section::Mda, 1, 4_984), (Section::Notes, 10, 49_860)];
+    assert_eq!(order[16..21], [Section::Risks; 5]);
+    assert_eq!(order[21..36], [Section::Mda; 15]);
+    assert_eq!(order[36..], [Section::Notes]);
+    assert_eq!(b.units[36].kind, Kind::Removed);
+    assert_eq!(sizes, 5_096 + 12 * 5_077 + 22 * 5_075 + 2 * 116);
+    let mut expected = vec![(Section::Mda, 1, 5_075), (Section::Notes, 10, 50_770)];
     expected.sort_by_key(|l| Section::ALL.iter().position(|s| *s == l.0));
-    assert_eq!(left, expected);
-    assert_eq!((b.left_out.units, b.left_out.chars), (11, 54_844));
+    assert_eq!(left_out(&b), expected);
+    assert_eq!((b.left_out.units, b.left_out.chars), (11, 55_845));
 }
 
-/// Four lists of 40,000 characters and more would leave a changed figure no
+/// What the brief left out: (section, units, characters).
+fn left_out(b: &Brief) -> Vec<(Section, u32, u32)> {
+    let of = &b.left_out.sections;
+    of.iter().map(|l| (l.section, l.units, l.chars)).collect()
+}
+
+/// Five lists of 40,000 characters and more would leave a changed figure no
 /// room.
 #[test]
 fn figures_have_a_share_of_a_full_brief() {
@@ -728,15 +727,16 @@ fn figures_have_a_share_of_a_full_brief() {
             .map(|i| long(&format!("{tag}{}", char::from(b'a' + i as u8))))
             .collect()
     };
-    // Too long for what the first pass leaves of the controls' 40,000.
-    let short = format!("Newly {}set up.", words("ctl", 30));
-    let mut controls = filler("cont");
-    controls[8] = short.clone();
+    // Too long for what the first pass leaves, not for the second.
+    let short = format!("Newly {}set up.", words("mid", 180));
+    let mut mda = filler("mdaa");
+    mda[8] = short.clone();
     let parts = [
-        (Section::Controls, controls),
+        (Section::Controls, filler("cont")),
         (Section::Legal, filler("lega")),
         (Section::Risks, filler("risk")),
-        (Section::Mda, filler("mdaa")),
+        (Section::Other, filler("othe")),
+        (Section::Mda, mda),
     ];
     // 40 sentences of 500 characters whose count of plants changes.
     let counted = |plants: &str| -> Vec<String> {
@@ -772,28 +772,20 @@ fn figures_have_a_share_of_a_full_brief() {
     let of_kind = |k: Kind| b.units.iter().filter(move |u| u.kind == k);
     let is_figures: Vec<bool> = b.units.iter().map(|u| u.kind == Kind::Figures).collect();
     let figures: Vec<&Unit> = of_kind(Kind::Figures).collect();
-    // `now` and `earlier`, 2 x 488 characters.
-    assert_eq!(size(figures[0]), 976);
+    // `now` and `earlier`, 2 x 488 characters, with 50 for the unit and 41
+    // around each.
+    assert_eq!(figures[0].sent_chars(), 1_108);
     assert!(figures[0].now[0].text.ends_with("we ran 14 plants."));
     assert!(figures[0].earlier[0].text.ends_with("we ran 12 plants."));
-    // The first pass stops at 144,000: 28 fillers of 4,986 characters and
-    // three short sentences that are gone (never one of the risks). Then 16 figures in the share
-    // of 16,000, the short control of 223, and in what is left 4 figures.
-    let order = [
-        vec![false; 28 + 3],
-        vec![true; 16],
-        vec![false],
-        vec![true; 4],
-    ];
+    // The first pass stops at 164,000: 7 fillers of 5,077 characters from
+    // each of four parts, 4 from the discussion, and four short sentences
+    // that are gone (never one of the risks). Then 14 figures in the share of
+    // 16,000, and in what is left the discussion's sentence of 1,273.
+    let order = [vec![false; 32 + 4], vec![true; 14], vec![false]];
     assert_eq!(is_figures, order.concat());
-    assert_eq!(texts(&b.units[47].now), [short]);
-    assert_eq!(b.chars, 28 * 4_986 + 3 * 8 + 20 * 976 + 223);
-    let market = b
-        .left_out
-        .sections
-        .iter()
-        .find(|l| l.section == Section::Market);
-    assert_eq!(market.unwrap().units, 20);
+    assert_eq!(texts(&b.units[50].now), [short]);
+    assert_eq!(b.chars, 32 * 5_077 + 4 * 99 + 14 * 1_108 + 1_364);
+    assert!(left_out(&b).contains(&(Section::Market, 26, 26 * 1_108)));
 }
 
 /// The two real changes of a count and a term, when new general notes would
@@ -849,7 +841,7 @@ fn the_staff_count_and_the_warranty_term_get_into_a_full_brief() {
 
 /// A sentence given twice before and three times now.
 #[test]
-fn the_last_earlier_form_is_given_again_when_they_run_out() {
+fn an_earlier_form_is_shown_once() {
     let of = |period, counts: &[u32]| {
         let p: Vec<String> = counts
             .iter()
@@ -869,7 +861,8 @@ fn the_last_earlier_form_is_given_again_when_they_run_out() {
         .flat_map(|u| texts(&u.earlier))
         .map(|t| &t[18..20])
         .collect();
-    assert_eq!(earlier, ["21", "22", "22"]);
+    assert_eq!(earlier, ["21", "22"]);
+    assert_eq!(b.units.len(), 3);
 }
 
 /// The caller's order of the older reports does not matter.
@@ -948,6 +941,29 @@ fn a_long_run_is_cut_at_a_sentence_end() {
     let u = &brief.units[0];
     assert!(whole.chars().count() > RUN_MAX_CHARS);
     assert_eq!((texts(&u.now), u.cut), (vec![a.as_str()], true));
+    // The cut sentence is counted, and is no unit of its own.
+    let dropped = b.chars().count() as u32;
+    assert_eq!(left_out(&brief), [(Section::Other, 0, dropped)]);
+    assert_eq!((brief.left_out.units, brief.left_out.chars), (0, dropped));
+}
+
+/// The second of two long sentences is a rewording, and the cut drops it.
+#[test]
+fn a_sentence_cut_away_has_no_earlier_wording() {
+    let (a, old) = (long("run"), long("walk"));
+    let new = old.replace("walkbaa", "strolled");
+    assert_ne!(new, old);
+    let of = |period, p: &str| report(Report::Quarterly, period, &[(Section::Other, vec![p])]);
+    let b = brief(
+        &of("2026-09-30", &format!("{a} {new}")),
+        &of("2026-06-30", &old),
+        &[],
+    );
+    let u = &b.units[0];
+    assert_eq!((b.units.len(), u.kind), (1, Kind::Changed));
+    assert_eq!(texts(&u.now), [a.as_str()]);
+    assert_eq!((u.earlier.len(), u.gone.len()), (0, 0));
+    assert_eq!(b.left_out.chars as usize, new.chars().count());
 }
 
 #[test]
@@ -966,6 +982,22 @@ fn a_section_missing_on_one_side_is_not_compared() {
         ])
     );
     assert!(b.units.iter().all(|u| u.section != Section::Controls));
+    assert_eq!(b.baseline_missing, [] as [&str; 0]);
+
+    // One missing from an older report is still compared, and named.
+    let mut q1 = nvda_q1();
+    q1.sections
+        .retain(|(s, _)| !matches!(s, Section::Controls | Section::Risks));
+    let mut annual = nvda_10k();
+    annual.sections.retain(|(s, _)| *s != Section::Legal);
+    // Newest first, whatever order they are given in.
+    let b = brief(&nvda_q3(), &old, &[annual.clone(), q1.clone()]);
+    assert_eq!(
+        b.baseline_missing,
+        ["2026-04-26: risks", "2026-01-25: legal"]
+    );
+    assert_eq!(b, brief(&nvda_q3(), &old, &[q1, annual]));
+    assert!(b.units.iter().any(|u| u.section == Section::Risks));
 }
 
 #[test]
@@ -978,4 +1010,259 @@ fn the_same_reports_give_the_same_bytes() {
     // A report against itself has nothing to say.
     let b = brief(&nvda_q3(), &nvda_q3(), &[]);
     assert_eq!((b.units.len(), b.chars, b.left_out.units), (0, 0, 0));
+}
+
+/// Nvidia's third quarter: "Q." ends the sentence before, so the next one is
+/// the same whether or not the pointer to the note stands before it.
+#[test]
+fn a_form_s_letter_ends_a_sentence() {
+    let pointer =
+        "Refer to Note 10 of the Notes to Condensed Consolidated Financial Statements in \
+                   Part I, Item 1 of this Quarterly Report on Form 10-Q.";
+    let expect = "We expect our large cloud service provider customers and investment-grade \
+                  enterprises to continue to secure land, power, and shell commitments \
+                  independently.";
+    let both = format!("{pointer} {expect}");
+    assert_eq!(sentences(&both), [pointer, expect]);
+    let filed =
+        "It was filed on Form 10-K. J. Smith of the U.S. Treasury and R.&D. Partners signed.";
+    assert_eq!(
+        sentences(filed),
+        [
+            "It was filed on Form 10-K.",
+            "J. Smith of the U.S. Treasury and R.&D. Partners signed."
+        ]
+    );
+    let b = pair(
+        (Report::Quarterly, "2026-10-25", expect),
+        (Report::Quarterly, "2026-07-26", &both),
+        &[],
+    );
+    assert_eq!(b.units.len(), 1);
+    assert_eq!(texts(&b.units[0].gone), [pointer]);
+}
+
+/// Sentences of Meta's and Nvidia's annual reports and of Nvidia's quarterly
+/// ones that were only extended, or cut short: too little overlap, and yet
+/// one is the other's earlier wording.
+#[test]
+fn a_sentence_extended_or_cut_short_is_reworded() {
+    let appeal = "On October 14, 2024, plaintiffs filed their notice of appeal.";
+    let argued = "On October 14, 2024, plaintiffs filed their notice of appeal and oral argument \
+                  was held on January 6, 2026.";
+    let data =
+        "Our AI initiatives also depend on our access to data to effectively train our models.";
+    let more_data =
+        "Our AI initiatives also depend on our access to data to effectively train our \
+                     models, which is subject to risks related to the availability or costs of \
+                     data, regulatory or other legal developments, or other factors, as well as \
+                     our ability to attract and retain specialized personnel.";
+    let pillar = "A number of countries in which we conduct business have enacted, or are in the \
+                  process of enacting, elements of the Pillar Two rules.";
+    let more_pillar = "A number of countries in which we conduct business have enacted, or are in \
+                       the process of enacting, elements of the Pillar Two rules, including the \
+                       recently released \"side-by-side\" framework, which provides certain \
+                       additional safe harbors and coordination mechanisms.";
+    let games = "Additionally, restrictions imposed by the Chinese government on the duration of \
+                 gaming activities and access to games may adversely affect our Edge Computing \
+                 revenue.";
+    let more_games =
+        "Additionally, restrictions imposed by the Chinese government on the duration \
+                      of gaming activities and access to games may adversely affect our Edge \
+                      Computing revenue, and even if we are able to participate in the China data \
+                      center compute market, increased oversight of digital platform companies may \
+                      adversely affect our Data Center revenue.";
+    for (new, old) in [
+        (argued, appeal),
+        (more_data, data),
+        (more_pillar, pillar),
+        (games, more_games),
+    ] {
+        let b = pair(
+            (Report::Annual, "2025-12-31", new),
+            (Report::Annual, "2024-12-31", old),
+            &[],
+        );
+        assert_eq!(b.units.len(), 1, "{new}");
+        let u = &b.units[0];
+        assert_eq!((u.kind, u.gone.len()), (Kind::Changed, 0), "{new}");
+        assert_eq!((texts(&u.now), texts(&u.earlier)), (vec![new], vec![old]));
+    }
+    // On word boundaries, and from six words on.
+    for (new, old) in [
+        (
+            "We rely on one plant in Ohioville for the greater part of all that we make there.",
+            "We rely on one plant in Ohio.",
+        ),
+        (
+            "Sales fell in all regions as prices rose and as buyers waited for new models.",
+            "Sales fell in all regions.",
+        ),
+    ] {
+        let b = pair(
+            (Report::Annual, "2025-12-31", new),
+            (Report::Annual, "2024-12-31", old),
+            &[],
+        );
+        assert!(b.units.iter().all(|u| u.earlier.is_empty()), "{new}");
+    }
+}
+
+/// Tesla's notes give one sentence for several accounting standards. The
+/// longer one is there in both reports, so nothing takes the short one's
+/// place, and its words still stand.
+#[test]
+fn words_that_still_stand_are_neither_gone_nor_new() {
+    let short = "We are currently evaluating the provisions of this ASU.";
+    let long = "We are currently evaluating the provisions of this ASU and do not expect this ASU \
+                to have a material impact on our consolidated financial statements.";
+    let of = |period, p: Vec<&str>| report(Report::Quarterly, period, &[(Section::Notes, p)]);
+    let (one, two) = (
+        of("2026-09-30", vec![long]),
+        of("2026-06-30", vec![long, short]),
+    );
+    assert_eq!(brief(&one, &two, &[]).units, []);
+    let (one, two) = (
+        of("2026-09-30", vec![long, short]),
+        of("2026-06-30", vec![long]),
+    );
+    assert_eq!(brief(&one, &two, &[]).units, []);
+    // In another section of the older report it does not count as known.
+    let elsewhere = report(
+        Report::Quarterly,
+        "2026-06-30",
+        &[
+            (Section::Notes, vec!["Nothing of note happened."]),
+            (Section::Mda, vec![long]),
+        ],
+    );
+    let new = report(
+        Report::Quarterly,
+        "2026-09-30",
+        &[(Section::Notes, vec![short]), (Section::Mda, vec![long])],
+    );
+    assert!(is_in_now(&brief(&new, &elsewhere, &[]), short));
+}
+
+/// A sentence that moved to an item the previous report does not have.
+#[test]
+fn a_sentence_that_moved_to_a_section_not_compared_is_not_gone() {
+    let moved = "Our chief executive adopted a trading plan for the sale of shares.";
+    let stays = "Sales were flat.";
+    let new = report(
+        Report::Quarterly,
+        "2026-09-30",
+        &[(Section::Mda, vec![stays]), (Section::Other, vec![moved])],
+    );
+    let old = report(
+        Report::Quarterly,
+        "2026-06-30",
+        &[(Section::Mda, vec![stays, moved])],
+    );
+    let b = brief(&new, &old, &[]);
+    assert!(b.missing.contains(&Section::Other));
+    assert_eq!(b.units, []);
+}
+
+/// Tesla's third quarter against its second: each sentence is given for three
+/// months and again for nine.
+#[test]
+fn an_earlier_form_is_of_the_same_kind_of_period() {
+    let cost = |sum: &str, share: u32, months: &str, day: &str| {
+        format!(
+            "Cost of services and other revenue increased {sum}, or {share}%, in the {months} \
+             months ended {day}, 2026 as compared to the {months} months ended {day}, 2025."
+        )
+    };
+    let q3 = |sum, share, months| cost(sum, share, months, "September 30");
+    let q2 = |sum, share, months| cost(sum, share, months, "June 30");
+    let of = |report_, period, p: &[String]| {
+        let p = p.iter().map(String::as_str).collect();
+        report(report_, period, &[(Section::Mda, p)])
+    };
+    let annual = of(Report::Annual, "2025-12-31", &["Nothing here.".into()]);
+    let (three, nine) = (
+        q3("$762 million", 25, "three"),
+        q3("$2.68 billion", 31, "nine"),
+    );
+    let was_nine = q2("$1.92 billion", 35, "six");
+    let was_three = q2("$1.05 billion", 37, "three");
+    // Whichever stands first.
+    let new = of(
+        Report::Quarterly,
+        "2026-09-30",
+        &[nine.clone(), three.clone()],
+    );
+    let old = [was_three.clone(), was_nine.clone()];
+    let b = brief(
+        &new,
+        &of(Report::Quarterly, "2026-06-30", &old),
+        std::slice::from_ref(&annual),
+    );
+    assert_eq!(texts(&unit(&b, &nine).earlier), [was_nine.as_str()]);
+    // Only three months before: no earlier form for the nine.
+    let b = brief(
+        &new,
+        &of(Report::Quarterly, "2026-06-30", &old[..1]),
+        &[annual],
+    );
+    let u = unit(&b, &nine);
+    assert_eq!((u.kind, u.earlier.len()), (Kind::Figures, 0));
+}
+
+/// Nvidia's annual reports give the goodwill of two year ends each.
+#[test]
+fn an_earlier_form_is_the_one_a_report_earlier() {
+    let of = |day: &str, sum: &str| {
+        format!("As of January {day}, the total carrying amount of goodwill was ${sum} billion.")
+    };
+    let (y26, y25, y24) = (
+        of("25, 2026", "20.8"),
+        of("26, 2025", "5.2"),
+        of("28, 2024", "4.4"),
+    );
+    let b = pair(
+        (Report::Annual, "2026-01-25", &format!("{y26} {y25}")),
+        (Report::Annual, "2025-01-26", &format!("{y25} {y24}")),
+        &[],
+    );
+    assert_eq!(b.units.len(), 1);
+    assert_eq!(texts(&b.units[0].now), [y26]);
+    assert_eq!(texts(&b.units[0].earlier), [y25]);
+}
+
+/// A made-up report of 16 times the size takes about 16 times as long; work
+/// that grows with the square takes 256.
+fn assert_grows_with_size(paragraphs: impl Fn(usize, usize) -> Vec<String>, size: usize) {
+    let time = |n: usize| {
+        let of = |period, k| {
+            let mut r = report(Report::Quarterly, period, &[]);
+            r.sections.push((Section::Notes, paragraphs(n, k)));
+            r
+        };
+        let (new, old) = (of("2026-09-30", 1), of("2026-06-30", 2));
+        let run = || {
+            let from = std::time::Instant::now();
+            brief(&new, &old, &[]);
+            from.elapsed()
+        };
+        (0..5).map(|_| run()).min().unwrap()
+    };
+    let (a, b) = (time(size), time(size * 16));
+    assert!(b < a * 64, "{a:?}, then {b:?}");
+}
+
+#[test]
+fn a_paragraph_of_changed_figures_is_compared_in_one_go() {
+    let of = |n, k| {
+        let of = |i| format!("Plant {}made {} cars.", words("p", i % 50 + 1), i * 10 + k);
+        vec![(0..n).map(of).collect::<Vec<_>>().join(" ")]
+    };
+    assert_grows_with_size(of, 200);
+}
+
+#[test]
+fn a_paragraph_given_many_times_is_compared_in_one_go() {
+    let of = |n, _| vec![format!("We {}sell them.", words("again", 20)); n];
+    assert_grows_with_size(of, 300);
 }

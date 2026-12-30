@@ -31,9 +31,11 @@ pub(crate) fn decode_entities(s: &str) -> String {
     while let Some(i) = rest.find('&') {
         decoded.push_str(&rest[..i]);
         let tail = &rest[i + 1..];
+        // Only a few bytes on: a name is at most 10.
         let hit = tail
-            .find(';')
-            .filter(|&e| e <= 10)
+            .bytes()
+            .take(11)
+            .position(|b| b == b';')
             .and_then(|e| decode_entity(&tail[..e]).map(|c| (c, e)));
         match hit {
             Some((c, e)) => {
@@ -148,5 +150,24 @@ mod tests {
         let q = "Shares jumped 10% after the earnings report.";
         assert!(!verify_reason(q, &reason(q, "Stock rose 12% on earnings.")));
         assert!(verify_reason(q, &reason(q, "Stock rose 10% on earnings.")));
+    }
+    /// 16 times as many "&" with no entity take about 16 times as long; work
+    /// that grows with the square takes 256.
+    #[test]
+    fn a_bare_ampersand_is_not_looked_up_to_the_end() {
+        let time = |n: usize| {
+            let text = "& ".repeat(n);
+            let run = || {
+                let from = std::time::Instant::now();
+                assert_eq!(decode_entities(&text), text);
+                from.elapsed()
+            };
+            (0..5).map(|_| run()).min().unwrap()
+        };
+        let (a, b) = (time(5_000), time(80_000));
+        assert!(b < a * 64, "entities: {a:?}, then {b:?}");
+        // A name of 10 bytes is still read, and one of 11 is not.
+        assert_eq!(decode_entities("&#000000039;"), "'");
+        assert_eq!(decode_entities("&#0000000039;"), "&#0000000039;");
     }
 }

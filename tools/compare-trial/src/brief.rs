@@ -108,14 +108,26 @@ fn filed_at(row: &ReportRow) -> Result<DateTime<Utc>, String> {
     Ok(day.and_hms_opt(17, 0, 0).ok_or("no such time")?.and_utc())
 }
 
-/// Every report of the folder against its previous one, read and compared
-/// as the Worker's text step and rules do it on the day it was filed.
-pub async fn compare_all(dir: &Path, entries: &[Entry]) -> Result<Vec<(Entry, Outcome)>, String> {
+/// Every report of the folder (or those with the accessions `only`, when it
+/// is not empty) against its previous one, read and compared as the Worker's
+/// text step and rules do it on the day it was filed.
+pub async fn compare_all(
+    dir: &Path,
+    entries: &[Entry],
+    only: &[String],
+) -> Result<Vec<(Entry, Outcome)>, String> {
+    if let Some(a) = only
+        .iter()
+        .find(|a| !entries.iter().any(|e| e.accession == **a))
+    {
+        return Err(format!("{a} is not in the manifest"));
+    }
     let docs = DirDocs::new(dir, entries)?;
     let alerts = MemStore::default();
     let store = MemTextStore::default();
     let mut out = Vec::new();
-    for e in entries {
+    let is_wanted = |e: &&Entry| only.is_empty() || only.contains(&e.accession);
+    for e in entries.iter().filter(is_wanted) {
         // Only this report is open, so only what it needs is read.
         *store.reports.borrow_mut() = entries
             .iter()
@@ -161,7 +173,11 @@ async fn compare(e: &Entry, store: &MemTextStore) -> Result<Outcome, String> {
         .map(|r| of(r))
         .collect::<Result<_, _>>()?;
     let mut brief = diff::brief(&new, &previous, &others);
-    brief.baseline_missing = against.baseline_missing();
+    // The reports that are missing whole, then the sections the rules found
+    // missing from an older one.
+    let mut missing = against.baseline_missing();
+    missing.append(&mut brief.baseline_missing);
+    brief.baseline_missing = missing;
     let cost = cost(&e.ticker, &brief).await?;
     Ok(Outcome::Compared(Box::new(Compared {
         brief,
@@ -170,17 +186,6 @@ async fn compare(e: &Entry, store: &MemTextStore) -> Result<Outcome, String> {
         new,
         previous,
     })))
-}
-
-/// The characters a unit takes of the brief's.
-fn size(u: &Unit) -> usize {
-    [&u.now, &u.earlier, &u.gone]
-        .into_iter()
-        .flatten()
-        .flat_map(|r| std::iter::once(&r.text).chain(&r.after))
-        .chain(&u.context)
-        .map(|t| t.chars().count())
-        .sum()
 }
 
 /// The list in one line; "none" when it is empty.
@@ -198,7 +203,7 @@ const KINDS: [Kind; 4] = [Kind::New, Kind::Changed, Kind::Removed, Kind::Figures
 fn kinds(units: &[&Unit]) -> String {
     let column = |k: &Kind| {
         let of: Vec<&&Unit> = units.iter().filter(|u| u.kind == *k).collect();
-        let chars: usize = of.iter().map(|u| size(u)).sum();
+        let chars: usize = of.iter().map(|u| u.sent_chars()).sum();
         format!("{:<14}", format!("{} ({chars})", of.len()))
     };
     KINDS.iter().map(column).collect()

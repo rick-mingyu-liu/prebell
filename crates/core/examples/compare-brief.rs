@@ -17,7 +17,7 @@
 
 use std::process::ExitCode;
 
-use prebell_core::track::compare::brief::{Kind, ReportFacts, ReportText, Section, Unit};
+use prebell_core::track::compare::brief::{Kind, ReportFacts, ReportText, Section};
 use prebell_core::track::compare::{diff, text};
 use prebell_core::track::{fiscal::Report, notice};
 
@@ -100,17 +100,6 @@ fn print_text(doc: &str, picks: &[String]) -> Res<()> {
     Ok(())
 }
 
-/// The characters a unit takes of the brief's.
-fn size(u: &Unit) -> usize {
-    [&u.now, &u.earlier, &u.gone]
-        .into_iter()
-        .flatten()
-        .flat_map(|r| std::iter::once(&r.text).chain(&r.after))
-        .chain(&u.context)
-        .map(|t| t.chars().count())
-        .sum()
-}
-
 fn compare(docs: &[String], json: bool) -> Res<()> {
     let [new, previous, others @ ..] = docs else {
         return Err("give a new and a previous document".into());
@@ -155,7 +144,7 @@ fn compare(docs: &[String], json: bool) -> Res<()> {
                 .iter()
                 .filter(|u| (u.section, u.kind) == (s, k))
                 .collect();
-            let chars: usize = of.iter().map(|u| size(u)).sum();
+            let chars: usize = of.iter().map(|u| u.sent_chars()).sum();
             line += &format!("{:<14}", format!("{} ({chars})", of.len()));
         }
         for l in brief.left_out.sections.iter().filter(|l| l.section == s) {

@@ -2,6 +2,7 @@
 //! section 4). A fixed rule over the stored paragraphs: the same reports
 //! give the same brief, byte for byte.
 
+use std::cell::OnceCell;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -16,8 +17,9 @@ use crate::track::fiscal::Report;
 
 /// `Brief::v`.
 pub const VERSION: u32 = 1;
-/// Characters of runs and context over all units of a brief, at most.
-pub const BRIEF_MAX_CHARS: usize = 160_000;
+/// Characters over all units of a brief, at most, as the writer's prompt
+/// carries them (`Unit::sent_chars`); every share below counts the same way.
+pub const BRIEF_MAX_CHARS: usize = 180_000;
 /// Characters one part of a brief may take in the first pass.
 pub const SECTION_MAX_CHARS: usize = 40_000;
 /// Characters kept for the `figures` units, at most, before the parts' second
@@ -28,6 +30,9 @@ pub const RUN_MAX_CHARS: usize = 6_000;
 /// Word overlap from which an earlier sentence is a sentence's earlier
 /// wording.
 pub const REWORDED_OVERLAP: f64 = 0.6;
+/// From this many words on, a sentence that stands word for word inside
+/// another text is known there.
+pub const CONTAIN_MIN_WORDS: usize = 6;
 /// From this overlap on, a reworded sentence may be barely changed.
 pub const LIGHT_OVERLAP: f64 = 0.9;
 /// Each piece of a unit's context is cut to this many characters.
@@ -37,8 +42,15 @@ pub const CONTEXT_MAX_CHARS: usize = 300;
 const LEAD_IN_PARAGRAPHS: usize = 20;
 const LEAD_IN_PASSED_CHARS: usize = 400;
 
-/// A full stop after one of these does not end a sentence, nor one after a
-/// single capital letter (which covers "U.S.").
+/// Copies of one masked sentence a report is searched for, and places a
+/// sentence's rarest word is looked up in: no real report comes near either,
+/// and a made-up one cannot make the work grow with its square.
+const COPIES_MAX: usize = 100;
+const PLACES_MAX: usize = 2_000;
+
+/// A full stop after one of these does not end a sentence, nor one after an
+/// initial: a capital letter that is a word of its own or follows a full stop
+/// or "&" ("J.", "U.S.", not "10-Q.").
 const ABBREVIATIONS: &[&str] = &[
     "Inc", "Corp", "Ltd", "Co", "Pte", "No", "Nos", "v", "vs", "al", "e.g", "i.e", "etc", "Mr",
     "Mrs", "Ms", "Dr", "Jr", "Sr", "St", "approx", "Rev", "Cir", "Sec", "Art", "Ex", "Vol", "Dept",
@@ -62,7 +74,7 @@ fn is_abbreviation(before: &str) -> bool {
         .trim_start_matches(|c: char| !c.is_alphanumeric());
     let mut back = word.chars().rev();
     let initial = back.next().is_some_and(char::is_uppercase)
-        && back.next().is_none_or(|c| !c.is_alphanumeric());
+        && back.next().is_none_or(|c| matches!(c, '.' | '&'));
     initial || ABBREVIATIONS.contains(&word)
 }
 
@@ -123,6 +135,8 @@ enum Item<'a> {
     /// Before "months".
     Length(&'a str),
     Figure(&'a str),
+    /// A figure right after a month: its day, or its year ("May 2026").
+    AfterMonth(&'a str),
     /// A figure right after "note", "item" or "page".
     Reference(&'a str),
 }
@@ -161,7 +175,13 @@ fn keyed(sentence: &str) -> Keyed<'_> {
         let start = masked.len();
         if has_digit {
             let is_reference = before.is_some_and(|(_, w)| is_one_of(w, &["note", "item", "page"]));
+            let first = items.len();
             word = with_figures(rest, is_reference, &mut key, &mut masked, &mut items);
+            let is_after_month = rest.starts_with(|c: char| c.is_ascii_digit())
+                && before.is_some_and(|(_, w)| is_one_of(w, &MONTHS));
+            if let (true, Item::Figure(f)) = (is_after_month, items[first]) {
+                items[first] = Item::AfterMonth(f);
+            }
             before = None;
         } else {
             let from = key.len();
@@ -298,15 +318,51 @@ fn is_redated(new: Item, now: &Calendar, old: Item, then: &Calendar) -> bool {
             n.eq_ignore_ascii_case(o) || (now.is_own(n, &LENGTHS) && then.is_own(o, &LENGTHS))
         }
         (Item::Reference(_), Item::Reference(_)) => true,
-        (Item::Figure(n), Item::Figure(o)) => {
-            n == o
-                || (n == now.day && o == then.day)
-                || year(n)
-                    .zip(year(o))
-                    .is_some_and(|(n, o)| n - o == now.year - then.year && n <= now.year + 1)
+        (Item::AfterMonth(n), Item::AfterMonth(o)) => {
+            (n == now.day && o == then.day) || is_same_figure(n, now, o, then)
+        }
+        (Item::Figure(n) | Item::AfterMonth(n), Item::Figure(o) | Item::AfterMonth(o)) => {
+            is_same_figure(n, now, o, then)
         }
         _ => false,
     }
+}
+
+/// The same figure, or a year that moved as the two periods' years did.
+fn is_same_figure(new: &str, now: &Calendar, old: &str, then: &Calendar) -> bool {
+    new == old
+        || year(new)
+            .zip(year(old))
+            .is_some_and(|(n, o)| n - o == now.year - then.year && n <= now.year + 1)
+}
+
+/// `old` may be shown as the earlier form of `new`, a sentence with the same
+/// masked key: their quarters and period lengths stand to each other as the
+/// two reports do, so nine months are never put beside three. Or nothing else
+/// differs: then the quarter or the length is itself what changed.
+fn is_earlier_form(new: &[Item], now: &Calendar, old: &[Item], then: &Calendar) -> bool {
+    let (mut period, mut rest) = (true, true);
+    for (n, o) in new.iter().zip(old) {
+        if !is_redated(*n, now, *o, then) {
+            match n {
+                Item::Ordinal(_) | Item::Length(_) => period = false,
+                _ => rest = false,
+            }
+        }
+    }
+    period || rest
+}
+
+/// The dates of `old` are those of `new` one report earlier.
+fn has_its_dates(new: &[Item], now: &Calendar, old: &[Item], then: &Calendar) -> bool {
+    new.iter().zip(old).all(|(n, o)| {
+        let is_date = match n {
+            Item::Month(_) | Item::AfterMonth(_) => true,
+            Item::Figure(f) => year(f).is_some(),
+            _ => false,
+        };
+        !is_date || is_redated(*n, now, *o, then)
+    })
 }
 
 struct Sentence<'a> {
@@ -322,6 +378,8 @@ struct Prose<'a> {
     calendar: Calendar,
     sentences: Vec<Sentence<'a>>,
     paragraphs: Vec<(Section, Range<usize>)>,
+    /// By paragraph, once asked for: `is_legal`.
+    legal: Vec<OnceCell<bool>>,
 }
 
 impl<'a> Prose<'a> {
@@ -331,6 +389,7 @@ impl<'a> Prose<'a> {
             calendar: Calendar::of(&report.facts, annuals),
             sentences: Vec::new(),
             paragraphs: Vec::new(),
+            legal: Vec::new(),
         };
         for &section in compared {
             for p in report.section(section).unwrap_or_default() {
@@ -343,6 +402,7 @@ impl<'a> Prose<'a> {
                     });
                 }
                 out.paragraphs.push((section, from..out.sentences.len()));
+                out.legal.push(OnceCell::new());
             }
         }
         out
@@ -380,10 +440,14 @@ impl<'a> Prose<'a> {
             if last.ends_with(':') {
                 return Some(last);
             }
-            // The sentences and the spaces between them.
-            let chars: usize = self.texts(p).map(|t| t.chars().count() + 1).sum();
-            if chars > LEAD_IN_PASSED_CHARS + 1 {
-                return None;
+            // The sentences and the spaces between them, counted no further
+            // than needed.
+            let mut chars = 0;
+            for t in self.texts(p) {
+                chars += t.chars().take(LEAD_IN_PASSED_CHARS + 1).count() + 1;
+                if chars > LEAD_IN_PASSED_CHARS + 1 {
+                    return None;
+                }
             }
         }
         None
@@ -391,10 +455,158 @@ impl<'a> Prose<'a> {
 
     /// The paragraph is about a legal matter (rule 8).
     fn is_legal(&self, paragraph: usize) -> bool {
-        self.sentences[self.paragraphs[paragraph].1.clone()]
-            .iter()
-            .any(|s| is_legal(&s.keyed.key))
+        *self.legal[paragraph].get_or_init(|| {
+            self.sentences[self.paragraphs[paragraph].1.clone()]
+                .iter()
+                .any(|s| is_legal(&s.keyed.key))
+        })
     }
+
+    /// Adds the keys of the paragraphs of `section` (of all without one) to
+    /// `out`, a line each.
+    fn write_keys(&self, section: Option<Section>, out: &mut String) {
+        for (s, range) in &self.paragraphs {
+            if section.is_some_and(|only| only != *s) {
+                continue;
+            }
+            for i in range.clone().filter(|i| !self.key(*i).is_empty()) {
+                out.push_str(self.key(i));
+                out.push(' ');
+            }
+            out.pop();
+            out.push('\n');
+        }
+    }
+}
+
+/// The words of `keys` (one space or line end apart) with their places.
+fn placed_words(keys: &str) -> impl Iterator<Item = (usize, &[u8])> {
+    let mut at = 0;
+    keys.as_bytes()
+        .split(|b| matches!(b, b' ' | b'\n'))
+        .map(move |w| {
+            let start = at;
+            at += w.len() + 1;
+            (start, w)
+        })
+}
+
+/// A sentence long enough to be known by its words alone.
+fn is_long(key: &str) -> bool {
+    key.split(' ').nth(CONTAIN_MIN_WORDS - 1).is_some()
+}
+
+/// Calls `hit` with each of `keys` (by its place) and where it stands in
+/// `text`, on word boundaries and inside one line, until it says `false` for
+/// that key. Only the places of a key's rarest word are looked at.
+fn find_keys(text: &str, keys: &[&str], mut hit: impl FnMut(usize, usize) -> bool) {
+    const SLOTS: usize = 1 << 14;
+    if text.is_empty() || keys.is_empty() {
+        return;
+    }
+    // Words that share a slot only add places to look at.
+    let slot = |w: &[u8]| {
+        let h = w
+            .iter()
+            .fold(0u32, |h, b| h.wrapping_mul(0x0100_0193) ^ u32::from(*b));
+        (h ^ (h >> 15)) as usize % SLOTS
+    };
+    let mut times = vec![0u32; SLOTS];
+    placed_words(text).for_each(|(_, w)| times[slot(w)] += 1);
+    // Each key's rarest word: its slot and its place in the key.
+    let rarest: Vec<Option<(usize, usize)>> = keys
+        .iter()
+        .map(|k| {
+            let (at, s) = placed_words(k)
+                .map(|(at, w)| (at, slot(w)))
+                .min_by_key(|(_, s)| times[*s])?;
+            (times[s] > 0).then_some((s, at))
+        })
+        .collect();
+    let mut places: Vec<Option<Vec<usize>>> = vec![None; SLOTS];
+    for (s, _) in rarest.iter().flatten() {
+        places[*s].get_or_insert_default();
+    }
+    for (at, w) in placed_words(text) {
+        if let Some(p) = &mut places[slot(w)] {
+            if p.len() < PLACES_MAX {
+                p.push(at);
+            }
+        }
+    }
+    let bytes = text.as_bytes();
+    let is_edge = |b: Option<&u8>| b.is_none_or(|b| matches!(b, b' ' | b'\n'));
+    for (k, found) in rarest.iter().enumerate() {
+        let Some((s, in_key)) = found else { continue };
+        for at in places[*s].iter().flatten() {
+            let Some(start) = at.checked_sub(*in_key) else {
+                continue;
+            };
+            let is_here = bytes[start..].starts_with(keys[k].as_bytes())
+                && is_edge(start.checked_sub(1).map(|b| &bytes[b]))
+                && is_edge(bytes.get(start + keys[k].len()));
+            if is_here && !hit(k, start) {
+                break;
+            }
+        }
+    }
+}
+
+/// Which of `of` (sentences) stand word for word inside a line of `text`.
+fn still_standing(text: &str, of: Vec<usize>, prose: &Prose) -> Vec<usize> {
+    let of: Vec<usize> = of.into_iter().filter(|i| is_long(prose.key(*i))).collect();
+    let keys: Vec<&str> = of.iter().map(|i| prose.key(*i)).collect();
+    let mut out = Vec::new();
+    find_keys(text, &keys, |k, _| {
+        out.push(of[k]);
+        false
+    });
+    out
+}
+
+/// Rule 5's contained pairs: for each candidate the places in `pool` of the
+/// sentences that contain it or that it contains.
+fn contained(
+    new: &Prose,
+    candidates: &[usize],
+    report: &Prose,
+    pool: &[usize],
+) -> HashMap<usize, Vec<usize>> {
+    // More than one candidate can use.
+    const EACH_MAX: usize = 50;
+    let keys_of = |prose: &Prose, of: &[usize]| {
+        let mut text = String::new();
+        let mut starts = Vec::with_capacity(of.len());
+        for i in of {
+            starts.push(text.len());
+            text.push_str(prose.key(*i));
+            text.push('\n');
+        }
+        (text, starts)
+    };
+    let mut out: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut find = |inner: (&Prose, &[usize]), outer: (&Prose, &[usize]), is_new_inner: bool| {
+        let (text, starts) = keys_of(outer.0, outer.1);
+        let long: Vec<usize> = (0..inner.1.len())
+            .filter(|i| is_long(inner.0.key(inner.1[*i])))
+            .collect();
+        let keys: Vec<&str> = long.iter().map(|i| inner.0.key(inner.1[*i])).collect();
+        let mut hits = vec![0; keys.len()];
+        find_keys(&text, &keys, |k, at| {
+            let whole = starts.partition_point(|s| *s <= at) - 1;
+            let (c, p) = if is_new_inner {
+                (long[k], whole)
+            } else {
+                (whole, long[k])
+            };
+            out.entry(candidates[c]).or_default().push(p);
+            hits[k] += 1;
+            hits[k] < EACH_MAX
+        });
+    };
+    find((new, candidates), (report, pool), true);
+    find((report, pool), (new, candidates), false);
+    out
 }
 
 /// A word of `key` starts with `phrase`, or several words from there do:
@@ -465,9 +677,10 @@ enum Label {
     Reworded(usize, usize),
 }
 
-/// Rule 5 for one section: gives each candidate still `Added` its earlier
-/// wording from `pool`, sentences of the baseline's report `r`, each to one
-/// candidate at most when `once`. Two sentences that share 60% of all their
+/// Rule 5 for one section: gives each candidate its earlier wording from
+/// `pool`, sentences of the baseline's report `r`, each to one candidate at
+/// most when `once`: one that contains it or that it contains, else the one
+/// with the highest overlap. Two sentences that share 60% of all their
 /// words share at least 60% of each one's own, so, with the words of both in
 /// one order, they share a word among the first 40% (and one more) of each.
 /// Only those are indexed and looked up, rarest first, and only the
@@ -527,12 +740,10 @@ fn reword(
             index[*w].push(i);
         }
     }
+    let contained = contained(new, candidates, report, pool);
     let mut used = vec![false; pool.len()];
     let mut scored_for = vec![usize::MAX; pool.len()];
     for &c in candidates {
-        if labels[c] != Label::Added {
-            continue;
-        }
         // The words the pool does not have come first in the order.
         let mut known: Vec<usize> = Vec::new();
         let mut unknown: Vec<&str> = Vec::new();
@@ -550,24 +761,36 @@ fn reword(
         let look_up = (all + 1 - needed(all).max(1)).saturating_sub(unknown.len());
         // (shared, either, place in the pool)
         let mut best: Option<(usize, usize, usize)> = None;
-        for w in &known[..look_up.min(known.len())] {
-            for &i in &index[*w] {
-                if used[i] || scored_for[i] == c {
-                    continue;
-                }
-                scored_for[i] = c;
-                let shared = shared(&known, &pool_words[i]);
-                let either = all + pool_words[i].len() - shared;
-                if shared < needed(either) {
-                    continue;
-                }
-                // The higher overlap; the earlier sentence on a tie.
-                let better = best.is_none_or(|(s, e, at)| {
-                    let (this, that) = (shared * e, s * either);
-                    this > that || (this == that && i < at)
-                });
-                if better {
-                    best = Some((shared, either, i));
+        let mut score = |i: usize, is_contained: bool| {
+            let shared = shared(&known, &pool_words[i]);
+            let either = all + pool_words[i].len() - shared;
+            if !is_contained && shared < needed(either) {
+                return;
+            }
+            // The higher overlap; the earlier sentence on a tie.
+            let better = best.is_none_or(|(s, e, at)| {
+                let (this, that) = (shared * e, s * either);
+                this > that || (this == that && i < at)
+            });
+            if better {
+                best = Some((shared, either, i));
+            }
+        };
+        let whole: Vec<usize> = contained
+            .get(&c)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|i| !used[*i])
+            .collect();
+        whole.iter().for_each(|i| score(*i, true));
+        if whole.is_empty() {
+            for w in &known[..look_up.min(known.len())] {
+                for &i in &index[*w] {
+                    if !used[i] && scored_for[i] != c {
+                        scored_for[i] = c;
+                        score(i, false);
+                    }
                 }
             }
         }
@@ -614,27 +837,31 @@ fn is_light(a: &str, b: &str) -> bool {
     shared as f64 >= either as f64 * LIGHT_OVERLAP - 1e-9 && telling(a) == telling(b)
 }
 
-/// Sentences joined by a space, cut at a sentence end at `RUN_MAX_CHARS`.
-fn joined<'a>(sentences: impl Iterator<Item = &'a str>, cut: &mut bool) -> String {
+/// Sentences joined by a space, cut at a sentence end at `RUN_MAX_CHARS`: the
+/// text, how many of them it has, and the characters of what was dropped.
+fn joined(sentences: &[Sentence]) -> (String, usize, usize) {
     let mut out = String::new();
     let mut chars = 0;
-    for s in sentences {
-        let more = s.chars().count() + usize::from(!out.is_empty());
+    for (n, s) in sentences.iter().map(|s| s.text).enumerate() {
+        let more = s.chars().count() + usize::from(n > 0);
         if chars + more > RUN_MAX_CHARS {
-            *cut = true;
-            if out.is_empty() {
+            let mut kept = n;
+            if n == 0 {
                 // One sentence over the cap: its whole words.
                 out.push_str(head(s, RUN_MAX_CHARS));
+                kept = 1;
             }
-            break;
+            let all: usize = sentences.iter().map(|s| s.text.chars().count()).sum();
+            let in_out = out.chars().count() - (kept - 1);
+            return (out, kept, all - in_out);
         }
-        if !out.is_empty() {
+        if n > 0 {
             out.push(' ');
         }
         out.push_str(s);
         chars += more;
     }
-    out
+    (out, sentences.len(), 0)
 }
 
 /// The parts a brief is filled in, in order: `notes` has two, the legal one
@@ -667,7 +894,10 @@ struct Draft {
     part: usize,
     turn: Turn,
     unit: Unit,
+    /// `Unit::sent_chars`.
     chars: usize,
+    /// What its cut runs dropped.
+    dropped: usize,
 }
 
 /// A unit being put together, about one paragraph of its own report (the
@@ -680,7 +910,7 @@ struct Maker<'p, 'a> {
     now: Vec<Run>,
     earlier: Vec<Run>,
     gone: Vec<Run>,
-    cut: bool,
+    dropped: usize,
 }
 
 impl<'p, 'a> Maker<'p, 'a> {
@@ -692,20 +922,36 @@ impl<'p, 'a> Maker<'p, 'a> {
             now: Vec::new(),
             earlier: Vec::new(),
             gone: Vec::new(),
-            cut: false,
+            dropped: 0,
         }
     }
 
+    /// The sentences `of` a paragraph that begins at sentence `start`, as one
+    /// run with the sentence before it, and those its cut dropped.
+    fn run(&mut self, report: &Prose, start: usize, of: Range<usize>) -> (Run, Range<usize>) {
+        let (text, kept, dropped) = joined(&report.sentences[of.clone()]);
+        self.dropped += dropped;
+        let after = (of.start > start)
+            .then(|| head(report.sentences[of.start - 1].text, CONTEXT_MAX_CHARS).to_string());
+        let run = Run {
+            text,
+            after,
+            from: None,
+        };
+        (run, of.start + kept..of.end)
+    }
+
     /// The sentences of `paragraph` in `report` that are `picked`, as runs
-    /// of neighbours, each with the sentence before it.
+    /// of neighbours, and those of them that a cut dropped.
     fn runs(
         &mut self,
         report: &Prose,
         paragraph: usize,
         picked: impl Fn(usize) -> bool,
-    ) -> Vec<Run> {
+    ) -> (Vec<Run>, HashSet<usize>) {
         let range = report.paragraphs[paragraph].1.clone();
         let mut out = Vec::new();
+        let mut lost = HashSet::new();
         let mut i = range.start;
         while i < range.end {
             let from = i;
@@ -716,23 +962,17 @@ impl<'p, 'a> Maker<'p, 'a> {
                 i += 1;
                 continue;
             }
-            let texts = report.sentences[from..i].iter().map(|s| s.text);
-            out.push(Run {
-                text: joined(texts, &mut self.cut),
-                after: (from > range.start)
-                    .then(|| head(report.sentences[from - 1].text, CONTEXT_MAX_CHARS).to_string()),
-                from: None,
-            });
+            let (run, dropped) = self.run(report, range.start, from..i);
+            out.push(run);
+            lost.extend(dropped);
         }
-        out
+        (out, lost)
     }
 
     /// An earlier wording or form: sentence `s` of the baseline's report `r`.
     fn earlier(&mut self, baseline: &[Prose], r: usize, s: usize) {
-        let text = joined(
-            std::iter::once(baseline[r].sentences[s].text),
-            &mut self.cut,
-        );
+        let (text, _, dropped) = joined(&baseline[r].sentences[s..s + 1]);
+        self.dropped += dropped;
         self.earlier.push(Run {
             text,
             after: None,
@@ -758,34 +998,36 @@ impl<'p, 'a> Maker<'p, 'a> {
             .collect();
         let context = (!context.is_empty()).then(|| context.join(" "));
         let in_notes = section == Section::Notes && self.of.is_legal(self.paragraph);
-        let runs = self.now.iter().chain(&self.earlier).chain(&self.gone);
+        let unit = Unit {
+            id: 0,
+            section,
+            kind,
+            now: self.now,
+            earlier: self.earlier,
+            gone: self.gone,
+            context,
+            cut: self.dropped > 0,
+        };
         Draft {
             part: PARTS
                 .iter()
                 .position(|p| *p == (section, in_notes))
                 .unwrap_or(REST_OF_NOTES),
             turn,
-            chars: runs
-                .flat_map(|r| std::iter::once(&r.text).chain(&r.after))
-                .chain(&context)
-                .map(|t| t.chars().count())
-                .sum(),
-            unit: Unit {
-                id: 0,
-                section,
-                kind,
-                now: self.now,
-                earlier: self.earlier,
-                gone: self.gone,
-                context,
-                cut: self.cut,
-            },
+            chars: unit.sent_chars(),
+            dropped: self.dropped,
+            unit,
         }
     }
 }
 
-/// The baseline's sentences by masked key: (report, sentence), in order.
+/// The baseline's sentences by masked key: (report, sentence), in order, at
+/// most `COPIES_MAX` a report.
 type Earlier<'a> = HashMap<&'a str, Vec<(usize, usize)>>;
+
+/// Something about a new sentence's items and an older one's, each with its
+/// report's calendar.
+type ItemTest = fn(&[Item], &Calendar, &[Item], &Calendar) -> bool;
 
 /// Rules 3 and 5: what each sentence of the new report is.
 fn labels(new: &Prose, baseline: &[Prose], earlier: &Earlier, is_gone: &[Vec<bool>]) -> Vec<Label> {
@@ -821,8 +1063,13 @@ fn labels(new: &Prose, baseline: &[Prose], earlier: &Earlier, is_gone: &[Vec<boo
         let candidates: Vec<usize> = (0..labels.len())
             .filter(|i| labels[*i] == Label::Added && new.section_of(*i) == section)
             .collect();
+        let is_added = |labels: &[Label]| -> Vec<usize> {
+            let left = candidates.iter().copied();
+            left.filter(|i| labels[*i] == Label::Added).collect()
+        };
         for (r, report) in baseline.iter().enumerate() {
-            if candidates.iter().all(|i| labels[*i] != Label::Added) {
+            let left = is_added(&labels);
+            if left.is_empty() {
                 break;
             }
             // Not one that still stands in the new report: it was not
@@ -830,7 +1077,18 @@ fn labels(new: &Prose, baseline: &[Prose], earlier: &Earlier, is_gone: &[Vec<boo
             let pool: Vec<usize> = (0..report.sentences.len())
                 .filter(|i| is_gone[r][*i] && report.section_of(*i) == section)
                 .collect();
-            reword(new, &candidates, (r, report), &pool, r == 0, &mut labels);
+            reword(new, &left, (r, report), &pool, r == 0, &mut labels);
+        }
+        // One whose words still stand, however the sentences were split.
+        let left = is_added(&labels);
+        if !left.is_empty() {
+            let mut before = String::new();
+            for p in baseline {
+                p.write_keys(Some(section), &mut before);
+            }
+            for i in still_standing(&before, left, new) {
+                labels[i] = Label::Same;
+            }
         }
     }
     labels
@@ -847,8 +1105,8 @@ fn counterparts(
     let mut taken = vec![false; previous.paragraphs.len()];
     let mut out = Vec::with_capacity(new.paragraphs.len());
     for (section, range) in &new.paragraphs {
-        // (paragraph, sentences it shares).
-        let mut shares: Vec<(usize, usize)> = Vec::new();
+        // By paragraph: the sentences it shares.
+        let mut shares: HashMap<usize, usize> = HashMap::new();
         for i in range.clone() {
             let one;
             let pairs: &[(usize, usize)] = match labels[i] {
@@ -868,10 +1126,7 @@ fn counterparts(
                     continue;
                 }
                 last = Some(p);
-                match shares.iter_mut().find(|(q, _)| *q == p) {
-                    Some((_, n)) => *n += 1,
-                    None => shares.push((p, 1)),
-                }
+                *shares.entry(p).or_default() += 1;
             }
         }
         let best = shares
@@ -887,21 +1142,29 @@ fn counterparts(
 }
 
 /// Rules 3 to 7: every unit, in the order of the reports. `baseline` has the
-/// previous report first, then the others, newest first.
-fn units(new: &Prose, baseline: &[Prose], like: bool, report: Report) -> Vec<Draft> {
+/// previous report first, then the others, newest first; `elsewhere` is the
+/// new report's sections that are not compared.
+fn units(
+    new: &Prose,
+    elsewhere: &Prose,
+    baseline: &[Prose],
+    like: bool,
+    report: Report,
+) -> Vec<Draft> {
     let previous = &baseline[0];
     let mut earlier: Earlier = HashMap::new();
     for (r, p) in baseline.iter().enumerate() {
         for (i, s) in p.sentences.iter().enumerate() {
-            earlier.entry(&s.keyed.masked).or_default().push((r, i));
+            let copies = earlier.entry(&s.keyed.masked).or_default();
+            let is_full = copies.len() >= COPIES_MAX && copies[copies.len() - COPIES_MAX].0 == r;
+            if !is_full {
+                copies.push((r, i));
+            }
         }
     }
-    let now_keys: HashSet<&str> = new.sentences.iter().map(|s| s.keyed.key.as_str()).collect();
-    let now_masked: HashSet<&str> = new
-        .sentences
-        .iter()
-        .map(|s| s.keyed.masked.as_str())
-        .collect();
+    let whole = || new.sentences.iter().chain(&elsewhere.sentences);
+    let now_keys: HashSet<&str> = whole().map(|s| s.keyed.key.as_str()).collect();
+    let now_masked: HashSet<&str> = whole().map(|s| s.keyed.masked.as_str()).collect();
     // By report: the sentences the new report does not have.
     let is_gone: Vec<Vec<bool>> = baseline
         .iter()
@@ -926,6 +1189,15 @@ fn units(new: &Prose, baseline: &[Prose], like: bool, report: Report) -> Vec<Dra
     for l in &labels {
         if let Label::Reworded(0, s) = l {
             removed[*s] = false;
+        }
+    }
+    let left: Vec<usize> = (0..removed.len()).filter(|i| removed[*i]).collect();
+    if !left.is_empty() {
+        let mut now = String::new();
+        new.write_keys(None, &mut now);
+        elsewhere.write_keys(None, &mut now);
+        for i in still_standing(&now, left, previous) {
+            removed[i] = false;
         }
     }
     let counterparts = counterparts(new, previous, &earlier, &labels);
@@ -958,21 +1230,26 @@ fn units(new: &Prose, baseline: &[Prose], like: bool, report: Report) -> Vec<Dra
             && gone.iter().all(|i| legal_gone.contains(previous.key(*i)));
         if !(changed.is_empty() && gone.is_empty()) && !is_repeat {
             let mut m = Maker::new(new, p);
-            m.now = m.runs(new, p, is_changed);
+            let lost;
+            (m.now, lost) = m.runs(new, p, is_changed);
             let mut is_all_light = gone.is_empty();
+            let mut is_reworded = false;
             for &i in &changed {
                 match labels[i] {
                     Label::Reworded(r, s) => {
-                        m.earlier(baseline, r, s);
+                        if !lost.contains(&i) {
+                            m.earlier(baseline, r, s);
+                        }
+                        is_reworded = true;
                         is_all_light &= is_light(new.key(i), baseline[r].key(s));
                     }
                     _ => is_all_light = false,
                 }
             }
             if let Some(c) = counterpart {
-                m.gone = m.runs(previous, *c, |i| removed[i]);
+                m.gone = m.runs(previous, *c, |i| removed[i]).0;
             }
-            let kind = if m.earlier.is_empty() && counterpart.is_none() {
+            let kind = if !is_reworded && counterpart.is_none() {
                 Kind::New
             } else {
                 Kind::Changed
@@ -990,23 +1267,33 @@ fn units(new: &Prose, baseline: &[Prose], like: bool, report: Report) -> Vec<Dra
             if *section == Section::Notes && legal_now.contains(new.key(i)) {
                 continue;
             }
-            // In the newest report that has it: this section first, and one
-            // that stands word for word in the new report last. When all were
-            // shown, the last again.
+            // In the newest report that has it, of those that fit the period:
+            // this section first, then the one with the sentence's own dates
+            // a report earlier, and one that stands word for word in the new
+            // report last. Each is shown once; when none is left, none is.
             let all = &earlier[new.sentences[i].keyed.masked.as_str()];
             let newest = all.first().map(|o| o.0);
+            let items = &new.sentences[i].keyed.items;
+            let with_items = |test: ItemTest, &(r, o): &(usize, usize)| {
+                let then = &baseline[r];
+                let old = &then.sentences[o].keyed.items;
+                test(items, &new.calendar, old, &then.calendar)
+            };
             let mut old: Vec<(usize, usize)> = all
                 .iter()
                 .copied()
-                .filter(|o| Some(o.0) == newest)
+                .filter(|o| Some(o.0) == newest && !shown.contains(o))
+                .filter(|o| with_items(is_earlier_form, o))
                 .collect();
             old.sort_by_key(|&(r, o)| {
                 let is_here = baseline[r].section_of(o) == *section;
-                (!is_here, now_keys.contains(baseline[r].key(o)), o)
+                let stands = now_keys.contains(baseline[r].key(o));
+                (!is_here, !with_items(has_its_dates, &(r, o)), stands, o)
             });
             let mut m = Maker::new(new, p);
-            m.now = m.runs(new, p, |s| s == i);
-            if let Some(&(r, o)) = old.iter().find(|o| !shown.contains(o)).or(old.last()) {
+            let run = m.run(new, range.start, i..i + 1).0;
+            m.now.push(run);
+            if let Some(&(r, o)) = old.first() {
                 shown.insert((r, o));
                 m.earlier(baseline, r, o);
             }
@@ -1028,14 +1315,14 @@ fn units(new: &Prose, baseline: &[Prose], like: bool, report: Report) -> Vec<Dra
             continue;
         }
         let mut m = Maker::new(previous, p);
-        m.gone = m.runs(previous, p, |i| removed[i]);
+        m.gone = m.runs(previous, p, |i| removed[i]).0;
         out.push(m.draft(Kind::Removed, Turn::Removed));
     }
     out
 }
 
-/// Rule 8: the brief's units, numbered, their characters, what did not fit,
-/// and the numbers of the units in the legal part of `notes`.
+/// Rule 8: the brief's units, numbered, their characters, what did not fit
+/// (whole units, and what was cut from a run), and the numbers of the units in the legal part of `notes`.
 fn fill(mut drafts: Vec<Draft>) -> (Vec<Unit>, usize, LeftOut, Vec<u32>) {
     // Stable: inside a turn the order of the reports stays.
     drafts.sort_by_key(|d| (d.unit.kind == Kind::Figures, d.part, d.turn));
@@ -1051,6 +1338,7 @@ fn fill(mut drafts: Vec<Draft>) -> (Vec<Unit>, usize, LeftOut, Vec<u32>) {
         .sum::<usize>()
         .min(FIGURES_MAX_CHARS);
     let mut in_figures = 0;
+    let mut cut_away: Vec<(Section, usize)> = Vec::new();
     // First every part but the general notes, each up to its cap and all
     // short of the figures' share; then the figures, up to it; then all that
     // is left in the drafts' order, which ends in the general notes and the
@@ -1084,7 +1372,10 @@ fn fill(mut drafts: Vec<Draft>) -> (Vec<Unit>, usize, LeftOut, Vec<u32>) {
             if d.part == LEGAL_NOTES {
                 legal_notes.push(id);
             }
-            units.extend(slot.take().map(|d| Unit { id, ..d.unit }));
+            if let Some(d) = slot.take() {
+                cut_away.push((d.unit.section, d.dropped));
+                units.push(Unit { id, ..d.unit });
+            }
         }
     }
     let mut left = LeftOut::default();
@@ -1094,10 +1385,16 @@ fn fill(mut drafts: Vec<Draft>) -> (Vec<Unit>, usize, LeftOut, Vec<u32>) {
             .flatten()
             .filter(|d| d.unit.section == section)
             .collect();
-        if of.is_empty() {
+        let cut: usize = cut_away
+            .iter()
+            .filter(|c| c.0 == section)
+            .map(|c| c.1)
+            .sum();
+        let whole: usize = of.iter().map(|d| d.chars + d.dropped).sum();
+        let (units, chars) = (of.len() as u32, (whole + cut) as u32);
+        if chars == 0 {
             continue;
         }
-        let (units, chars) = (of.len() as u32, of.iter().map(|d| d.chars as u32).sum());
         left.units += units;
         left.chars += chars;
         left.sections.push(LeftOutSection {
@@ -1111,8 +1408,8 @@ fn fill(mut drafts: Vec<Draft>) -> (Vec<Unit>, usize, LeftOut, Vec<u32>) {
 
 /// What changed in `new` against `previous`, a sentence being new only when
 /// `others`, the rest of the baseline in any order, do not have it either.
-/// `baseline_missing` is left empty: only the caller knows which reports it
-/// could not read.
+/// `baseline_missing` names each compared section an older report lacks
+/// ("accession: section"); the caller adds the reports it could not read.
 pub fn brief(new: &ReportText, previous: &ReportText, others: &[ReportText]) -> Brief {
     build(new, previous, others).0
 }
@@ -1143,9 +1440,17 @@ fn build(new: &ReportText, previous: &ReportText, others: &[ReportText]) -> (Bri
         .iter()
         .map(|r| Prose::of(r, &compared, &annuals))
         .collect();
+    let baseline_missing = others
+        .iter()
+        .flat_map(|r| {
+            let lacks = compared.iter().filter(|s| r.section(**s).is_none());
+            lacks.map(|s| format!("{}: {}", r.facts.accession, s.key()))
+        })
+        .collect();
     let like_for_like = new.facts.report == previous.facts.report;
     let drafts = units(
         &Prose::of(new, &compared, &annuals),
+        &Prose::of(new, &missing, &annuals),
         &prose,
         like_for_like,
         new.facts.report,
@@ -1160,7 +1465,7 @@ fn build(new: &ReportText, previous: &ReportText, others: &[ReportText]) -> (Bri
         units,
         left_out,
         missing,
-        baseline_missing: Vec::new(),
+        baseline_missing,
         chars: chars as u32,
     };
     (brief, legal_notes)

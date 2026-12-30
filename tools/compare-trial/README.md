@@ -57,7 +57,8 @@ documents already in `DIR` get an entry.
 ## brief
 
 ```sh
-env -u CARGO_TARGET_DIR cargo run --release -- brief --docs DIR [--json DIR2]
+env -u CARGO_TARGET_DIR cargo run --release -- brief --docs DIR \
+    [--only ACCESSION ...] [--json DIR2]
 ```
 
 No model and no network. Every report of the manifest is read by the
@@ -68,7 +69,10 @@ count as new. For each comparison: each section's characters on both sides
 (or `missing`), the units by section and kind (`notes` also
 by its legal part and the rest), what the ceiling left out by section, the
 brief's characters, and its writer call's cost. `--json` also writes each
-brief as `DIR2/<TICKER>-<FORM>-<PERIOD>.json`.
+brief as `DIR2/<TICKER>-<FORM>-<PERIOD>.json`. `--only` keeps the reports
+with these accessions, and the total is theirs; the other reports still serve
+as baselines. Characters of units are counted as the writer's prompt carries
+them, labels included.
 
 The two costs are different things:
 

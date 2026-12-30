@@ -399,6 +399,23 @@ fn a_document_cut_at_the_cap_loses_the_open_section() {
     assert!(row.missing.contains("other"));
 }
 
+/// 1.5 MB of risk factors cannot be one value of the database.
+#[test]
+fn a_section_too_long_to_store_fails_the_report_at_once() {
+    for (chars, state) in [(1_400_000, "read"), (1_600_000, "failed")] {
+        let w = world();
+        let first = w.0.reports.borrow()[0].clone();
+        let risk = "<p>We depend on a few suppliers for most of our parts.</p>";
+        let words = chars / "parts ".len();
+        let long = format!("<p>We depend on {}and more.</p>", "parts ".repeat(words));
+        w.2.set(&first, Ok((html("10-Q").replace(risk, &long), false)));
+        tick(DAY, &w);
+        assert_eq!(w.0.read(&first.accession).unwrap().state, state);
+        let key = format!("track-text-failed:{}", first.accession);
+        assert_eq!(alerts(&w).contains(&key), state == "failed");
+    }
+}
+
 /// Records how the row stood while EDGAR was asked.
 struct Watching<'a> {
     store: &'a MemTextStore,
@@ -424,8 +441,9 @@ fn a_try_is_counted_before_edgar_is_asked() {
     };
     let out = block_on(text_tick(at(DAY), &store, &alerts, &src)).unwrap();
     assert_eq!(src.seen.get(), Some(1));
-    // It waits for the next hour, and nothing else is read before it.
-    assert_eq!(out.next, Next::Nothing);
+    // It waits for the next hour, and nothing else is read before it; the
+    // comparison step goes on, and closes what is past its days.
+    assert_eq!(out.next, Next::Compare);
     assert!(out.line.ends_with("try 1 of 3"), "{}", out.line);
 }
 
@@ -439,7 +457,7 @@ fn three_failed_tries_give_the_report_up_with_one_alert() {
     w.2.set(&previous, Err(ProviderError::Http(500)));
     tick(DAY, &w);
     for n in 1..=2 {
-        assert_eq!(tick(DAY, &w).next, Next::Nothing);
+        assert_eq!(tick(DAY, &w).next, Next::Compare);
         let row = w.0.read(&previous.accession).unwrap();
         assert_eq!((row.state.as_str(), row.attempts), ("pending", n));
     }
@@ -482,7 +500,7 @@ fn a_refusal_by_edgar_is_not_a_try() {
         let new = w.0.reports.borrow()[0].clone();
         w.2.set(&new, Err(ProviderError::Http(status)));
         for _ in 0..4 {
-            assert_eq!(tick(DAY, &w).next, Next::Nothing);
+            assert_eq!(tick(DAY, &w).next, Next::Compare);
             let row = w.0.read(&new.accession).unwrap();
             assert_eq!((row.state.as_str(), row.attempts), ("pending", 0));
         }
@@ -578,6 +596,24 @@ fn a_comparison_begun_and_overdue_can_still_be_closed() {
     w.0.reports.borrow_mut()[0].comparison = Some("pending".into());
     assert_eq!(tick(later, &w).next, Next::Compare);
     assert_eq!(w.2.asked(), [""; 0]);
+}
+
+/// With no report in the window EDGAR is not asked, so it can neither refuse
+/// nor fail, and no comparison waits.
+#[test]
+fn a_refusal_does_not_go_on_when_no_report_is_in_the_window() {
+    for status in [403, 502] {
+        let w = world();
+        for r in w.0.reports.borrow().iter() {
+            w.2.set(r, Err(ProviderError::Http(status)));
+        }
+        // The last day of Nvidia's third quarter, filed on 2026-12-09, and
+        // the day after.
+        assert_eq!(tick("2027-01-23", &w).next, Next::Compare);
+        assert_eq!(w.2.asked().len(), 1);
+        assert_eq!(tick("2027-01-24", &w).next, Next::Nothing);
+        assert_eq!(w.2.asked(), [""; 0]);
+    }
 }
 
 /// Nothing to compare with: no document is read, and the comparison step

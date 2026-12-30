@@ -300,3 +300,99 @@ fn a_cut_document_loses_its_last_section_only() {
     );
     assert_eq!(before_cut(vec!["No heading at all.".into()]), [""; 0]);
 }
+
+/// The contents page's heading must not stand in for one of the body that is
+/// not recognised.
+#[test]
+fn a_section_with_neither_prose_nor_an_answer_is_missing() {
+    let of = |body: &[&str]| {
+        let lines = [
+            "PART II. OTHER INFORMATION",
+            "Item 1.",
+            "Legal Proceedings",
+            "Item 1A.",
+        ]
+        .iter()
+        .chain(body)
+        .map(|l| l.to_string())
+        .collect::<Vec<_>>();
+        sections(&lines, Report::Quarterly)
+    };
+    let suit = "The plaintiffs filed a complaint against us in the district court this year.";
+    let s = of(&["Legal Proceedings (Item 1)", suit]);
+    assert!(s.missing.contains(&Section::Legal));
+    let answers = ["None.", "Not applicable.", "NOT APPLICABLE", "N/A"];
+    for answer in answers {
+        let s = of(&["Item 1. Legal Proceedings", answer, "Item 5. Other"]);
+        assert_eq!(s.found, [(Section::Legal, Vec::new())], "{answer}");
+    }
+}
+
+/// "PART I" and the item's heading again at the top of each page.
+#[test]
+fn a_running_heading_does_not_cut_its_section() {
+    let (a, b) = (
+        "Our sales grew this year because we opened a number of new stores.",
+        "Our costs grew more slowly than our sales did in the same period.",
+    );
+    let lines: Vec<String> = [
+        "PART II",
+        "Item 1A. Risk Factors",
+        a,
+        "PART II",
+        "Item 1A. Risk Factors",
+        b,
+        "Item 5. Other Information",
+        "None.",
+    ]
+    .map(String::from)
+    .into();
+    let s = sections(&lines, Report::Quarterly);
+    assert_eq!(of(&s, Section::Risks).unwrap(), [a, b]);
+    // Nor is what stands before it lost when the document is cut there.
+    let cut = before_cut(lines[..6].to_vec());
+    assert_eq!(cut, lines[..2]);
+}
+
+/// A paragraph over many lines: 16 times as many take about 16 times as long;
+/// work that grows with the square takes 256.
+#[test]
+fn a_paragraph_of_many_lines_is_joined_in_one_go() {
+    let time = |lines: usize| {
+        let text = "and then the company went on to say more of the same things\n".to_string();
+        let text: String = (0..lines).map(|i| text.replace("more", &word(i))).collect();
+        let run = || {
+            let from = std::time::Instant::now();
+            assert_eq!(join_lines(&text).len(), 1);
+            from.elapsed()
+        };
+        (0..5).map(|_| run()).min().unwrap()
+    };
+    let (a, b) = (time(500), time(8_000));
+    assert!(b < a * 64, "lines: {a:?}, then {b:?}");
+}
+
+/// A word of its own for each number.
+fn word(i: usize) -> String {
+    let letter = |i: usize| char::from(b'a' + (i % 26) as u8);
+    [letter(i), letter(i / 26), letter(i / 676)]
+        .iter()
+        .collect()
+}
+
+/// Counting on gives what counting the whole gives.
+#[test]
+fn tokens_are_counted_on_as_a_line_grows() {
+    for (a, b, one_word) in [
+        ("the net sales of", "all 12 stores", false),
+        ("claims by a third-", "party or 2 others", true),
+        ("claims by a third-", "party", true),
+        ("claims by a third-", "2026", true),
+        ("sales of 2,000-", "odd stores", true),
+    ] {
+        let mut t = Tokens::of(a);
+        t.join(b, one_word);
+        let whole = format!("{a}{}{b}", if one_word { "" } else { " " });
+        assert_eq!(t, Tokens::of(&whole), "{whole}");
+    }
+}

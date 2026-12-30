@@ -22,6 +22,9 @@ pub const COMPARE_DAYS: i64 = 45;
 /// Bytes of a report's document read at most (the annual reports measured
 /// are 2.0 to 2.6 MB).
 pub const TEXT_MAX_BYTES: usize = 6 * 1024 * 1024;
+/// Bytes of prose one section may have: it is one D1 value, at most 2 MB, and
+/// no real one comes near.
+pub const SECTION_MAX_BYTES: usize = 1_500_000;
 /// Tries a document gets before its report is `failed`.
 pub const TEXT_MAX_TRIES: i64 = 3;
 
@@ -276,7 +279,8 @@ fn needed<'a>(rows: &'a [ReportRow], new: &'a ReportRow) -> Option<&'a ReportRow
 pub enum Next {
     /// Another document waits: `track:text`.
     Text,
-    /// No document waits and a comparison can move: `track:compare`.
+    /// No document can be read now and a report is open: `track:compare`,
+    /// which also closes a comparison that is past its days.
     Compare,
     /// Nothing now; the next hourly message goes on.
     Nothing,
@@ -392,8 +396,9 @@ pub async fn text_tick(
                 Ok((html, cut)) => keep(&mut row, &r, &html, cut, store, alerts).await?,
                 Err(e @ ProviderError::Http(403 | 429)) => {
                     // EDGAR refusing requests says nothing about this
-                    // report: the try is not counted, and the next message
-                    // waits for the hour.
+                    // report: the try is not counted, and the next request
+                    // waits for the hour. The comparison step makes none, and
+                    // closes a report refused for all its days.
                     row.attempts -= 1;
                     store.read_write(&row).await?;
                     let msg = format!(
@@ -403,7 +408,7 @@ pub async fn text_tick(
                     alert_once_today(now, "sec-throttled", "error", &msg, alerts).await?;
                     return outcome(
                         format!("{label}: {e}; refused by EDGAR, try not counted"),
-                        Next::Nothing,
+                        Next::Compare,
                     );
                 }
                 Err(e) => failed_try(&mut row, &r, &e.to_string(), store, alerts).await?,
@@ -412,7 +417,8 @@ pub async fn text_tick(
     };
     let line = format!("{label}: {line}");
     if row.state == "pending" {
-        return outcome(line, Next::Nothing);
+        // Tried again in an hour.
+        return outcome(line, Next::Compare);
     }
     for of in rows.iter_mut().filter(|x| x.accession == row.accession) {
         of.read_state = Some(row.state.clone());
@@ -450,7 +456,6 @@ async fn keep(
         );
         return give_up(row, r, &why, store, alerts).await;
     }
-    row.state = "read".into();
     let texts: Vec<SectionText> = found
         .found
         .into_iter()
@@ -461,6 +466,15 @@ async fn keep(
             body: paragraphs.join("\n"),
         })
         .collect();
+    if let Some(t) = texts.iter().find(|t| t.body.len() > SECTION_MAX_BYTES) {
+        let why = format!(
+            "its section {} has {} bytes of prose, too many to store",
+            t.section.key(),
+            t.body.len()
+        );
+        return give_up(row, r, &why, store, alerts).await;
+    }
+    row.state = "read".into();
     store.text_write(row, &texts).await?;
     let mut line = format!("read, {} sections, {} characters", texts.len(), row.chars);
     if !row.missing.is_empty() {

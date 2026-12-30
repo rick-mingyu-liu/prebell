@@ -55,22 +55,63 @@ fn is_word(token: &str) -> bool {
             .all(|c| c.is_alphabetic() || matches!(c, '\'' | '’' | '-' | '‑' | '/' | '&' | '.'))
 }
 
-/// The share of the line's tokens that are `like`.
-fn share(line: &str, like: impl Fn(&str) -> bool) -> f64 {
-    let (mut hits, mut all) = (0usize, 0usize);
-    for t in line.split_whitespace() {
-        all += 1;
-        hits += usize::from(like(t));
-    }
-    if all == 0 {
-        0.0
-    } else {
-        hits as f64 / all as f64
-    }
+/// A line's tokens, counted.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct Tokens {
+    all: usize,
+    /// `is_word`.
+    words: usize,
+    /// That start in lower case.
+    lower: usize,
+    is_last_word: bool,
 }
 
-fn words_share(line: &str) -> f64 {
-    share(line, is_word)
+impl Tokens {
+    fn of(line: &str) -> Tokens {
+        let mut out = Tokens::default();
+        for t in line.split_whitespace() {
+            out.all += 1;
+            out.is_last_word = is_word(t);
+            out.words += usize::from(out.is_last_word);
+            out.lower += usize::from(t.starts_with(char::is_lowercase));
+        }
+        out
+    }
+
+    /// Those of the line with `next` put after it; `one_word` when the first
+    /// token of `next` ends the last one here ("third-" and "party"), which is
+    /// then a word when both are. So a paragraph made of many lines is not
+    /// counted again for each.
+    fn join(&mut self, next: &str, one_word: bool) {
+        let mut n = Tokens::of(next);
+        if let Some(first) = next.split_whitespace().next().filter(|_| one_word) {
+            let (before, after) = (self.is_last_word, is_word(first));
+            self.words -= usize::from(before);
+            n.words -= usize::from(after);
+            n.words += usize::from(before && after);
+            n.lower -= usize::from(first.starts_with(char::is_lowercase));
+            if n.all == 1 {
+                n.is_last_word = before && after;
+            }
+            n.all -= 1;
+        }
+        self.all += n.all;
+        self.words += n.words;
+        self.lower += n.lower;
+        self.is_last_word = n.is_last_word;
+    }
+
+    fn share(&self, of: usize) -> f64 {
+        if self.all == 0 {
+            0.0
+        } else {
+            of as f64 / self.all as f64
+        }
+    }
+
+    fn words_share(&self) -> f64 {
+        self.share(self.words)
+    }
 }
 
 fn at_least(line: &str, chars: usize) -> bool {
@@ -91,16 +132,18 @@ fn at_least(line: &str, chars: usize) -> bool {
 ///    least half of them start in lower case (a table's column heads are in
 ///    title case).
 fn is_prose(line: &str) -> bool {
-    if !at_least(line, PROSE_MIN_CHARS) {
-        return false;
-    }
+    at_least(line, PROSE_MIN_CHARS) && is_prose_of(line, &Tokens::of(line))
+}
+
+/// `is_prose` for a line of 40 characters and more whose tokens are counted.
+fn is_prose_of(line: &str, t: &Tokens) -> bool {
     if is_ended(line) {
-        return words_share(line) >= WORDS_MIN;
+        return t.words_share() >= WORDS_MIN;
     }
     (line.starts_with('•') || at_least(line, UNENDED_MIN_CHARS))
-        && line.split_whitespace().next_back().is_some_and(is_word)
-        && words_share(line) >= WORDS_MIN_UNENDED
-        && share(line, |t| t.starts_with(char::is_lowercase)) >= 0.5
+        && t.is_last_word
+        && t.words_share() >= WORDS_MIN_UNENDED
+        && t.share(t.lower) >= 0.5
 }
 
 /// A line of digits only.
@@ -132,42 +175,50 @@ pub fn join_lines(text: &str) -> Vec<String> {
         *times.entry(l).or_default() += 1;
     }
     let mut out: Vec<String> = Vec::new();
+    // The tokens of the last line of `out`, once counted.
+    let mut counted: Option<Tokens> = None;
     let mut after_furniture = false;
     for l in text.lines() {
         if is_page_number(l) || times.get(l).is_some_and(|n| *n >= FURNITURE_MIN_TIMES) {
             after_furniture = true;
             continue;
         }
-        let is_lower = l.starts_with(char::is_lowercase) && words_share(l) >= WORDS_MIN;
+        let is_lower =
+            l.starts_with(char::is_lowercase) && Tokens::of(l).words_share() >= WORDS_MIN;
         let is_next = after_furniture && !l.starts_with('•') && is_prose(l);
         after_furniture = false;
-        match out.last_mut() {
-            Some(before) if (is_lower && is_split(before)) || (is_next && is_open(before)) => {
+        let half = out
+            .last_mut()
+            .filter(|b| (is_lower || is_next) && is_half(b));
+        if let Some(before) = half {
+            let t = counted.get_or_insert_with(|| Tokens::of(before));
+            if (is_lower && is_split(t)) || (is_next && is_prose_of(before, t)) {
                 // "third-" and "party" were one word.
-                if !before.ends_with('-') {
+                let one_word = before.ends_with('-');
+                if !one_word {
                     before.push(' ');
                 }
                 before.push_str(l);
+                t.join(l, one_word);
+                continue;
             }
-            _ => out.push(l.to_string()),
         }
+        out.push(l.to_string());
+        counted = None;
     }
     out
 }
 
-/// May be the first half of a split paragraph: mostly words, not ended, not
-/// an item or part heading.
-fn is_split(line: &str) -> bool {
-    at_least(line, PROSE_MIN_CHARS)
-        && !is_ended(line)
-        && Heading::of(line).is_none()
-        && words_share(line) >= WORDS_MIN_UNENDED
+/// May be the first half of a split paragraph: not ended, and not an item or
+/// part heading. Whatever the second half starts with, it is one when it is
+/// prose (a title of a few words also has no closing punctuation).
+fn is_half(line: &str) -> bool {
+    at_least(line, PROSE_MIN_CHARS) && !is_ended(line) && Heading::of(line).is_none()
 }
 
-/// The first half of one for certain, whatever the second starts with: a
-/// title of a few words also has no closing punctuation.
-fn is_open(line: &str) -> bool {
-    !is_ended(line) && Heading::of(line).is_none() && is_prose(line)
+/// Mostly words, enough for a half that goes on in lower case.
+fn is_split(t: &Tokens) -> bool {
+    t.words_share() >= WORDS_MIN_UNENDED
 }
 
 /// A `Part <roman>` or `Item <n>` heading.
@@ -255,7 +306,7 @@ fn items(s: Section, report: Report) -> &'static [(Option<u8>, u8, Option<u8>)] 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Sections {
     /// Each section found with its prose paragraphs, in `Section::ALL`'s
-    /// order. One whose text is not prose ("None.") is found, and empty.
+    /// order. One that only says "None." is found, and empty.
     pub found: Vec<(Section, Vec<String>)>,
     pub missing: Vec<Section>,
     /// Characters of prose over all sections (`tracked_report_reads.chars`).
@@ -274,34 +325,54 @@ pub fn chars(paragraphs: &[String]) -> usize {
     paragraphs.iter().map(|p| p.chars().count()).sum()
 }
 
-/// The sections of a report's `lines`: each runs from the last heading of
-/// its item (a contents page lists them first) to the next heading. A
-/// heading with nothing under it is a contents line, not a section.
-pub fn sections(lines: &[String], report: Report) -> Sections {
-    // (line, part, heading), in order.
-    let mut heads: Vec<(usize, u8, Heading)> = Vec::new();
-    let mut part = 0;
+/// The headings of `lines`: (line, part, heading), in order. One identical to
+/// the part or item in force is left out: "PART I" at the top of every page
+/// opens nothing.
+fn headings(lines: &[String]) -> Vec<(usize, u8, Heading)> {
+    let mut out = Vec::new();
+    let (mut part, mut item) = (0, None);
     for (i, l) in lines.iter().enumerate() {
-        if let Some(h) = Heading::of(l) {
-            if let Heading::Part(p) = h {
-                part = p;
-            }
-            heads.push((i, part, h));
+        let Some(h) = Heading::of(l) else { continue };
+        match h {
+            Heading::Part(p) if p == part => continue,
+            Heading::Part(p) => (part, item) = (p, None),
+            Heading::Item(..) if item == Some(h) => continue,
+            Heading::Item(..) => item = Some(h),
         }
+        out.push((i, part, h));
     }
+    out
+}
+
+/// The whole of an item with nothing to say: "None.", "Not applicable.".
+fn is_short_answer(line: &str) -> bool {
+    let mut words = line
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_ascii_lowercase);
+    match words.next().as_deref() {
+        Some("none") => true,
+        Some("not") => words.next().as_deref() == Some("applicable"),
+        Some("n") => words.next().as_deref() == Some("a"),
+        _ => false,
+    }
+}
+
+/// The sections of a report's `lines`: each runs from the last heading of
+/// its item (a contents page lists them first) to the next heading. A heading
+/// with nothing under it is a contents line, not a section, and one with
+/// neither prose nor a short answer under it may be: its section is missing.
+pub fn sections(lines: &[String], report: Report) -> Sections {
+    let heads = headings(lines);
     let prose = |(in_part, number, letter): (Option<u8>, u8, Option<u8>)| {
         let at = heads.iter().rposition(|(_, p, h)| {
             *h == Heading::Item(number, letter) && in_part.is_none_or(|want| want == *p)
         })?;
         let from = heads[at].0 + 1;
         let to = heads.get(at + 1).map_or(lines.len(), |h| h.0);
-        (from < to).then(|| {
-            lines[from..to]
-                .iter()
-                .filter(|l| is_prose(l))
-                .cloned()
-                .collect::<Vec<String>>()
-        })
+        let under = lines.get(from..to)?;
+        let prose: Vec<String> = under.iter().filter(|l| is_prose(l)).cloned().collect();
+        (!prose.is_empty() || under.iter().any(|l| is_short_answer(l))).then_some(prose)
     };
     let mut out = Sections::default();
     for s in Section::ALL {
@@ -328,7 +399,7 @@ pub fn sections(lines: &[String], report: Report) -> Sections {
 /// section still open at the cut is incomplete and is left without a line,
 /// so `sections` reports it missing.
 pub fn before_cut(mut lines: Vec<String>) -> Vec<String> {
-    let last = lines.iter().rposition(|l| Heading::of(l).is_some());
+    let last = headings(&lines).last().map(|h| h.0);
     lines.truncate(last.map_or(0, |i| i + 1));
     lines
 }

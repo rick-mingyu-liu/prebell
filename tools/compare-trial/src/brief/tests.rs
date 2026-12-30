@@ -53,7 +53,7 @@ async fn a_report_is_compared_with_the_one_before_and_its_call_is_priced() {
     ];
     fs::write(d.join(&entries[0].file), html(&[KEPT, ADDED])).unwrap();
     fs::write(d.join(&entries[1].file), html(&[KEPT])).unwrap();
-    let all = compare_all(&d, &entries).await.unwrap();
+    let all = compare_all(&d, &entries, &[]).await.unwrap();
     let Outcome::Compared(c) = &all[0].1 else {
         panic!("the second quarter has a previous report");
     };
@@ -61,7 +61,8 @@ async fn a_report_is_compared_with_the_one_before_and_its_call_is_priced() {
     let u = &c.brief.units[0];
     assert_eq!((u.section, u.kind), (Section::Risks, Kind::New));
     assert_eq!(u.now[0].text, ADDED);
-    assert_eq!((c.brief.chars, size(u)), (69, 69));
+    // 50 for the unit, 12 and 29 around its run.
+    assert_eq!((c.brief.chars, u.sent_chars()), (160, 160));
     // Set by the plan, not by the rules.
     assert_eq!(
         c.brief.baseline_missing,
@@ -84,10 +85,17 @@ async fn a_report_is_compared_with_the_one_before_and_its_call_is_priced() {
         looked_for,
         "10-Q or 10-K for a period ended 80 to 100 days before 2026-04-26"
     );
+    // The first quarter alone: no comparison, and nothing in the total.
+    let one = compare_all(&d, &entries, &["acc-2026-04-26".into()])
+        .await
+        .unwrap();
+    assert_eq!(one.len(), 1);
+    assert!(render(&one).contains("TOTAL: 0 writer calls"));
+    assert!(compare_all(&d, &entries, &["other".into()]).await.is_err());
     let shown = render(&all);
     assert!(shown.contains("against 10-Q 2026-04-26 (acc-2026-04-26), like for like"));
     assert!(
-        shown.contains("risks          120       51  1 (69)"),
+        shown.contains("risks          120       51  1 (160)"),
         "{shown}"
     );
     assert!(shown.contains("controls   missing  missing  0 (0)"));
@@ -150,14 +158,14 @@ async fn a_report_without_the_known_sections_is_unreadable() {
     ];
     fs::write(d.join(&entries[0].file), html(&[KEPT])).unwrap();
     fs::write(d.join(&entries[1].file), "<html><p>Moved.</p></html>").unwrap();
-    let all = compare_all(&d, &entries).await.unwrap();
+    let all = compare_all(&d, &entries, &[]).await.unwrap();
     let Outcome::Unreadable(which) = &all[0].1 else {
         panic!("the previous report has no sections");
     };
     assert_eq!(which, &["acc-2026-04-26"]);
     // A listed document that is gone stops the command by name.
     fs::remove_file(d.join(&entries[1].file)).unwrap();
-    let err = compare_all(&d, &entries).await.err().unwrap();
+    let err = compare_all(&d, &entries, &[]).await.err().unwrap();
     assert!(err.contains("NVDA-10-Q-2026-04-26.htm"), "{err}");
     fs::remove_dir_all(d).unwrap();
 }
