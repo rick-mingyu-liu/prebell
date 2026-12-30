@@ -432,16 +432,34 @@ fn condition_before(before: &str, quote: &str) -> Option<String> {
     None
 }
 
-/// The checks of one sentence (`en` or `zh`) of a point.
+/// Why `quote` is not a sound passage of `text`: its length, or
+/// `quote_refusal`.
+pub(crate) fn passage_refusal(text: &str, quote: &str) -> Option<String> {
+    let n = quote.chars().count();
+    if !(QUOTE_MIN_CHARS..=QUOTE_MAX_CHARS).contains(&n) {
+        return Some(format!(
+            "quote: {n} characters ({QUOTE_MIN_CHARS} to {QUOTE_MAX_CHARS})"
+        ));
+    }
+    quote_refusal(text, quote)
+}
+
+/// The checks of one sentence (`en` or `zh`) of a point. A figure or a
+/// number word comes from `quote` or from one of `about`.
+#[allow(clippy::too_many_arguments)]
 fn check_line(
     out: &mut Vec<String>,
     field: &str,
     line: &str,
     lang: Lang,
     quote: &str,
+    about: &[&str],
     src: &SummarySource,
     name: &str,
 ) {
+    let texts: Vec<&str> = std::iter::once(quote)
+        .chain(about.iter().copied())
+        .collect();
     let (max, label) = match lang {
         Lang::En => (EN_MAX_CHARS, "characters"),
         Lang::Zh => (ZH_MAX_CHARS, "characters"),
@@ -471,7 +489,7 @@ fn check_line(
         src.filing_date,
         src.period_end.as_deref().unwrap_or_default()
     );
-    if let Err(bad) = numbers_from(line, lang, &[quote]) {
+    if let Err(bad) = numbers_from(line, lang, &texts) {
         let bad: Vec<String> = bad
             .into_iter()
             .filter(|raw| !(year_in(&src.text, raw) || year_in(&facts, raw)))
@@ -486,8 +504,9 @@ fn check_line(
     // `numbers_from` accepts a figure written to fewer decimals ("$0.3
     // billion" for "$250 million"); here every figure must equal one of the
     // quote's, never rounded differently (design rule 2).
-    let quoted: Vec<f64> = crate::facts::quote_numbers(&ascii_digits(quote))
+    let quoted: Vec<f64> = texts
         .iter()
+        .flat_map(|t| crate::facts::quote_numbers(&ascii_digits(t)))
         .map(|v| v.abs())
         .collect();
     // The form's own name ("Form 10-Q" for the quote's "the Quarterly
@@ -499,7 +518,7 @@ fn check_line(
             .into_iter()
             .flatten()
             .any(|f| f.contains(form));
-        if named || quote.contains(form) {
+        if named || texts.iter().any(|t| t.contains(form)) {
             unnamed = unnamed.replace(form, " ");
         }
     }
@@ -551,7 +570,8 @@ fn check_line(
     }
     match lang {
         Lang::En => {
-            let spelled = spelled_not_in(line, quote);
+            let mut spelled = spelled_not_in(line, quote);
+            spelled.retain(|w| !about.iter().any(|t| has_word(t, w)));
             if !spelled.is_empty() {
                 out.push(format!(
                     "{field}: number words not in the quote: {}",
@@ -637,21 +657,45 @@ fn own_wording(word: &str, line: &str, quote: &str) -> bool {
 /// `name`), given the quotes of the points before it that were kept; empty
 /// when it passes.
 pub fn check(p: &Point, src: &SummarySource, name: &str, earlier: &[&str]) -> Vec<String> {
+    check_about(p, src, name, earlier, &[])
+}
+
+/// `check`, where the sentences may also use the figures and number words of
+/// `about`: text that says what the quote is about (a report comparison's
+/// context). With no `about` it is `check`.
+pub(crate) fn check_about(
+    p: &Point,
+    src: &SummarySource,
+    name: &str,
+    earlier: &[&str],
+    about: &[&str],
+) -> Vec<String> {
     let mut out = Vec::new();
     let quote = p.quote.trim();
-    let n = quote.chars().count();
-    if !(QUOTE_MIN_CHARS..=QUOTE_MAX_CHARS).contains(&n) {
-        out.push(format!(
-            "quote: {n} characters ({QUOTE_MIN_CHARS} to {QUOTE_MAX_CHARS})"
-        ));
-    } else if let Some(why) = quote_refusal(&src.text, quote) {
-        out.push(why);
-    }
+    out.extend(passage_refusal(&src.text, quote));
     if earlier.iter().any(|q| normalize(q) == normalize(quote)) {
         out.push("quote: the same as an earlier point's".to_string());
     }
-    check_line(&mut out, "en", p.en.trim(), Lang::En, quote, src, name);
-    check_line(&mut out, "zh", p.zh.trim(), Lang::Zh, quote, src, name);
+    check_line(
+        &mut out,
+        "en",
+        p.en.trim(),
+        Lang::En,
+        quote,
+        about,
+        src,
+        name,
+    );
+    check_line(
+        &mut out,
+        "zh",
+        p.zh.trim(),
+        Lang::Zh,
+        quote,
+        about,
+        src,
+        name,
+    );
     let counts = zh_counts_not_in(p.zh.trim(), p.en.trim());
     if !counts.is_empty() {
         out.push(format!(
