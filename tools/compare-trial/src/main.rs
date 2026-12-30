@@ -149,7 +149,8 @@ fn listed(docs: &Path) -> Result<Vec<Entry>, String> {
     Ok(entries)
 }
 
-/// Whether every report was begun and no call was refused for the budget.
+/// Whether every report was begun and no call was refused, for the budget or
+/// for the key.
 async fn run_trial(a: Args) -> Result<bool, String> {
     let docs = a.docs.ok_or("run needs --docs DIR")?;
     if a.dry_run {
@@ -193,7 +194,10 @@ async fn run_trial(a: Args) -> Result<bool, String> {
     if budget.exceeded.get() {
         eprintln!("the budget was reached: a call was refused");
     }
-    Ok(!budget.exceeded.get())
+    if let Some(status) = budget.refused.get() {
+        eprintln!("the key was refused: http {status}; the run ended, that call at $0");
+    }
+    Ok(!budget.is_over())
 }
 
 async fn run_brief(a: Args) -> Result<bool, String> {

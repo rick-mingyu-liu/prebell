@@ -22,6 +22,9 @@ struct Endpoint {
     replies: RefCell<VecDeque<Result<Value, u16>>>,
     sent: RefCell<Vec<Value>>,
     key: Cell<bool>,
+    /// What the list of models answers instead of 200.
+    list: Cell<Option<u16>>,
+    lists: Cell<usize>,
 }
 
 const CALL_USD: f64 = 0.03;
@@ -37,8 +40,17 @@ impl Endpoint {
 
 #[async_trait(?Send)]
 impl Http for Endpoint {
-    async fn get(&self, _: &str, _: &[(&str, &str)]) -> Result<HttpResp, ProviderError> {
-        unreachable!()
+    async fn get(&self, url: &str, headers: &[(&str, &str)]) -> Result<HttpResp, ProviderError> {
+        assert_eq!(url, "https://api.anthropic.com/v1/models");
+        assert!(headers.contains(&("x-api-key", "test-key")));
+        assert!(self.sent.borrow().is_empty(), "asked before any model call");
+        self.lists.set(self.lists.get() + 1);
+        Ok(HttpResp {
+            status: self.list.get().unwrap_or(200),
+            body: "about test-key".into(),
+            set_cookie: None,
+            content_type: None,
+        })
     }
     async fn post_json(
         &self,
@@ -278,6 +290,64 @@ async fn a_report_with_nothing_before_it_ends_without_a_call() {
         .await
         .is_err());
     fs::remove_dir_all(d).unwrap();
+}
+
+#[tokio::test]
+async fn a_key_the_provider_does_not_take_ends_the_run_before_any_call() {
+    for (status, says) in [
+        (401, "the key was refused: http 401"),
+        (403, "the key was refused: http 403"),
+        (500, "the key could not be checked: http 500"),
+    ] {
+        let (d, entries) = world(&format!("run-dead-key-{status}"));
+        let at = Endpoint::new(vec![]);
+        at.list.set(Some(status));
+        let t = trial(&at, &d, 1.0);
+        let err = t.run(&d, &entries, &[], |_| panic!("nothing is run")).await;
+        assert_eq!(err.err().unwrap(), says);
+        assert_eq!((at.lists.get(), at.sent.borrow().len()), (1, 0));
+        assert!(!d.join("spend.jsonl").exists());
+        fs::remove_dir_all(d).unwrap();
+    }
+}
+
+/// The writer's call is paid, then the key stops working at the judge's: no
+/// second try, no next comparison, and nothing set aside is kept as spent.
+#[tokio::test]
+async fn a_key_refused_during_a_run_ends_it_at_no_cost() {
+    for status in [401, 403] {
+        let (d, entries) = world(&format!("run-refused-{status}"));
+        let at = Endpoint::new(vec![Ok(written()), Err(status)]);
+        let t = trial(&at, &d, 1.0);
+        let only = [Q2.to_string(), "acc-2026-04-26".to_string()];
+        let (all, not_begun) = t.run(&d, &entries, &only, |_| Ok(())).await.unwrap();
+        assert_eq!((at.lists.get(), at.sent.borrow().len()), (1, 2));
+        assert_eq!((all.len(), not_begun.len()), (1, 1));
+        assert_eq!(all[0].judge_calls.len(), 1);
+        assert_eq!(all[0].judge_calls[0].cost_usd, 0.0);
+        assert_eq!(t.budget.refused.get(), Some(status));
+        assert!(t.budget.is_over() && !t.budget.exceeded.get());
+        assert!((t.budget.spent.get() - CALL_USD).abs() < 1e-9);
+        assert_eq!(t.budget.reserved.get(), 0.0);
+
+        let ledger = fs::read_to_string(d.join("spend.jsonl")).unwrap();
+        let lines: Vec<Value> = ledger
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].get("note"), None);
+        assert_eq!(lines[1]["usd"], 0.0);
+        assert_eq!(
+            lines[1]["note"],
+            format!("http {status}: the request was refused before any token was read")
+        );
+        let md = report(&all, &not_begun, t.budget.spent.get(), t.budget.cap);
+        let why = format!("Not begun, the key was refused (http {status}):");
+        assert!(md.contains(&why), "{md}");
+        assert!(!(ledger + &md).contains("test-key"));
+        fs::remove_dir_all(d).unwrap();
+    }
 }
 
 #[test]

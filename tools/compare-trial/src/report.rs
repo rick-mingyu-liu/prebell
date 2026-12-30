@@ -238,7 +238,8 @@ fn comparison(out: &mut String, r: &Ran) {
 }
 
 /// `OUT/report.md`. `spent` is the ledger's total, over every run with the
-/// same `OUT`; `not_begun` are the reports the budget left no room for.
+/// same `OUT`; `not_begun` are the reports the budget, or a
+/// refused key, left out.
 pub fn report(all: &[Ran], not_begun: &[Entry], spent: f64, budget: f64) -> String {
     let mut out = String::from("# Watchlist report comparison trial\n");
     if let Some(r) = all.first() {
@@ -305,7 +306,14 @@ pub fn report(all: &[Ran], not_begun: &[Entry], spent: f64, budget: f64) -> Stri
     }
     unused_table(&mut out, &sums);
     if !not_begun.is_empty() {
-        let _ = writeln!(out, "\nNot begun, the budget was reached:\n");
+        let mut calls = all
+            .iter()
+            .flat_map(|r| r.writer_calls.iter().chain(&r.judge_calls));
+        let why = match calls.find(|c| c.is_refused()) {
+            Some(c) => format!("the key was refused (http {})", c.status),
+            None => "the budget was reached".into(),
+        };
+        let _ = writeln!(out, "\nNot begun, {why}:\n");
         for e in not_begun {
             let _ = writeln!(
                 out,

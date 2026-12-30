@@ -22,7 +22,7 @@ use prebell_core::track::summary::company_name;
 
 use crate::brief::{filed_at, read_texts, Outcome};
 use crate::docs::{wanted, DirDocs, Entry};
-use crate::http::{prices, Budget, Call, RecordingHttp};
+use crate::http::{check_key, prices, Budget, Call, RecordingHttp};
 use crate::report::Ran;
 
 /// More messages than a comparison can use: one for its brief, two writer
@@ -39,6 +39,9 @@ struct Priced {
 pub struct Trial {
     writer: Priced,
     judge: Priced,
+    /// Sends the key check; the model calls go through the priced clients.
+    http: Rc<dyn Http>,
+    key: String,
     cfg: Config,
     budget: Rc<Budget>,
 }
@@ -58,6 +61,10 @@ impl Trial {
         budget: Rc<Budget>,
     ) -> Result<Trial, String> {
         let cfg = defaults()?;
+        // One key, so one check covers both.
+        if [cfg.writer, cfg.judge] != ["claude"; 2] {
+            return Err("run checks an Anthropic key only".into());
+        }
         let priced = |provider: &str, model: &str, role: &str| {
             prices(model, Utc::now()).ok_or(format!("no price for {model} in src/http.rs"))?;
             let var = api_key_var(provider).ok_or(format!("unknown provider {provider}"))?;
@@ -83,6 +90,8 @@ impl Trial {
         Ok(Trial {
             writer: priced(cfg.writer, cfg.writer_model, "writer")?,
             judge: priced(cfg.judge, cfg.judge_model, "judge")?,
+            http: inner,
+            key: keys["ANTHROPIC_API_KEY"].clone(),
             cfg,
             budget,
         })
@@ -90,7 +99,8 @@ impl Trial {
 
     /// Runs each report of the folder (or those of `only`) to its outcome,
     /// `after` seeing each one before the next begins. The reports not begun
-    /// because the budget was reached come second.
+    /// because the budget was reached or the key refused come second. `Err`
+    /// before any model call when the provider does not take the key.
     pub async fn run(
         &self,
         dir: &Path,
@@ -99,11 +109,13 @@ impl Trial {
         mut after: impl FnMut(&Ran) -> Result<(), String>,
     ) -> Result<(Vec<Ran>, Vec<Entry>), String> {
         let docs = DirDocs::new(dir, entries)?;
+        let wanted = wanted(entries, only)?;
+        check_key(self.http.as_ref(), &self.key).await?;
         let texts = MemTextStore::default();
         let mut out = Vec::new();
         let mut not_begun = Vec::new();
-        for e in wanted(entries, only)? {
-            if self.budget.exceeded.get() {
+        for e in wanted {
+            if self.budget.is_over() {
                 not_begun.push(e.clone());
                 continue;
             }
@@ -116,8 +128,8 @@ impl Trial {
     }
 
     /// One comparison, message by message, an hour passing where the Worker
-    /// leaves the next step to the hourly one. A call the budget refuses ends
-    /// it where it stands.
+    /// leaves the next step to the hourly one. A call the budget refuses, or
+    /// one whose key is refused, ends it where it stands.
     async fn compare(&self, e: &Entry, texts: &MemTextStore) -> Result<Ran, String> {
         let row = e.row();
         let store = MemCompareStore::default();
@@ -156,7 +168,7 @@ impl Trial {
             ))?;
             let record: Record = serde_json::from_str(&stored.record).map_err(|e| e.to_string())?;
             if record.state != State::Pending
-                || self.budget.exceeded.get()
+                || self.budget.is_over()
                 || messages.len() >= MESSAGES_MAX
             {
                 let brief: Option<Brief> = stored

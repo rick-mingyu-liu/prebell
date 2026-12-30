@@ -111,9 +111,15 @@ message, the tool goes on at once with a clock an hour later.
   the same `OUT` starts from what it records. A ledger that cannot be read
   whole stops the run. A call whose usage cannot be read (an error, a reply
   that is not JSON) is settled at its worst case, never at 0, so errors can
-  use up a budget with nothing billed.
+  use up a budget with nothing billed. Only a call answered with 401 or 403
+  is recorded at 0, with a note: it was refused before any token was read.
+  It ends the run at once, with status 1, as reaching the budget does.
 - **Keys** come from the environment or `--dev-vars FILE` (only
-  `ANTHROPIC_API_KEY` and `DEEPSEEK_API_KEY` are kept). They stay in memory.
+  `ANTHROPIC_API_KEY` and `DEEPSEEK_API_KEY` are kept). They stay in memory. Before the
+  first model call `run` asks Anthropic's list of models (`GET /v1/models`,
+  free) with the key. Any answer but 200 ends the command with status 1 and
+  "the key was refused: http 401" (or "the key could not be checked: ..."
+  for other failures), with nothing written to the ledger.
 
 `OUT` gets:
 

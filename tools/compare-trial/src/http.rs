@@ -53,12 +53,27 @@ pub struct Call {
     pub cost_usd: f64,
 }
 
+/// The provider does not take the key: a request so answered is not billed,
+/// and every later one would be answered the same.
+fn is_refusal(status: u16) -> bool {
+    matches!(status, 401 | 403)
+}
+
+impl Call {
+    /// The key was refused, before any token was read.
+    pub fn is_refused(&self) -> bool {
+        is_refusal(self.status) && self.input_tokens + self.output_tokens == 0
+    }
+}
+
 /// Spend shared by every call: settled cost plus reservations in flight.
 pub struct Budget {
     pub cap: f64,
     pub spent: Cell<f64>,
     pub reserved: Cell<f64>,
     pub exceeded: Cell<bool>,
+    /// The status a model call was refused with, for its key.
+    pub refused: Cell<Option<u16>>,
     pub ledger: PathBuf,
 }
 
@@ -70,8 +85,13 @@ impl Budget {
             spent: Cell::new(read_ledger(&ledger)?),
             reserved: Cell::new(0.0),
             exceeded: Cell::new(false),
+            refused: Cell::new(None),
             ledger,
         })
+    }
+    /// No further call is sent.
+    pub fn is_over(&self) -> bool {
+        self.exceeded.get() || self.refused.get().is_some()
     }
     fn reserve(&self, usd: f64) -> bool {
         if self.spent.get() + self.reserved.get() + usd > self.cap {
@@ -84,9 +104,15 @@ impl Budget {
     fn settle(&self, reserved: f64, call: &Call, model: &str, role: &str) {
         self.reserved.set(self.reserved.get() - reserved);
         self.spent.set(self.spent.get() + call.cost_usd);
-        let line = json!({"at": Utc::now().to_rfc3339(), "model": model, "role": role,
+        let mut line = json!({"at": Utc::now().to_rfc3339(), "model": model, "role": role,
             "input_tokens": call.input_tokens, "cached_input_tokens": call.cached_input_tokens,
             "output_tokens": call.output_tokens, "usd": call.cost_usd});
+        if call.is_refused() {
+            line["note"] = json!(format!(
+                "http {}: the request was refused before any token was read",
+                call.status
+            ));
+        }
         let mut f = fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -113,7 +139,7 @@ pub fn read_ledger(path: &Path) -> Result<f64, String> {
     Ok(usd)
 }
 
-/// The real HTTP client: POST only.
+/// The real HTTP client for the models.
 pub struct ReqwestHttp {
     client: reqwest::Client,
 }
@@ -132,10 +158,13 @@ impl ReqwestHttp {
 
 #[async_trait(?Send)]
 impl Http for ReqwestHttp {
-    async fn get(&self, url: &str, _: &[(&str, &str)]) -> Result<HttpResp, ProviderError> {
-        Err(ProviderError::Network(format!(
-            "trial harness makes no GET ({url})"
-        )))
+    /// Only the key check asks for anything.
+    async fn get(&self, url: &str, headers: &[(&str, &str)]) -> Result<HttpResp, ProviderError> {
+        let mut req = self.client.get(url);
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        answer(req).await
     }
 
     async fn post_json(
@@ -152,21 +181,37 @@ impl Http for ReqwestHttp {
         {
             req = req.header(*k, *v);
         }
-        let r = req
-            .send()
-            .await
-            .map_err(|e| ProviderError::Network(e.without_url().to_string()))?;
-        let status = r.status().as_u16();
-        let text = r
-            .text()
-            .await
-            .map_err(|e| ProviderError::Network(e.without_url().to_string()))?;
-        Ok(HttpResp {
-            status,
-            body: text,
-            set_cookie: None,
-            content_type: None,
-        })
+        answer(req).await
+    }
+}
+
+async fn answer(req: reqwest::RequestBuilder) -> Result<HttpResp, ProviderError> {
+    let net = |e: reqwest::Error| ProviderError::Network(e.without_url().to_string());
+    let r = req.send().await.map_err(net)?;
+    let status = r.status().as_u16();
+    let body = r.text().await.map_err(net)?;
+    Ok(HttpResp {
+        status,
+        body,
+        set_cookie: None,
+        content_type: None,
+    })
+}
+
+/// Anthropic's list of models: it costs nothing and needs the key.
+const MODELS_URL: &str = "https://api.anthropic.com/v1/models";
+/// As `prebell_core::claude` sends it.
+const API_VERSION: &str = "2026-10-21";
+
+/// Asks for the list of models with `key`. `Err` on any answer but 200; it
+/// never has the key or the answer's text in it.
+pub async fn check_key(http: &dyn Http, key: &str) -> Result<(), String> {
+    let headers = [("x-api-key", key), ("anthropic-version", API_VERSION)];
+    match http.get(MODELS_URL, &headers).await {
+        Ok(r) if r.status == 200 => Ok(()),
+        Ok(r) if is_refusal(r.status) => Err(format!("the key was refused: http {}", r.status)),
+        Ok(r) => Err(format!("the key could not be checked: http {}", r.status)),
+        Err(e) => Err(format!("the key could not be checked: {e}")),
     }
 }
 
@@ -366,6 +411,11 @@ impl Http for RecordingHttp {
         headers: &[(&str, &str)],
         body: &Value,
     ) -> Result<HttpResp, ProviderError> {
+        if let Some(status) = self.budget.refused.get() {
+            return Err(ProviderError::Network(format!(
+                "not sent: the key was refused (http {status})"
+            )));
+        }
         let reserve = estimate_usd(&self.model, body.to_string().len());
         if !self.budget.reserve(reserve) {
             return Err(ProviderError::Network("trial budget cap reached".into()));
@@ -380,9 +430,13 @@ impl Http for RecordingHttp {
         }
         // A call whose usage cannot be read (a network error after it was
         // sent, a body that is not JSON) may still be billed: it is settled
-        // at its reserved worst case, never at 0.
+        // at its reserved worst case, never at 0. Only a refused key is not
+        // billed for certain, and it ends the run.
         call.cost_usd = if call.input_tokens + call.output_tokens > 0 {
             price_call(&self.model, &call, Utc::now())
+        } else if call.is_refused() {
+            self.budget.refused.set(Some(call.status));
+            0.0
         } else {
             reserve
         };
@@ -588,6 +642,19 @@ mod tests {
             "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         );
         assert_eq!(http.get(&url, &headers).await.unwrap().status, 302);
+    }
+
+    #[tokio::test]
+    async fn the_model_client_sends_the_key_with_a_get_and_follows_no_redirect() {
+        let http = ReqwestHttp::new().unwrap();
+        let (url, asked) = serve(
+            "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        let r = http.get(&url, &[("x-api-key", "test-key")]).await.unwrap();
+        assert_eq!(r.status, 302);
+        let asked = asked.join().unwrap();
+        assert!(asked.starts_with("get /doc "), "{asked}");
+        assert!(asked.contains("x-api-key: test-key\r\n"), "{asked}");
     }
 
     #[test]
