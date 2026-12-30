@@ -2,7 +2,9 @@ use super::*;
 use crate::providers::ProviderError;
 use crate::store::MemStore;
 use crate::track::compare::brief::{Run, Unit};
-use crate::track::compare::read::{MemTextStore, ReadRow, SectionText};
+use crate::track::compare::read::{
+    text_tick, MemTextStore, Next, ReadRow, ReportDocs, SectionText,
+};
 use crate::track::compare::text::TEXT_VERSION;
 use crate::track::compare::write::tests::{brief as brief_of, facts, unit};
 use crate::track::fiscal::Report;
@@ -1217,6 +1219,65 @@ async fn a_comparison_waits_for_its_texts_until_its_deadline() {
     assert_eq!(record(&d.s, NEW).brief_tries, 1);
 }
 
+/// EDGAR refusing every request.
+#[derive(Default)]
+struct Refusing(Cell<usize>);
+
+#[async_trait(?Send)]
+impl ReportDocs for Refusing {
+    async fn report_html(&self, _: &str) -> Result<(String, bool), ProviderError> {
+        self.0.set(self.0.get() + 1);
+        Err(ProviderError::Http(403))
+    }
+}
+
+/// Both steps, hour after hour, while EDGAR refuses every document: the
+/// report has its row from the first hour, no try is counted, and on day 46
+/// it ends as `failed` with one alert.
+#[tokio::test]
+async fn a_report_edgar_always_refuses_ends_through_both_steps() {
+    let d = Desk::new(nvidia());
+    let edgar = Refusing::default();
+    let (w, j) = (Llm::writer(vec![]), Llm::judge(vec![]));
+    let first: DateTime<Utc> = "2026-12-09T22:00:00Z".parse().unwrap();
+    let key = format!("track-compare-failed:{NEW}");
+    let alerts = || {
+        let all = d.alerts.alerts.borrow();
+        all.iter().filter(|a| a.0 == key).count()
+    };
+    let mut ended = None;
+    for hour in 0..24 * 48 {
+        let at = first + chrono::Duration::hours(hour);
+        // The column the text step's query joins from the comparisons.
+        for r in d.texts.reports.borrow_mut().iter_mut() {
+            r.comparison = d.s.row(&r.accession).map(|c| c.state);
+        }
+        let t = text_tick(at, &d.texts, &d.alerts, &edgar).await.unwrap();
+        if ended.is_some() {
+            assert_eq!(t.next, Next::Nothing, "{at}: {}", t.line);
+            continue;
+        }
+        assert_eq!(t.next, Next::Compare, "{at}: {}", t.line);
+        let c = d.run_at(&w, &j, at).await;
+        assert!(!c.follow_up, "{at}: {}", c.line);
+        let row = d.s.row(NEW).unwrap();
+        assert_eq!((row.attempts, row.calls), (0, 0));
+        if row.state == "failed" {
+            ended = Some(at);
+        } else {
+            assert_eq!((row.state.as_str(), alerts()), ("pending", 0), "{at}");
+        }
+    }
+    // The first hour of 2027-01-24 in New York, 46 days after the filing.
+    assert_eq!(ended, Some("2027-01-24T05:00:00Z".parse().unwrap()));
+    assert_eq!(alerts(), 1);
+    assert_eq!(edgar.0.get(), 46 * 24 - 17);
+    assert!(d.texts.reads.borrow().iter().all(|r| r.attempts == 0));
+    let row = d.s.row(NEW).unwrap();
+    assert_eq!(row.created_at, iso(first));
+    assert_eq!(d.s.comparisons.borrow().len(), 1);
+}
+
 /// A report whose text is never read: its row is written at first sight,
 /// whether the message goes on with another comparison or not, and the
 /// compare step alone ends it as `failed` with its alert after 45 days.
@@ -1446,6 +1507,22 @@ async fn a_brief_gets_three_tries() {
     d.texts.texts.borrow_mut().retain(|t| t.accession != FIRST);
     assert!(d.run().await.follow_up);
     assert_eq!(record(&d.s, NEW).brief.baseline_missing, [FIRST]);
+
+    // So is a section one lacks, after the reports that were not read.
+    let d = ready();
+    d.state(ANNUAL, "failed");
+    d.texts
+        .texts
+        .borrow_mut()
+        .retain(|t| t.accession != FIRST || t.section != Section::Risks);
+    assert!(d.run().await.follow_up);
+    let missing = [ANNUAL.to_string(), format!("{FIRST}: risks")];
+    let rec = record(&d.s, NEW);
+    assert_eq!(rec.brief.baseline, [PREVIOUS, FIRST]);
+    assert_eq!(rec.brief.baseline_missing, missing);
+    let row = d.s.row(NEW).unwrap();
+    let b: Brief = serde_json::from_str(row.brief.as_deref().unwrap()).unwrap();
+    assert_eq!(b.baseline_missing, missing);
 }
 
 /// A comparison that waits, or a report with no period, holds up no other;

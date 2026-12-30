@@ -152,9 +152,11 @@ pub extern "C" fn track_brief() -> u32 {
 }
 
 /// A stored brief at its ceiling and a writer's reply of 8 points on it, as
-/// JSON: 8 units of one run at the run cap, joined from the real brief's
-/// passages, then that brief's own units, again and again to the ceiling.
-/// Each point quotes the last 400 characters or less of its run.
+/// JSON: 8 units of a run at the run cap beside its earlier wording, joined
+/// from the real brief's passages, then that brief's own units, again and
+/// again to the ceiling. Each point quotes the last 400 characters or less of
+/// its run, and beside them those of the earlier wording: words that stand
+/// nowhere else, so every passage of the brief is read for them.
 fn check_input() -> &'static (String, Value) {
     static INPUT: OnceLock<(String, Value)> = OnceLock::new();
     INPUT.get_or_init(|| {
@@ -175,25 +177,28 @@ fn check_input() -> &'static (String, Value) {
             {
                 text = format!("{text} {w}").trim_start().to_string();
             }
-            let mut quote = "";
+            let mut tail = "";
             for (at, _) in text.rmatch_indices(' ') {
-                if text[at + 1..].chars().count() > 400 {
+                if text[at + 1..].chars().count() > 390 {
                     break;
                 }
-                quote = &text[at + 1..];
+                tail = &text[at + 1..];
             }
-            points.push(json!({"unit": id, "quote": quote,
+            points.push(json!({"unit": id,
+                "quote": format!("{tail} now{id}"),
+                "was": format!("{tail} then{id}"),
                 "en": "Nvidia says that as of October 25, 2026 it had accrued $107 million for the estimated settlement of a securities class action lawsuit filed on December 21, 2018, which the parties agreed in principle to settle in September 2026.",
                 "zh": "英伟达称，截至2026年10月25日，公司已就2018年12月21日提起的证券集体诉讼的预计和解金额计提1.07亿美元，各方已于2026年9月原则上达成和解。"}));
+            let run = |end: &str| Run {
+                text: format!("{text} {end}{id}"),
+                ..Default::default()
+            };
             b.units.push(Unit {
                 id,
                 section: Section::Risks,
-                kind: Kind::New,
-                now: vec![Run {
-                    text,
-                    ..Default::default()
-                }],
-                earlier: vec![],
+                kind: Kind::Changed,
+                now: vec![run("now")],
+                earlier: vec![run("then")],
                 gone: vec![],
                 context: None,
                 cut: false,
