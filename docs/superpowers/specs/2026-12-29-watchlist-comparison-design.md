@@ -271,7 +271,9 @@ have it.
    them hide a real removal behind a lookalike of another matter (Tesla's crypto-assets
    standard's effective date beside another accounting update's; Nvidia's buyback
    authorization of August 2024 beside the one of August 2025, twice). A hidden removal is a
-   point not made, never a false one, so they stand as a known limit. What the rule also
+   point not made, never a false one, so they stand as a known limit (the final review found
+   a fourth, Tesla's Level I assets; the rule looks only in the same section and pairs in
+   report order, so an early lookalike can use up the sentence a later one needed). What the rule also
    hides is words dropped inside such a sentence;
    the comparison of that year's 10-Q is where that change shows. Not in a 10-Q: there the
    other baseline reports are older than the previous one, so a sentence that went back to
@@ -458,6 +460,12 @@ Known limits of the rule, accepted for the shadow stage:
   stand on the other side in any unit of the brief (section 5); and a later page must label a
   was-point "this passage is not in the new report", never "no longer an issue". What code
   cannot see is words that stand in an unchanged sentence or in a unit the ceiling left out.
+- A sentence that was only cut short can never be a point: its words stand whole in its
+  earlier wording, so any quote is refused, and what it lost is `earlier`, not `gone`, so no
+  was-point may say it. 21 of 1,712 `changed` units in the 21 real comparisons, mostly small;
+  two that matter (Nvidia dropping "effectively excluding us from all or part of the China
+  market", Meta dropping "the CFPB could file a lawsuit in the near-term"). The unit is in the
+  brief and counted; a later version could give such a unit its own kind of point.
 - A sentence that goes back to the wording an older baseline report had, after the previous
   report worded it differently, is `changed` with the previous report's wording as its earlier
   one: true of the two reports compared, though the words are not new to the year. Four
@@ -545,7 +553,16 @@ report no longer has.
    unit. "Stands" is by section 4's keys on word boundaries (so capitals, a hyphen or
    punctuation make no difference) and counts words that differ only by the calendar as the
    same. This is what keeps a point off the unchanged part of a reworded sentence, and off the
-   old account of a matter the report describes anew in another passage.
+   old account of a matter the report describes anew in another passage. **A was-point is also
+   held against the whole new report:** the brief holds neither the sentences that did not
+   change nor the units the ceiling left out, so when a reply has a was-point the check stage
+   reads the new report's stored text (one more D1 query, only then) and refuses a `was` that
+   stands anywhere in it; if the text cannot be read, the was-points are refused. The final
+   review found a `removed` passage of Nvidia's annual report whose words the new report's risk
+   factors still say, one section away. What stays a limit: a `was` that ends in reworded words
+   while most of it still stands; and the same gap on the `quote` side (a clause of a new
+   sentence that the previous report has in a sentence that is in no unit), measured at 18
+   clauses in 1,101 `now` sentences, nearly all cross-references.
 3. `en` and `zh` pass the summaries' point rules (`track::summary::check::check`) against the
    passage they describe. The source that check reads is built from the report the passage came
    from (the brief's `new` facts for a now-point, its `previous` facts for a was-point: form,
