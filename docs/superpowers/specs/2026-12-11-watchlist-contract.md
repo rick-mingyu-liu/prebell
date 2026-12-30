@@ -272,3 +272,167 @@ with their earnings dates, and "No filings tracked yet."
 Insider transactions (Forms 3/4/144), the company's own 13F, prospectus supplements, annual
 meeting dates, a filings section on the public ticker pages (waits for the page to go public), a
 second person's list, and any model analysis (not built; Rick's call).
+
+The analysis has since been decided in two steps: summaries of 8-Ks and late notices
+(`2026-12-12-watchlist-summaries-design.md`), and a comparison of each quarterly and annual report
+with the one before it (section 8 is its first half).
+
+## 8. Report figures (`track:figures`, added 2026-12-29)
+
+Rick, 2026-12-29, looking at the page: "once we get those information, can we fetch those and
+write the analysis report? ... i mean we compare with its previous seasons report". Asked what
+PreBell should write for each new 10-Q and 10-K, he chose "Both, numbers first (Recommended)": a
+table written by code first, then a model-written comparison of the report's text, built switched
+off, with a trial budget confirmed before any model call. This section is the table. The written
+comparison is not built and has no design yet.
+
+### What it is
+
+For each Form 10-Q and Form 10-K of a tracked company (the original forms only: no amendment, no
+transition report), the report's own figures beside the previous quarter's and the same period a
+year earlier. Five rows, each only when the company tags it: revenue, gross profit, operating
+income, net income, diluted EPS. Written by code from EDGAR's structured data
+(`https://data.sec.gov/api/xbrl/companyconcept/CIK##########/us-gaap/<Tag>.json`, one document per
+tag, the API the earnings checks already read). No model, no search, and the report's document is
+not read.
+
+### Which figure goes where
+
+A fact is one entry of a concept document: `start`, `end`, `val`, `accn` (the filing that states
+it), `form`, `filed`. Its length is `end - start` in days: a quarter is 80 to 100, nine months 260
+to 285, a year 350 to 380. "This report's fact" has `accn` equal to the report's accession. "The
+latest fact" for a period is the one with the latest `filed` that is not after this report's
+filing date, so a report's table never changes once written and never uses a later restatement.
+
+| Report | Span | Column | The figure |
+|---|---|---|---|
+| 10-Q | quarter | current | this report's quarter fact whose `end` is the report's period |
+| 10-Q | quarter | previous | the latest quarter fact ending within 6 days of the day before the current quarter's `start`; when there is none (the quarter before a first quarter is a fourth quarter, which no company here tags alone), the derived figure below |
+| 10-Q | quarter | year ago | this report's quarter fact ending 350 to 380 days before the current `end` |
+| 10-K | year | current | this report's year fact whose `end` is the report's period |
+| 10-K | year | previous | this report's year fact ending 350 to 380 days before it |
+| 10-K | quarter | current | this report's quarter fact ending at the period when it tags one; else the derived figure |
+| 10-K | quarter | previous | the latest quarter fact ending within 6 days of the day before that quarter's `start` |
+| 10-K | quarter | year ago | the quarter ending at the previous year's `end`: tagged, else derived the same way |
+
+**The derived figure** (the lead's ruling, 2026-12-29; reversible): a fourth quarter is the year
+fact less the latest nine-month fact that has the same `start`, and it runs from the day after
+the nine months' `end` to the year's `end`. It is the only figure on the page that PreBell
+computes, it is stored with `derived: true`, and the page marks each such cell and says how it was
+computed. Never for diluted EPS (per-share figures do not subtract), so that cell stays empty. The
+earnings checks keep their own rule (a quarter the company never tagged stays a gap,
+`earnings/xbrl.rs`); this ruling is for the watchlist table only, because without it the first
+live reports (four 10-Ks due March and April 2027, then four first-quarter 10-Qs) would have no
+previous quarter to stand beside. Checked on 2026-12-29 where the answer is known: nine months
+less six months equals the tagged third quarter in every past period of the four companies that
+has all three facts (revenue, gross profit, operating income, net income; about 200 checks, none
+off).
+
+**Tags.** Revenue: the first of `Revenues`, `RevenueFromContractWithCustomerExcludingAssessedTax`,
+`RevenuesNetOfInterestExpense` (the earnings checks' order) that has a fact of this report; every
+column of the row then comes from that one tag. Then `GrossProfit`, `OperatingIncomeLoss`,
+`NetIncomeLoss`, `EarningsPerShareDiluted` (unit `USD/shares`; the others `USD`). At most 7
+requests a report. A row with no current figure in any span is left out; a column with no figure
+is absent.
+
+Checked on 2026-12-29 against the four companies' fifteen reports filed since November 2025, and
+Nvidia's quarter ended
+2026-10-25 against its results press release as published in PreBell's earnings check (revenue
+$115.84 billion, net income $65.29 billion, diluted EPS $2.70; a year earlier $57.0 billion, $31.9
+billion, $1.30): the same figures.
+
+### The step
+
+- `track:figures` on `prebell-earnings` (the serial queue the polls and checks share, so EDGAR is
+  never read by two of them at once). One message does one report.
+- `TRACK_FIGURES_ENABLED` in `crates/generator/wrangler.toml`: on only when exactly `"true"`, and
+  only with `TRACK_ENABLED` on. Off means no message is queued, and a message that still arrives
+  reads nothing.
+- Queued by a `track:check` that ran, when that check stored a new 10-Q or 10-K, or when no
+  figures message was queued in the last 60 minutes (kv `track_figures_queued`). A figures message
+  that leaves a never-tried report behind clears the mark, so the next check (about 5 minutes
+  later) queues the next: the reports already stored when it is switched on are filled one a
+  check, newest first.
+- One message: read the reports of the last 400 days with their figures rows (one D1 query); pick
+  a never-tried report, newest first, else a `pending` one, newest first; write its row as
+  `pending` with the try counted; fetch the concept documents; build the table; store `done` with
+  the JSON when at least one row has a current figure.
+- **"Not yet" is not "nothing".** The structured data is a separate feed from the filing list, so
+  a report can be listed before its facts are. A try that finds no fact of this report leaves the
+  row `pending`, and it is tried again by a later message, at most once an hour. After 24 tries it
+  is `failed` with one alert. A report EDGAR gives no period for is never tried.
+- A 403 or 429 from EDGAR ends the message, is not counted as a try and raises the shared
+  `sec-throttled` alert. Any other failed request counts as the try.
+- Before migration `0012_tracked_figures.sql` the message logs `track:figures: tables missing
+  (apply migration 0012); skipped` and does nothing, with no alert; the check itself is untouched.
+- Alerts: `track-figures-failed:<accession>` (warn, once). To retry: `update tracked_figures set
+  state = 'pending', attempts = 0 where accession = '<accession>'`.
+
+### `tracked_figures` (`migrations/0012_tracked_figures.sql`)
+
+| Column | Type | Notes |
+|---|---|---|
+| `accession` | TEXT PK | the 10-Q or 10-K in `tracked_filings` |
+| `ticker` | TEXT | |
+| `state` | TEXT | `pending`, `done` or `failed` |
+| `attempts` | INTEGER | tries, each counted before its requests |
+| `figures` | TEXT or NULL | the JSON below; set exactly when `state` is `done` |
+| `updated_at` | TEXT | RFC 3339, UTC |
+
+```json
+{
+  "v": 1,
+  "rows": [
+    {
+      "metric": "revenue",
+      "tag": "Revenues",
+      "unit": "USD",
+      "quarter": {
+        "current": { "start": "2026-07-27", "end": "2026-10-25", "value": 115844000000, "derived": false },
+        "previous": { "start": "2026-04-27", "end": "2026-07-26", "value": 96221000000, "derived": false },
+        "year_ago": { "start": "2025-07-28", "end": "2025-10-26", "value": 57006000000, "derived": false }
+      }
+    }
+  ]
+}
+```
+
+`metric` is `revenue`, `gross_profit`, `operating_income`, `net_income` or `eps_diluted`, in that
+order. `unit` is `USD` or `USD/shares`. A row has `quarter`, `year` or both (a 10-Q: `quarter`
+only; a 10-K: `year`, and `quarter` when a fourth quarter can be told), each present only with its
+`current`; `previous` and `year_ago` are absent when unknown (`year` has no `year_ago`). `value`
+is the figure in the unit, as tagged (dollars, not thousands), and may be negative.
+
+### On the page
+
+In a 10-Q's or 10-K's entry under "Recent filings", when its row is `done`: a disclosure, "The
+numbers" / "财务数据", open for each company's newest report and closed for older ones.
+
+- A 10-Q: one table. Columns: the metric; "Quarter ended Oct 25, 2026"; "Previous quarter" with
+  its end date; "A year earlier" with its end date. The two comparison cells carry the figure and
+  the change from it to the current figure.
+- A 10-K: "Fiscal year" (the year; the previous year with the change), then "Fourth quarter" in
+  the 10-Q's three columns.
+- The change is a percentage to one decimal with its sign, shown only when both figures are above
+  zero; otherwise the two figures stand without one (a loss to a profit has no meaningful
+  percentage).
+- English figures: `$115.84B`, `$787M` (whole millions), `−$1.05B`, EPS `$2.70`. Chinese:
+  `1,158.44 亿美元`, `7.87 亿美元`, `−10.54 亿美元`, EPS `2.70 美元`.
+- Labels: Revenue / 营收; Gross profit / 毛利; Operating income / 营业利润; Net income / 净利润;
+  Diluted EPS / 稀释每股收益.
+- Under the table: that the figures are as the company tagged them in the report (SEC structured
+  data), with the filing link; and, when a derived cell is shown, its mark and "the fiscal year
+  less its first nine months, computed by PreBell; the company does not report this quarter by
+  itself".
+- The site reads `SELECT accession, figures FROM tracked_figures WHERE state = 'done'` for the
+  tracked tickers as a fourth read beside the page's three, through the same missing-table guard:
+  before migration 0012 the page renders as it does today. Parsing is lenient, as for the other
+  tables: an unknown `v`, a row without its metric or unit, or a figure without a finite `value`
+  and two dates is dropped, and a table with no row left is not shown.
+
+### Not in this step
+
+Margins, cash flow (a 10-Q states it for the year to date only), segment figures, non-GAAP
+figures, amendments, a figures section on the public ticker pages, and the written comparison of
+the report's text (the second half of Rick's choice: its own design, a measurement of real 10-Q
+sections first, and no model call before he sets a trial budget).
