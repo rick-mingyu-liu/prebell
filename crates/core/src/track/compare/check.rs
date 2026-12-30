@@ -106,6 +106,20 @@ fn names_previous_en(en: &str) -> bool {
         .any(|a| REPORT_EN.iter().any(|b| has_word(en, &format!("{a} {b}"))))
 }
 
+/// Why a passage the point rests on does not differ: it stands in one of
+/// `runs` too, passages of the other report, each with its unit's id.
+fn unchanged<'a>(
+    mut runs: impl Iterator<Item = (u32, &'a Run)>,
+    passage: &str,
+    field: &str,
+    lists: &str,
+) -> Option<String> {
+    let (unit, _) = runs.find(|(_, r)| verify_quote(&r.text, passage))?;
+    Some(format!(
+        "{field}: also in {lists} passage of unit {unit}; copy words that differ"
+    ))
+}
+
 /// The refusals of point `p` over `brief`, whose company is called `name`,
 /// given the points before it that were kept; empty when it passes.
 pub fn check(p: &Point, brief: &Brief, ticker: &str, name: &str, kept: &[Point]) -> Vec<String> {
@@ -134,6 +148,17 @@ pub fn check(p: &Point, brief: &Brief, ticker: &str, name: &str, kept: &[Point])
     match place(runs, passage, field, list, unit.id) {
         Err(why) => out.push(why),
         Ok(run) => {
+            out.extend(if p.quote.is_some() {
+                let other = unit.earlier.iter().chain(&unit.gone);
+                let other = other.map(|r| (unit.id, r));
+                unchanged(other, passage, field, "an \"earlier\" or \"gone\"")
+            } else {
+                // Of every unit: a matter rewritten from scratch is a
+                // `removed` unit, with no `now` of its own, and a `new` one.
+                let units = brief.units.iter();
+                let now = units.flat_map(|u| u.now.iter().map(|r| (u.id, r)));
+                unchanged(now, passage, field, "a \"now\"")
+            });
             // What names the passage's subject: a figure in the sentence may
             // be that name's.
             let about: Vec<&str> = [&unit.context, &run.after]
@@ -155,7 +180,13 @@ pub fn check(p: &Point, brief: &Brief, ticker: &str, name: &str, kept: &[Point])
     }
     if p.quote.is_some() {
         if let Some(w) = &p.was {
-            out.extend(place(&unit.earlier, w, "was", "earlier", unit.id).err());
+            out.extend(match place(&unit.earlier, w, "was", "earlier", unit.id) {
+                Err(why) => Some(why),
+                Ok(_) => {
+                    let now = unit.now.iter().map(|r| (unit.id, r));
+                    unchanged(now, w, "was", "a \"now\"")
+                }
+            });
             if wases.iter().any(|k| normalize(k) == normalize(w)) {
                 out.push("was: the same as an earlier point's".into());
             }
@@ -485,6 +516,77 @@ mod tests {
                 ["quote: not in one \"now\" passage of unit 1 word for word"]
             );
         }
+    }
+
+    /// Words that stand on both sides of a unit are no change: a reworded
+    /// sentence's unchanged opening is refused, its changed part passes.
+    #[test]
+    fn a_point_rests_on_words_that_differ() {
+        const OPENING: &str = "On December 22, 2022, the parties entered into a settlement agreement to resolve the lawsuit";
+        let now = format!("{OPENING}, which the court approved in October 2023.");
+        let before = format!("{OPENING}, subject to the approval of the court.");
+        let en = "Halvorsen Mills says the parties entered into a settlement agreement on December 22, 2022 to resolve the lawsuit.";
+        let zh = "Halvorsen Mills称，双方于2022年12月22日就该诉讼达成和解协议。";
+        let en_was = "In the previous report, Halvorsen Mills said the parties entered into a settlement agreement on December 22, 2022 to resolve the lawsuit.";
+        let zh_was = "Halvorsen Mills在上一份报告中称，双方于2022年12月22日就该诉讼达成和解协议。";
+        let of = |earlier: &[&str], gone: &[&str], p: Point| {
+            let b = brief(vec![unit(1, Kind::Changed, &[&now], earlier, gone)]);
+            check(&p, &b, "HALV", CO, &[])
+        };
+        let quote =
+            "quote: also in an \"earlier\" or \"gone\" passage of unit 1; copy words that differ";
+        let was = "was: also in a \"now\" passage of unit 1; copy words that differ";
+        let p = point(1, Some(OPENING), None, en, zh);
+        assert_eq!(of(&[&before], &[], p.clone()), [quote]);
+        assert_eq!(of(&[], &[&before], p), [quote]);
+        let p = point(1, None, Some(OPENING), en_was, zh_was);
+        assert_eq!(of(&[], &[&before], p), [was]);
+        // The whole sentence differs, and so must an earlier wording.
+        let whole = now.trim_end_matches('.');
+        let mut p = point(1, Some(whole), Some(OPENING), en, zh);
+        assert_eq!(of(&[&before], &[], p.clone()), [was]);
+        p.was = Some(before.trim_end_matches('.').into());
+        assert_eq!(of(&[&before], &[], p), Vec::<String>::new());
+    }
+
+    /// A lawsuit the company rewrote from scratch is a `removed` unit and a
+    /// `new` one: words of the old text that the new one still has make no
+    /// was-point, words it dropped do. A quote answers to its own unit only.
+    #[test]
+    fn a_was_point_rests_on_words_no_unit_of_the_new_report_has() {
+        const KEPT: &str = "Meta Platforms, Inc. et al., which was subsequently transferred to the U.S. District Court for the Northern District of California)";
+        const DROPPED: &str = "the plaintiffs also claimed a share of our revenue";
+        let old = format!(
+            "Putative class actions were filed (one captioned Kadrey v. {KEPT}, and {DROPPED}."
+        );
+        let new = format!("Several authors sued us over our models (the first captioned Kadrey v. {KEPT}. The court ruled for us on one claim.");
+        let b = brief(vec![
+            unit(17, Kind::New, &[&new], &[], &[]),
+            unit(20, Kind::Removed, &[], &[], &[&old]),
+        ]);
+        let was = |words: &str| {
+            let p = point(
+                20,
+                None,
+                Some(words),
+                "In the previous report, Halvorsen Mills said a lawsuit had been filed against it.",
+                "Halvorsen Mills在上一份报告中称，公司遭到起诉。",
+            );
+            check(&p, &b, "HALV", CO, &[])
+        };
+        assert_eq!(
+            was(KEPT),
+            ["was: also in a \"now\" passage of unit 17; copy words that differ"]
+        );
+        assert_eq!(was(DROPPED), Vec::<String>::new());
+        let p = point(
+            17,
+            Some(KEPT),
+            None,
+            "Halvorsen Mills says a lawsuit was transferred to another court.",
+            "Halvorsen Mills称，一宗诉讼已移交另一法院。",
+        );
+        assert_eq!(check(&p, &b, "HALV", CO, &[]), Vec::<String>::new());
     }
 
     /// The subject's name may carry the context's date, count or figure; a

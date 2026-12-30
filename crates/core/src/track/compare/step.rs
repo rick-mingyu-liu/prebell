@@ -7,8 +7,12 @@
 //! patterns a message compiles are compiled before it claims and pays. A
 //! comparison's stage is `Record::stage` of its pending row:
 //!
-//! 1. `Brief`: the brief is not stored yet. A comparison with no row, or at
-//!    this stage, is not taken up by the stages here.
+//! 1. `Brief` (the message that first sees a report writes its row, so its
+//!    deadline holds while its text is waited for; no model): find the previous report and the
+//!    baseline (`read::plan`). Nothing to compare with is `no_previous`, a
+//!    text that was given up `unreadable`, both final; a text not read yet
+//!    waits. Else count the try, read the texts, build the brief and store
+//!    it at `Write` (`empty`, final, when nothing changed).
 //! 2. `Write`: claim a call, count the try, call the writer, store its reply
 //!    as `Replied`. No parse and no check; no pattern is compiled.
 //! 3. `Replied`: count the check try, compile the checks' patterns, read the
@@ -23,10 +27,34 @@
 //! `MAX_JUDGE_TRIES` judge calls a writer reply and `MAX_CHECK_TRIES` check
 //! tries a reply, each counted before the work it guards. So at most 6 model
 //! calls a comparison and one a message. A claim the cap refuses counts no
-//! try. A comparison at any stage that is not final `COMPARE_DAYS` after its
-//! report was filed is `failed` with its alert (design section 2).
+//! try. The brief stage gets `BRIEF_MAX_TRIES` tries, each counted before the
+//! texts are read; a wait counts none. A comparison at any stage that is not
+//! final `COMPARE_DAYS` after its report was filed is `failed` with its alert
+//! (design section 2).
+//!
+//! What a message of each job uses at most, against the Free plan's 50
+//! subrequests an invocation (a queue message is one invocation:
+//! `max_batch_size = 1`). Every D1 statement or batch, fetch, model call and
+//! queue send is one:
+//!
+//! - `track:text` 8: the report rows, the try's write, EDGAR's document, the
+//!   text's batch or the give-up's write, an alert (2), the next message and
+//!   its mark (2). CPU: making one document's text and sections, about 42 ms
+//!   measured in V8, up to 76 on a first call.
+//! - `track:compare` 11: a last writer or judge call that fails, 7 D1
+//!   queries, the call, an alert (2) and the next message. The check stage
+//!   with its judge uses 10, the brief stage 9. Up to `TAKE_UP_MAX` (10)
+//!   more for rows of reports seen first. CPU: the brief stage builds
+//!   one brief (about 20 ms, up to 57 on a first call) from up to five
+//!   reports' stored sections, plus reading them; the check stage compiles
+//!   its patterns and checks 8 points on a brief at its ceiling (7 ms,
+//!   about 50 on a first call).
+//!
+//! Alert delivery after the job adds at most `alerts::MAX_ALERTS` (20) posts
+//! and `alerts::DELIVERY_D1` (2) queries to either.
 
 use std::cell::{Cell, RefCell};
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
@@ -36,9 +64,13 @@ use serde_json::Value;
 
 use super::brief::{Brief, Kind, LeftOut, ReportFacts, Section};
 use super::check;
+use super::diff;
 use super::judge::{self, Verdict, JUDGE_VERSION};
+pub use super::read::COMPARE_DAYS;
+use super::read::{plan, report_text, Against, Plan, ReportRow, TextStore};
 use super::write::{self, Point, Shape, Written, MAX_POINTS, WRITER_VERSION};
 use crate::clock::et;
+use crate::earnings::store::EarningsStore;
 use crate::insight::step::{provider, Config, Mode, Tick};
 use crate::providers::LlmProvider;
 use crate::store::Store;
@@ -46,9 +78,12 @@ use crate::track::iso;
 use crate::track::store::FilingRow;
 use crate::track::summary::{company_name, warm_check};
 
-/// Reports filed this many days back are compared. An older one is not
-/// taken up, and a comparison not final by then is `failed`.
-pub const COMPARE_DAYS: i64 = 45;
+/// Rows one message writes at most for reports it sees first and does not
+/// go on with (four companies file about eight in 45 days); the next message
+/// writes the rest.
+const TAKE_UP_MAX: usize = 10;
+/// Tries the brief stage gets before the comparison is `failed`.
+pub const BRIEF_MAX_TRIES: i64 = 3;
 /// Writer tries a comparison gets before it is `failed`.
 pub const MAX_WRITER_TRIES: i64 = 2;
 /// Judge calls one writer reply gets (one call and one retry).
@@ -61,6 +96,11 @@ pub const MONTHLY_CALLS_DEFAULT: u32 = 20;
 /// writer's and the judge's).
 pub const CALLS_TO_START: u32 = 2;
 pub const RECORD_VERSION: &str = "compare-record/v1";
+/// kv: RFC 3339, when the last `track:text` message was queued.
+pub const KV_QUEUED: &str = "track_compare_queued";
+/// A `track:check` that stored no new report queues a `track:text` message
+/// only when none was queued this long ago.
+pub const QUEUE_EVERY_MINUTES: i64 = 60;
 
 /// `TRACK_COMPARE_MODE`: unset or `off` is `Off`, `shadow` is `Shadow`,
 /// anything else a config error.
@@ -99,6 +139,26 @@ pub fn config(
     })
 }
 
+/// Whether a `track:check` (in shadow mode) queues a `track:text` message:
+/// when it stored a new 10-Q or 10-K, or when none was queued in the last
+/// `QUEUE_EVERY_MINUTES` (an unreadable or future mark reads as none).
+pub async fn queue_due(
+    new_report: bool,
+    es: &dyn EarningsStore,
+    now: DateTime<Utc>,
+) -> Result<bool, String> {
+    if new_report {
+        return Ok(true);
+    }
+    let last = es
+        .kv_get(KV_QUEUED)
+        .await?
+        .and_then(|v| DateTime::parse_from_rfc3339(&v).ok())
+        .map(|v| v.with_timezone(&Utc))
+        .filter(|v| *v <= now);
+    Ok(last.is_none_or(|t| now - t >= Duration::minutes(QUEUE_EVERY_MINUTES)))
+}
+
 /// `tracked_comparisons.state`, as the stages here set it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -113,6 +173,10 @@ pub enum State {
     Refused,
     /// Given up after the tries.
     Failed,
+    /// The table holds no earlier report to compare with.
+    NoPrevious,
+    /// The new or the previous report's text could not be read.
+    Unreadable,
 }
 
 impl State {
@@ -123,6 +187,8 @@ impl State {
             State::Empty => "empty",
             State::Refused => "refused",
             State::Failed => "failed",
+            State::NoPrevious => "no_previous",
+            State::Unreadable => "unreadable",
         }
     }
 }
@@ -218,7 +284,7 @@ pub struct Record {
     pub brief: BriefCounts,
     /// Tries of the brief stage, each counted before it reads the texts.
     pub brief_tries: i64,
-    /// Why the brief could not be built, when its tries ran out.
+    /// Why the last try of the brief stage did not build it.
     pub brief_error: Option<String>,
     /// Writer tries started.
     pub attempts: i64,
@@ -542,23 +608,99 @@ fn apply_verdicts(rec: &mut Record, sent: &[(usize, Point)], verdicts: Vec<Optio
     rec.stage = Stage::Done;
 }
 
-/// One `track:compare` message: the next stage of one comparison whose brief
-/// is stored (one past its deadline first, which is ended, then one whose
-/// try is under way, then the newest). With the mode off nothing is read; `models` is
-/// `Err` with the name of the API key that is not set, and then nothing is
-/// read either. `Ok` is a log line and whether to queue one more message;
-/// `Err` a store error, logged.
+/// What the brief stage can do with a new report.
+enum Ready<'a> {
+    /// Nothing to compare it with; what was looked for.
+    NoPrevious(String),
+    /// A text it cannot do without was given up; which.
+    Unreadable(&'a ReportRow, String),
+    /// Every text it needs was read, or given up and left out.
+    Build(Against<'a>),
+}
+
+/// `Err(true)` when a text the comparison of `new` needs is not read yet,
+/// `Err(false)` when `new` is no report to compare (it names no period).
+fn ready<'a>(rows: &'a [ReportRow], new: &ReportRow) -> Result<Ready<'a>, bool> {
+    let a = match plan(rows, new) {
+        None => return Err(false),
+        Some(Plan::NoPrevious { looked_for }) => return Ok(Ready::NoPrevious(looked_for)),
+        Some(Plan::Against(a)) => a,
+    };
+    for (which, r) in [("new", new), ("previous", a.previous)] {
+        if r.is_failed() {
+            let why = format!(
+                "the text of the {which} report {} could not be read",
+                r.accession
+            );
+            return Ok(Ready::Unreadable(a.previous, why));
+        }
+    }
+    let is_read = new.is_read()
+        && a.previous.is_read()
+        && a.others.iter().all(|r| r.is_read() || r.is_failed());
+    if is_read {
+        Ok(Ready::Build(a))
+    } else {
+        Err(true)
+    }
+}
+
+/// A comparison this message may take up.
+struct Open<'a> {
+    c: CompareCandidate,
+    /// `None` when its record names no stage the code knows.
+    stage: Option<Stage>,
+    is_overdue: bool,
+    /// Its report and what to do with it, at the brief stage.
+    brief: Option<(&'a ReportRow, Ready<'a>)>,
+}
+
+impl Open<'_> {
+    /// Which comes first. What needs no model call or has its writer paid
+    /// comes before a first writer call, so the cap holds up only the calls.
+    fn rank(&self) -> u8 {
+        match self.stage {
+            // Both end at once.
+            None => 5,
+            _ if self.is_overdue => 5,
+            Some(Stage::Replied | Stage::Judged) => 4,
+            Some(Stage::Brief) => 3,
+            Some(Stage::Write) if self.c.attempts == 0 => 2,
+            Some(Stage::Checked) => 1,
+            _ => 0,
+        }
+    }
+
+    /// Whether another message is queued for it at once. A new writer try
+    /// and a judge call still to be made (its last one failed, or the cap
+    /// stopped it) wait for the hourly message.
+    fn is_moving(&self) -> bool {
+        self.rank() >= 2
+    }
+}
+
+/// One `track:compare` message: the next stage of one comparison (the order
+/// is `Open::rank`, then the newest report). With the mode off nothing is
+/// read; `models` is `Err` with the name of the API key that is not set, and
+/// then nothing is read either. `Ok` is a log line and whether to queue one
+/// more message; `Err` a store error, logged.
 ///
-/// D1 queries (each store call is one): write 6 (the candidates, the
-/// comparison, the month's count, the claim, the try's write, the reply's
-/// write); check with the judge 7 (the candidates, the comparison, the check
-/// try's write, the claim, the judge try's write, the reply's write, the
-/// final write), 4 when it ends without the judge; a judge retry 6; the
-/// verdicts alone 3; a comparison past its deadline 3. Plus 2 for an alert. Model calls: at most 1 a message.
+/// D1 queries (each store call is one): brief 6 (the candidates, the report
+/// rows, the comparison when it has a row, the try's write, the texts, the
+/// brief's write), 4 when it ends or waits without the texts; write 6 (the
+/// candidates, the comparison, the month's count, the claim, the try's
+/// write, the reply's write); check with the judge 7 (the candidates, the
+/// comparison, the check try's write, the claim, the judge try's write, the
+/// reply's write, the final write), 4 when it ends without the judge; a
+/// judge retry 6; the verdicts alone 3; a comparison past its deadline 3.
+/// Plus 1 (the report rows) for a later stage while another comparison is at
+/// its brief stage, 1 for each other report seen first (`TAKE_UP_MAX` at
+/// most), and 2 for an alert. Model calls: at most 1 a message.
 pub async fn compare_tick(
     now: DateTime<Utc>,
     mode: Mode,
     store: &dyn CompareStore,
+    texts: &dyn TextStore,
     alerts: &dyn Store,
     models: Result<Models<'_>, &str>,
     cfg: &Config,
@@ -586,47 +728,88 @@ pub async fn compare_tick(
         }
         Err(e) => return Err(e),
     };
-    let mut open: Vec<(Stage, CompareCandidate)> = cands
+    // A report with no row is at its brief stage.
+    let (at_brief, later): (Vec<_>, Vec<_>) = cands
         .into_iter()
-        .filter(|c| c.state.as_deref() == Some("pending"))
-        .filter_map(|c| Some((c.stage.as_deref().and_then(Stage::of_code)?, c)))
-        .filter(|(stage, c)| *stage != Stage::Brief || c.filing_date < since)
-        .collect();
-    open.sort_by_key(|(stage, c)| {
-        let overdue = c.filing_date < since;
-        std::cmp::Reverse((overdue, *stage != Stage::Write, c.accepted_at.clone()))
-    });
-    let others = open.len() > 1;
-    let Some((stage, c)) = open.into_iter().next() else {
-        return Ok(tick("track:compare: nothing to compare".into()));
+        .filter(|c| matches!(c.state.as_deref(), None | Some("pending")))
+        .map(|c| Open {
+            stage: match c.state {
+                None => Some(Stage::Brief),
+                Some(_) => c.stage.as_deref().and_then(Stage::of_code),
+            },
+            is_overdue: c.filing_date < since,
+            c,
+            brief: None,
+        })
+        .partition(|o| o.stage == Some(Stage::Brief) && !o.is_overdue);
+    let rows = if at_brief.is_empty() {
+        vec![]
+    } else {
+        texts.report_rows().await?
     };
+    let mut open: Vec<Open> = later;
+    let mut waiting: Vec<CompareCandidate> = Vec::new();
+    for o in at_brief {
+        let Some(new) = rows.iter().find(|r| r.accession == o.c.accession) else {
+            continue;
+        };
+        match ready(&rows, new) {
+            Ok(r) => open.push(Open {
+                brief: Some((new, r)),
+                ..o
+            }),
+            Err(true) => waiting.push(o.c),
+            Err(false) => {}
+        }
+    }
+    open.sort_by_key(|o| Reverse((o.rank(), o.c.accepted_at.clone())));
+    let others = open.iter().skip(1).any(Open::is_moving);
+    // Every report seen first and not gone on with here gets its row now, so
+    // that its deadline holds however long it waits.
+    let rest = waiting.iter().chain(open.iter().skip(1).map(|o| &o.c));
+    for c in rest.filter(|c| c.state.is_none()).take(TAKE_UP_MAX) {
+        let row = Record::new(c, None, cfg).row(now)?;
+        store.compare_write(&row).await?;
+    }
+    let Some(o) = open.into_iter().next() else {
+        waiting.sort_by_key(|c| Reverse(c.accepted_at.clone()));
+        return Ok(tick(match waiting.first() {
+            Some(c) => format!("{}: waits for a report's text", label(c)),
+            None => "track:compare: nothing to compare".into(),
+        }));
+    };
+    let c = o.c;
     let step = Step {
         now,
         store,
         alerts,
         cfg,
-        label: format!(
-            "track:compare {} ({} {} of {})",
-            c.accession, c.ticker, c.form, c.filing_date
-        ),
+        label: label(&c),
         others,
     };
-    let stored = store.compare_stored(&c.accession).await?;
-    let read = stored.ok_or("no row".to_string()).and_then(|s| {
-        let rec = serde_json::from_str(&s.record).map_err(|e| format!("its record: {e}"))?;
-        Ok((rec, s.brief))
-    });
-    let read = match read {
+    let read = if c.state.is_none() {
+        Ok((Record::new(&c, None, cfg), None))
+    } else {
+        let stored = store.compare_stored(&c.accession).await?;
+        stored.ok_or("no row".to_string()).and_then(|s| {
+            let rec = serde_json::from_str(&s.record).map_err(|e| format!("its record: {e}"))?;
+            Ok((rec, s.brief))
+        })
+    };
+    let read = match (read, o.brief) {
         // Past its deadline a comparison ends where it stands.
-        Ok((rec, _)) if c.filing_date < since => {
+        (Ok((rec, _)), _) if o.is_overdue => {
             let why = format!(
                 "it was not finished {COMPARE_DAYS} days after the report was filed (it stood at the stage \"{}\")",
-                stage.code()
+                rec.stage.code()
             );
             return step.fail(rec, &why).await;
         }
-        Ok((rec, brief)) => Loaded::read(rec, brief),
-        Err(e) => Err(e),
+        (Ok((rec, _)), Some((new, ready))) => {
+            return step.brief(rec, &c, new, ready, texts).await;
+        }
+        (Ok((rec, brief)), None) => Loaded::read(rec, brief),
+        (Err(e), _) => Err(e),
     };
     let l = match read {
         Ok(l) => l,
@@ -649,6 +832,13 @@ pub async fn compare_tick(
         Stage::Judged => step.verdicts(l.rec).await,
         _ => step.write(l, models.writer).await,
     }
+}
+
+fn label(c: &CompareCandidate) -> String {
+    format!(
+        "track:compare {} ({} {} of {})",
+        c.accession, c.ticker, c.form, c.filing_date
+    )
 }
 
 /// A stored comparison as its stages use it.
@@ -674,7 +864,7 @@ struct Step<'a> {
     alerts: &'a dyn Store,
     cfg: &'a Config,
     label: String,
-    /// Another comparison waits besides this one.
+    /// Another comparison can move besides this one.
     others: bool,
 }
 
@@ -720,8 +910,97 @@ impl Step<'_> {
         ))
     }
 
-    /// Stores the final record; another message when another comparison
-    /// waits.
+    /// Stores a record that ends at the brief stage, `state` for the reason
+    /// `note`; another message when another comparison can move.
+    async fn end(&self, mut rec: Record, state: State, note: String) -> Result<Tick, String> {
+        rec.state = state;
+        rec.stage = Stage::Done;
+        let line = format!("{}: {}: {note}", self.label, state.code());
+        rec.note = Some(note);
+        self.save(&rec).await?;
+        Ok(Tick {
+            line,
+            follow_up: self.others,
+        })
+    }
+
+    /// Stage `Brief`: the report's outcome without a comparison, or its
+    /// brief built and stored.
+    async fn brief(
+        &self,
+        mut rec: Record,
+        c: &CompareCandidate,
+        new: &ReportRow,
+        ready: Ready<'_>,
+        texts: &dyn TextStore,
+    ) -> Result<Tick, String> {
+        let against = match ready {
+            Ready::NoPrevious(looked_for) => {
+                let note = format!("no report to compare it with; looked for: {looked_for}");
+                return self.end(rec, State::NoPrevious, note).await;
+            }
+            Ready::Unreadable(previous, why) => {
+                rec.previous = previous.facts();
+                return self.end(rec, State::Unreadable, why).await;
+            }
+            Ready::Build(a) => a,
+        };
+        rec.previous = against.previous.facts();
+        if rec.brief_tries >= BRIEF_MAX_TRIES {
+            // The last try began and never finished (killed).
+            let why = "building the brief never finished";
+            rec.brief_error = Some(why.into());
+            return self.fail(rec, why).await;
+        }
+        // Counted before the texts are read, so a message killed while it
+        // builds the brief counts.
+        rec.brief_tries += 1;
+        rec.brief_error = None;
+        self.save(&rec).await?;
+        let b = match build(new, &against, texts).await {
+            Ok(b) => b,
+            Err(e) => {
+                let why = format!("the brief could not be built: {e}");
+                rec.brief_error = Some(why.clone());
+                if rec.brief_tries >= BRIEF_MAX_TRIES {
+                    return self.fail(rec, &why).await;
+                }
+                self.save(&rec).await?;
+                return Ok(tick(format!(
+                    "{}: {why}; try {} of {BRIEF_MAX_TRIES}; a new try waits for a later message",
+                    self.label, rec.brief_tries
+                )));
+            }
+        };
+        let rec = Record {
+            brief_tries: rec.brief_tries,
+            ..Record::new(c, Some(&b), self.cfg)
+        };
+        let row = CompareRow {
+            brief: Some(serde_json::to_string(&b).map_err(|e| e.to_string())?),
+            ..rec.row(self.now)?
+        };
+        self.store.compare_write(&row).await?;
+        let is_empty = rec.state == State::Empty;
+        Ok(Tick {
+            line: format!(
+                "{}: {} against {}, {} units, {} characters",
+                self.label,
+                if is_empty {
+                    "empty: nothing changed"
+                } else {
+                    "brief stored"
+                },
+                b.previous.accession,
+                b.units.len(),
+                b.chars
+            ),
+            follow_up: !is_empty || self.others,
+        })
+    }
+
+    /// Stores the final record; another message when another comparison can
+    /// move.
     async fn done(&self, rec: &Record) -> Result<Tick, String> {
         self.save(rec).await?;
         let written = rec.points.iter().filter(|p| p.point.is_some()).count();
@@ -738,18 +1017,22 @@ impl Step<'_> {
         })
     }
 
-    /// The `failed` record and its alert (once).
+    /// The alert (once) and the `failed` record.
     async fn fail(&self, mut rec: Record, why: &str) -> Result<Tick, String> {
         rec.state = State::Failed;
         rec.stage = Stage::Done;
         rec.note = Some(why.to_string());
-        let mut t = self.done(&rec).await?;
         let msg = format!(
             "Watchlist comparisons: gave up comparing the {} that {} filed on {}: {why}",
             rec.form, rec.ticker, rec.filing_date
         );
         let key = format!("track-compare-failed:{}", rec.accession);
-        t.line.push_str(&alert_once(self.alerts, &key, &msg).await);
+        // Before the row is final, so a message killed between the two does
+        // not leave `failed` without its alert. An alert that cannot be
+        // written is noted in the line and does not hold up the row.
+        let note = alert_once(self.alerts, &key, &msg).await;
+        let mut t = self.done(&rec).await?;
+        t.line.push_str(&note);
         Ok(t)
     }
 
@@ -850,6 +1133,12 @@ impl Step<'_> {
     /// Stage `Checked`: one judge call, its reply stored before it is read.
     async fn judge(&self, l: Loaded, judge_llm: &dyn LlmProvider) -> Result<Tick, String> {
         let mut rec = l.rec;
+        // Each try that ended has its error, so the last one says why the
+        // last try did not finish.
+        if (rec.judge_errors.len() as i64) < rec.judge_tries {
+            rec.judge_errors
+                .push("the judge call never returned".into());
+        }
         if rec.judge_tries >= MAX_JUDGE_TRIES {
             return self.try_over(rec).await;
         }
@@ -909,6 +1198,46 @@ impl Step<'_> {
             }
         }
     }
+}
+
+/// The brief of `new` from the stored texts (one D1 query, the sections of
+/// these reports only). A baseline report without a stored text is left out
+/// and named; without the new or the previous one's there is no brief.
+async fn build(
+    new: &ReportRow,
+    against: &Against<'_>,
+    texts: &dyn TextStore,
+) -> Result<Brief, String> {
+    let read: Vec<&ReportRow> = against
+        .others
+        .iter()
+        .copied()
+        .filter(|r| r.is_read())
+        .collect();
+    let accessions: Vec<&str> = [new, against.previous]
+        .iter()
+        .chain(&read)
+        .map(|r| r.accession.as_str())
+        .collect();
+    let stored = texts.report_texts(&accessions).await?;
+    let of = |r: &ReportRow| {
+        report_text(r, &stored).ok_or_else(|| format!("no text is stored for {}", r.accession))
+    };
+    let (new, previous) = (of(new)?, of(against.previous)?);
+    let mut others = Vec::new();
+    let mut missing = against.baseline_missing();
+    for r in read {
+        match of(r) {
+            Ok(t) => others.push(t),
+            Err(_) => missing.push(r.accession.clone()),
+        }
+    }
+    // The reports not read, then what `diff::brief` names itself: a section
+    // an older report lacks.
+    let mut brief = diff::brief(&new, &previous, &others);
+    missing.append(&mut brief.baseline_missing);
+    brief.baseline_missing = missing;
+    Ok(brief)
 }
 
 /// In-memory `CompareStore`, for tests and trials outside the Worker.

@@ -26,7 +26,8 @@ use prebell_core::insight::step::{self as insight_step, Tick};
 use prebell_core::ipo;
 use prebell_core::ipo::store::IpoStore;
 use prebell_core::jobs::{
-    redact, run_job, track_figures_after_check, track_summary_after_check, InsightError, JobRunner,
+    redact, run_job, track_compare_after_check, track_figures_after_check,
+    track_summary_after_check, InsightError, JobRunner,
 };
 use prebell_core::llm::{api_key_var, llm_from_env, unknown_provider};
 use prebell_core::providers::CountingHttp;
@@ -36,6 +37,8 @@ use prebell_core::run::{tick_with_watch, update, Hooks, TickOutcome};
 use prebell_core::schedule::{jobs_for_cron, queue_for, ContentJob, EarningsStep, JOBS};
 use prebell_core::tavily::Tavily;
 use prebell_core::track;
+use prebell_core::track::compare::read::{text_tick, TextOutcome};
+use prebell_core::track::compare::step as compare_step;
 use prebell_core::week;
 use prebell_core::yahoo::Yahoo;
 use prebell_core::yahoo_calendar::YahooCalendar;
@@ -584,6 +587,13 @@ impl JobRunner for Runner<'_> {
                         {
                             line = format!("{line}; {note}");
                         }
+                        // Report comparison, only while TRACK_COMPARE_MODE is
+                        // shadow (off: nothing is read or queued).
+                        if let Some(note) =
+                            track_compare_after_check(t, self, store, store, o.new_report).await
+                        {
+                            line = format!("{line}; {note}");
+                        }
                         Ok((line, false))
                     }
                     // Before migration 0010: no alert, marked for 15 minutes.
@@ -778,6 +788,84 @@ impl JobRunner for Runner<'_> {
             .await
             .map_err(|e| e.to_string())
     }
+
+    fn track_on(&self) -> bool {
+        track::enabled(text(self.env, "TRACK_ENABLED").as_deref())
+    }
+
+    fn track_compare_mode(&self) -> Option<String> {
+        text(self.env, "TRACK_COMPARE_MODE")
+    }
+
+    /// One report's document, read by code: no model, no provider config but
+    /// EDGAR's.
+    async fn track_text(&self) -> std::result::Result<TextOutcome, InsightError> {
+        let edgar = self.edgar().map_err(InsightError::Config)?;
+        text_tick(now(self.env), self.store, self.store, &edgar)
+            .await
+            .map_err(InsightError::Failed)
+    }
+
+    /// One comparison stage, as the insight step builds its models: own
+    /// settings and key, a missing key skips before anything is read. The
+    /// mode was checked in `run_job`.
+    async fn track_compare(&self) -> std::result::Result<Tick, InsightError> {
+        let env = self.env;
+        let cfg = compare_step::config(
+            text(env, "TRACK_COMPARE_WRITER_PROVIDER").as_deref(),
+            text(env, "TRACK_COMPARE_JUDGE_PROVIDER").as_deref(),
+            text(env, "TRACK_COMPARE_MONTHLY_CALLS").as_deref(),
+        )
+        .map_err(InsightError::Config)?;
+        let built = self.models(&cfg)?;
+        let (models, keys) = match &built {
+            Ok((writer, judge, keys)) => (
+                Ok(compare_step::Models {
+                    writer: writer.as_ref(),
+                    judge: judge.as_ref(),
+                }),
+                keys.each_ref().map(String::as_str),
+            ),
+            Err(var) => (Err(*var), ["", ""]),
+        };
+        compare_step::compare_tick(
+            now(env),
+            insight_step::Mode::Shadow,
+            self.store,
+            self.store,
+            self.store,
+            models,
+            &cfg,
+        )
+        .await
+        .map_err(|e| InsightError::Failed(redact(&e, &keys)))
+    }
+
+    async fn queue_track_text(&self) -> std::result::Result<(), String> {
+        self.store.insight_op();
+        self.env
+            .queue(queue_for("track:text"))
+            .map_err(|e| e.to_string())?
+            .send(Job {
+                job: "track:text".into(),
+                at: None,
+            })
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn queue_track_compare(&self) -> std::result::Result<(), String> {
+        self.store.insight_op();
+        self.env
+            .queue(queue_for("track:compare"))
+            .map_err(|e| e.to_string())?
+            .send(Job {
+                job: "track:compare".into(),
+                at: None,
+            })
+            .await
+            .map_err(|e| e.to_string())
+    }
 }
 
 #[event(queue)]
@@ -817,7 +905,10 @@ async fn queue(batch: MessageBatch<Job>, env: Env, _ctx: Context) -> Result<()> 
         // the Free plan's 50 like its fetch.
         let insight = store.reset_insight_ops();
         // Every other job's line stays as it was.
-        if job == "insight" || job == "track:summary" {
+        if matches!(
+            job,
+            "insight" | "track:summary" | "track:text" | "track:compare"
+        ) {
             console_log!(
                 "subrequests={} d1={d1} insight_ops={insight} job={job}",
                 http.count()

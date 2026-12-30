@@ -13,6 +13,8 @@ use crate::insight::step::{self, Mode, Tick};
 use crate::run::TickOutcome;
 use crate::schedule::{ContentJob, EarningsStep, JobKind};
 use crate::store::Store;
+use crate::track::compare::read::{Next, TextOutcome};
+use crate::track::compare::step as compare;
 use crate::track::{figures, summary};
 
 /// What the Worker supplies to run a job.
@@ -51,6 +53,23 @@ pub trait JobRunner {
     fn track_figures_on(&self) -> bool;
     /// Sends a `track:figures` message now.
     async fn queue_track_figures(&self) -> Result<(), String>;
+    /// Whether the watchlist is on (`track::enabled` over the raw
+    /// `TRACK_ENABLED`). No I/O.
+    fn track_on(&self) -> bool;
+    /// The raw `TRACK_COMPARE_MODE` setting (`None` when unset). No I/O:
+    /// with the mode or the watchlist off nothing of the report comparison
+    /// runs.
+    fn track_compare_mode(&self) -> Option<String>;
+    /// One `track:text` message in shadow mode
+    /// (`track::compare::read::text_tick`).
+    async fn track_text(&self) -> Result<TextOutcome, InsightError>;
+    /// One `track:compare` message in shadow mode
+    /// (`track::compare::step::compare_tick`).
+    async fn track_compare(&self) -> Result<Tick, InsightError>;
+    /// Sends a `track:text` message now.
+    async fn queue_track_text(&self) -> Result<(), String>;
+    /// Sends a `track:compare` message now.
+    async fn queue_track_compare(&self) -> Result<(), String>;
 }
 
 /// Why an `insight` message did nothing.
@@ -208,6 +227,116 @@ pub async fn track_figures_after_check(
     })
 }
 
+/// The report comparison's mode: off while the watchlist is, whatever
+/// `TRACK_COMPARE_MODE` says.
+fn compare_mode(runner: &dyn JobRunner) -> Result<Mode, String> {
+    if !runner.track_on() {
+        return Ok(Mode::Off);
+    }
+    compare::mode(runner.track_compare_mode().as_deref())
+}
+
+fn compare_is_off(job: &str) -> String {
+    format!("job {job}: TRACK_COMPARE_MODE is off or TRACK_ENABLED is not true; skipped")
+}
+
+/// One `track:text` message: nothing at all while the comparison is off.
+/// Queues the next document's message, or the comparison's when no document
+/// waits.
+async fn track_text_job(
+    now: DateTime<Utc>,
+    job: &str,
+    store: &dyn Store,
+    runner: &dyn JobRunner,
+) -> Result<String, String> {
+    match compare_mode(runner) {
+        Ok(Mode::Off) => Ok(compare_is_off(job)),
+        Err(e) => Err(config_error(now, "track-compare", &e, store).await),
+        Ok(Mode::Shadow) => match runner.track_text().await {
+            Ok(o) => {
+                let line = format!("job {job}: {}", o.line);
+                Ok(match o.next {
+                    Next::Text => format!("{line}; {}", queue_text(now, runner, store).await),
+                    Next::Compare => format!("{line}; {}", queue_compare(runner).await),
+                    Next::Nothing => line,
+                })
+            }
+            Err(InsightError::Config(e)) => {
+                Err(config_error(now, "track-compare", &e, store).await)
+            }
+            Err(InsightError::Failed(e)) => Err(format!("job {job}: {e}")),
+        },
+    }
+}
+
+/// One `track:compare` message: nothing at all while the comparison is off.
+/// Queues one more while a comparison can move.
+async fn track_compare_job(
+    now: DateTime<Utc>,
+    job: &str,
+    store: &dyn Store,
+    runner: &dyn JobRunner,
+) -> Result<String, String> {
+    match compare_mode(runner) {
+        Ok(Mode::Off) => Ok(compare_is_off(job)),
+        Err(e) => Err(config_error(now, "track-compare", &e, store).await),
+        Ok(Mode::Shadow) => match runner.track_compare().await {
+            Ok(t) if t.follow_up => Ok(format!(
+                "job {job}: {}; {}",
+                t.line,
+                queue_compare(runner).await
+            )),
+            Ok(t) => Ok(format!("job {job}: {}", t.line)),
+            Err(InsightError::Config(e)) => {
+                Err(config_error(now, "track-compare", &e, store).await)
+            }
+            Err(InsightError::Failed(e)) => Err(format!("job {job}: {e}")),
+        },
+    }
+}
+
+/// Sends a `track:text` message and marks when; the log note.
+async fn queue_text(now: DateTime<Utc>, runner: &dyn JobRunner, store: &dyn Store) -> String {
+    if let Err(e) = runner.queue_track_text().await {
+        return format!("track:text queue failed: {e}");
+    }
+    let at = crate::track::iso(now);
+    match store.kv_set(compare::KV_QUEUED, &at, &at).await {
+        Ok(()) => "track:text queued".into(),
+        Err(e) => format!("track:text queued; mark failed: {e}"),
+    }
+}
+
+/// Sends a `track:compare` message; the log note.
+async fn queue_compare(runner: &dyn JobRunner) -> String {
+    match runner.queue_track_compare().await {
+        Ok(()) => "track:compare queued".into(),
+        Err(e) => format!("track:compare queue failed: {e}"),
+    }
+}
+
+/// After a `track:check` that ran (`new_report`: it stored a new 10-Q or
+/// 10-K), the note for its log line: a `track:text` message queued in shadow
+/// mode when `compare::queue_due`. Off is `None`, with no read and no send; a
+/// bad mode is alerted once a day (`config:track-compare`) and sends nothing.
+pub async fn track_compare_after_check(
+    now: DateTime<Utc>,
+    runner: &dyn JobRunner,
+    store: &dyn Store,
+    es: &dyn EarningsStore,
+    new_report: bool,
+) -> Option<String> {
+    match compare_mode(runner) {
+        Ok(Mode::Off) => None,
+        Err(e) => Some(config_error(now, "track-compare", &e, store).await),
+        Ok(Mode::Shadow) => Some(match compare::queue_due(new_report, es, now).await {
+            Ok(true) => queue_text(now, runner, store).await,
+            Ok(false) => "track:text queued within the hour; not queued".into(),
+            Err(e) => format!("track:text: {e}"),
+        }),
+    }
+}
+
 /// Alert text is at most this many characters.
 const MAX_ALERT_CHARS: usize = 300;
 
@@ -272,6 +401,8 @@ pub async fn run_job(
             .map_err(|e| format!("job {job}: {e}")),
         Some(JobKind::Insight) => insight_job(now, job, store, runner).await,
         Some(JobKind::TrackSummary) => track_summary_job(now, job, store, runner).await,
+        Some(JobKind::TrackText) => track_text_job(now, job, store, runner).await,
+        Some(JobKind::TrackCompare) => track_compare_job(now, job, store, runner).await,
         None => Err(format!("job {job}: unknown job, dropped")),
     }
 }
@@ -320,7 +451,8 @@ pub fn redact(msg: &str, secrets: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::MemStore;
+    use crate::facts::NewsReason;
+    use crate::store::{MemStore, PostRow, RunRow, TranslationRow};
     use std::cell::RefCell;
 
     const KEY: &str = "sk-ant-api03-SECRETVALUE";
@@ -350,6 +482,15 @@ mod tests {
         static FIGURES_ON: RefCell<bool> = const { RefCell::new(false) };
         static FIGURES_SEND: RefCell<Result<(), String>> = const { RefCell::new(Ok(())) };
         static QUEUED_FIGURES: RefCell<usize> = const { RefCell::new(0) };
+        /// Whether the watchlist is on, `TRACK_COMPARE_MODE`, what the next
+        /// `track_text` and `track_compare` return (`None`: it must not
+        /// run), what sending their messages returns, and the messages sent.
+        static TRACK_ON: RefCell<bool> = const { RefCell::new(true) };
+        static COMPARE_MODE: RefCell<Option<String>> = const { RefCell::new(None) };
+        static TEXT: RefCell<Option<Result<TextOutcome, InsightError>>> = const { RefCell::new(None) };
+        static COMPARE: RefCell<Option<Result<Tick, InsightError>>> = const { RefCell::new(None) };
+        static COMPARE_SEND: RefCell<Result<(), String>> = const { RefCell::new(Ok(())) };
+        static COMPARE_SENT: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
     }
     #[async_trait(?Send)]
     impl JobRunner for FakeRunner {
@@ -410,6 +551,44 @@ mod tests {
             QUEUED_FIGURES.with(|q| *q.borrow_mut() += 1);
             Ok(())
         }
+        fn track_on(&self) -> bool {
+            TRACK_ON.with(|t| *t.borrow())
+        }
+        fn track_compare_mode(&self) -> Option<String> {
+            COMPARE_MODE.with(|m| m.borrow().clone())
+        }
+        async fn track_text(&self) -> Result<TextOutcome, InsightError> {
+            TEXT.with(|t| t.borrow().clone())
+                .expect("the text step must not run")
+        }
+        async fn track_compare(&self) -> Result<Tick, InsightError> {
+            COMPARE
+                .with(|t| t.borrow().clone())
+                .expect("the comparison step must not run")
+        }
+        async fn queue_track_text(&self) -> Result<(), String> {
+            send_compare("track:text")
+        }
+        async fn queue_track_compare(&self) -> Result<(), String> {
+            send_compare("track:compare")
+        }
+    }
+    fn send_compare(job: &'static str) -> Result<(), String> {
+        COMPARE_SEND.with(|s| s.borrow().clone())?;
+        COMPARE_SENT.with(|s| s.borrow_mut().push(job));
+        Ok(())
+    }
+    /// The watchlist on, this mode, neither step expected, nothing sent.
+    fn set_compare(mode: Option<&str>) {
+        TRACK_ON.with(|t| *t.borrow_mut() = true);
+        COMPARE_MODE.with(|m| *m.borrow_mut() = mode.map(String::from));
+        TEXT.with(|t| *t.borrow_mut() = None);
+        COMPARE.with(|t| *t.borrow_mut() = None);
+        COMPARE_SEND.with(|s| *s.borrow_mut() = Ok(()));
+        COMPARE_SENT.with(|s| s.borrow_mut().clear());
+    }
+    fn compare_sent() -> Vec<&'static str> {
+        COMPARE_SENT.with(|s| s.borrow().clone())
     }
     fn set_figures(on: bool) {
         FIGURES_ON.with(|f| *f.borrow_mut() = on);
@@ -648,6 +827,285 @@ mod tests {
             Ok("job track:figures: polled".to_string())
         );
         set_figures(false);
+    }
+
+    /// `TRACK_COMPARE_MODE` unset (as shipped) or `off`, or the watchlist
+    /// off whatever the mode: neither message reaches its step, a check
+    /// queues none, and nothing is read, marked or alerted.
+    #[tokio::test]
+    async fn with_the_comparison_off_nothing_of_it_runs() {
+        let now = utc("2026-12-11T15:00:00Z");
+        for (track, mode) in [
+            (true, None),
+            (true, Some("off")),
+            (false, Some("shadow")),
+            (false, Some("on")),
+        ] {
+            set_compare(mode);
+            TRACK_ON.with(|t| *t.borrow_mut() = track);
+            let base = std::rc::Rc::new(MemStore::default());
+            let e = es(&base);
+            let r = ok_runner();
+            for job in ["track:text", "track:compare"] {
+                // The steps would panic if they ran.
+                assert_eq!(run_job(now, job, &*base, &r).await, Ok(compare_is_off(job)));
+            }
+            for new_report in [true, false] {
+                assert_eq!(
+                    track_compare_after_check(now, &r, &*base, &e, new_report).await,
+                    None
+                );
+            }
+            assert!(compare_sent().is_empty());
+            assert_eq!(e.calls.get(), 0);
+            assert!(e.kv.borrow().is_empty() && base.kv.borrow().is_empty());
+            assert!(base.alerts.borrow().is_empty());
+        }
+        set_compare(None);
+    }
+
+    #[tokio::test]
+    async fn a_bad_comparison_mode_is_alerted_once_a_day_and_queues_nothing() {
+        let now = utc("2026-12-11T15:00:00Z");
+        set_compare(Some("on"));
+        let base = std::rc::Rc::new(MemStore::default());
+        let e = es(&base);
+        let r = ok_runner();
+        let note = track_compare_after_check(now, &r, &*base, &e, true)
+            .await
+            .unwrap();
+        assert_eq!(
+            note,
+            "job track-compare: config error (alerted): unknown TRACK_COMPARE_MODE: on (use off or shadow)"
+        );
+        for job in ["track:text", "track:compare"] {
+            let line = run_job(now, job, &*base, &r).await.unwrap_err();
+            assert!(line.contains("already alerted today"), "{line}");
+        }
+        let keys: Vec<String> = base.alerts.borrow().iter().map(|a| a.0.clone()).collect();
+        assert_eq!(keys, ["config:track-compare:2026-12-11"]);
+        assert!(compare_sent().is_empty());
+        assert_eq!(e.calls.get(), 0);
+        set_compare(None);
+    }
+
+    #[tokio::test]
+    async fn in_shadow_a_check_queues_a_text_after_a_new_report_or_hourly() {
+        set_compare(Some("shadow"));
+        let base = std::rc::Rc::new(MemStore::default());
+        let e = es(&base);
+        let r = ok_runner();
+        let after = |at: &'static str, new_report: bool| {
+            let (r, e, base) = (&r, &e, &base);
+            async move {
+                // Both stores are one kv table in the Worker.
+                let mark = base.kv.borrow().get(compare::KV_QUEUED).cloned();
+                if let Some(m) = mark {
+                    e.kv.borrow_mut().insert(compare::KV_QUEUED.into(), m);
+                }
+                track_compare_after_check(utc(at), r, &**base, e, new_report)
+                    .await
+                    .unwrap()
+            }
+        };
+        let mark = || base.kv.borrow()[compare::KV_QUEUED].clone();
+        const QUEUED: &str = "track:text queued";
+        const NOT: &str = "track:text queued within the hour; not queued";
+        assert_eq!(after("2026-12-11T15:00:00Z", false).await, QUEUED);
+        assert_eq!(mark(), "2026-12-11T15:00:00Z");
+        assert_eq!(after("2026-12-11T15:59:59Z", false).await, NOT);
+        // A new report queues one whatever the mark, and moves it.
+        assert_eq!(after("2026-12-11T15:30:00Z", true).await, QUEUED);
+        assert_eq!(after("2026-12-11T16:29:00Z", false).await, NOT);
+        assert_eq!(after("2026-12-11T16:30:00Z", false).await, QUEUED);
+        assert_eq!(compare_sent(), ["track:text"; 3]);
+        // A send that fails leaves the mark, so the next check tries again.
+        COMPARE_SEND.with(|s| *s.borrow_mut() = Err("queue down".into()));
+        assert_eq!(
+            after("2026-12-11T18:00:00Z", false).await,
+            "track:text queue failed: queue down"
+        );
+        assert_eq!(mark(), "2026-12-11T16:30:00Z");
+        // A store error is a note, never the check's failure.
+        *e.fail_kv.borrow_mut() = Some(compare::KV_QUEUED.into());
+        let note = after("2026-12-11T18:05:00Z", false).await;
+        assert!(note.starts_with("track:text: d1: kv"), "{note}");
+        set_compare(None);
+    }
+
+    /// The chain: a text message queues the next document's, or the
+    /// comparison's, or nothing; a comparison message the next one or none.
+    #[tokio::test]
+    async fn the_comparison_chain_queues_what_comes_next() {
+        let now = utc("2026-12-11T15:00:00Z");
+        let s = MemStore::default();
+        let r = ok_runner();
+        for (next, note, sent) in [
+            (Next::Text, "; track:text queued", vec!["track:text"]),
+            (
+                Next::Compare,
+                "; track:compare queued",
+                vec!["track:compare"],
+            ),
+            (Next::Nothing, "", vec![]),
+        ] {
+            set_compare(Some("shadow"));
+            s.kv.borrow_mut().clear();
+            let line = "a: read".to_string();
+            TEXT.with(|t| *t.borrow_mut() = Some(Ok(TextOutcome { line, next })));
+            assert_eq!(
+                run_job(now, "track:text", &s, &r).await,
+                Ok(format!("job track:text: a: read{note}"))
+            );
+            assert_eq!(compare_sent(), sent);
+            // Only a text message is marked.
+            assert_eq!(
+                s.kv.borrow().contains_key(compare::KV_QUEUED),
+                next == Next::Text
+            );
+        }
+        for (follow_up, note, sent) in [
+            (true, "; track:compare queued", vec!["track:compare"]),
+            (false, "", vec![]),
+        ] {
+            set_compare(Some("shadow"));
+            let line = "b: brief stored".to_string();
+            COMPARE.with(|t| *t.borrow_mut() = Some(Ok(Tick { line, follow_up })));
+            assert_eq!(
+                run_job(now, "track:compare", &s, &r).await,
+                Ok(format!("job track:compare: b: brief stored{note}"))
+            );
+            assert_eq!(compare_sent(), sent);
+        }
+        assert!(s.alerts.borrow().is_empty());
+        set_compare(None);
+    }
+
+    /// A send that fails is in the line; a config error is alerted under the
+    /// comparison's key; a store error is logged and not alerted.
+    #[tokio::test]
+    async fn the_comparison_jobs_report_their_failures() {
+        let now = utc("2026-12-11T15:00:00Z");
+        let s = MemStore::default();
+        let r = ok_runner();
+        set_compare(Some("shadow"));
+        COMPARE_SEND.with(|x| *x.borrow_mut() = Err("queue down".into()));
+        for (next, job) in [(Next::Text, "track:text"), (Next::Compare, "track:compare")] {
+            let line = "a".to_string();
+            TEXT.with(|t| *t.borrow_mut() = Some(Ok(TextOutcome { line, next })));
+            assert_eq!(
+                run_job(now, "track:text", &s, &r).await,
+                Ok(format!("job track:text: a; {job} queue failed: queue down"))
+            );
+        }
+        assert!(s.kv.borrow().is_empty());
+        for job in ["track:text", "track:compare"] {
+            let set = |e: InsightError| {
+                TEXT.with(|t| *t.borrow_mut() = Some(Err(e.clone())));
+                COMPARE.with(|t| *t.borrow_mut() = Some(Err(e)));
+            };
+            set(InsightError::Failed("d1 down".into()));
+            assert_eq!(
+                run_job(now, job, &s, &r).await,
+                Err(format!("job {job}: d1 down"))
+            );
+            set(InsightError::Config("bad setting".into()));
+            let line = run_job(now, job, &s, &r).await.unwrap_err();
+            assert!(
+                line.starts_with("job track-compare: config error"),
+                "{line}"
+            );
+        }
+        let keys: Vec<String> = s.alerts.borrow().iter().map(|a| a.0.clone()).collect();
+        assert_eq!(keys, ["config:track-compare:2026-12-11"]);
+        set_compare(None);
+    }
+
+    /// A store whose kv cannot be written; nothing else of it is used.
+    struct NoMark;
+    #[async_trait(?Send)]
+    impl Store for NoMark {
+        async fn kv_set(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
+            Err("d1: kv".into())
+        }
+        async fn get_run(&self, _: &str) -> Result<Option<RunRow>, String> {
+            unreachable!()
+        }
+        async fn upsert_run(&self, _: &RunRow) -> Result<(), String> {
+            unreachable!()
+        }
+        async fn get_post_by_run(&self, _: &str) -> Result<Option<PostRow>, String> {
+            unreachable!()
+        }
+        async fn posts_on(&self, _: &str, _: &str) -> Result<Vec<PostRow>, String> {
+            unreachable!()
+        }
+        async fn upsert_post(&self, _: &PostRow) -> Result<i64, String> {
+            unreachable!()
+        }
+        async fn revise_post(
+            &self,
+            _: &PostRow,
+            _: &[TranslationRow],
+            _: &[NewsReason],
+        ) -> Result<(), String> {
+            unreachable!()
+        }
+        async fn get_translation(&self, _: i64, _: &str) -> Result<Option<TranslationRow>, String> {
+            unreachable!()
+        }
+        async fn upsert_translation(&self, _: &TranslationRow) -> Result<(), String> {
+            unreachable!()
+        }
+        async fn upsert_translation_at_revision(
+            &self,
+            _: &TranslationRow,
+            _: Option<&str>,
+        ) -> Result<bool, String> {
+            unreachable!()
+        }
+        async fn add_sources(&self, _: i64, _: &[NewsReason]) -> Result<(), String> {
+            unreachable!()
+        }
+        async fn add_alert(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
+            unreachable!()
+        }
+        async fn has_alert(&self, _: &str) -> Result<bool, String> {
+            unreachable!()
+        }
+        async fn put_facts(&self, _: &str, _: &str) -> Result<(), String> {
+            unreachable!()
+        }
+        async fn get_facts(&self, _: &str) -> Result<Option<String>, String> {
+            unreachable!()
+        }
+        async fn put_bytes(&self, _: &str, _: &[u8], _: &str) -> Result<(), String> {
+            unreachable!()
+        }
+    }
+
+    /// A mark that cannot be written is in the line; the message was sent.
+    #[tokio::test]
+    async fn a_failed_mark_does_not_lose_the_text_message() {
+        let now = utc("2026-12-11T15:00:00Z");
+        set_compare(Some("shadow"));
+        let e = es(&std::rc::Rc::new(MemStore::default()));
+        let r = ok_runner();
+        const NOTE: &str = "track:text queued; mark failed: d1: kv";
+        assert_eq!(
+            track_compare_after_check(now, &r, &NoMark, &e, true)
+                .await
+                .as_deref(),
+            Some(NOTE)
+        );
+        let (line, next) = ("a".to_string(), Next::Text);
+        TEXT.with(|t| *t.borrow_mut() = Some(Ok(TextOutcome { line, next })));
+        assert_eq!(
+            run_job(now, "track:text", &NoMark, &r).await,
+            Ok(format!("job track:text: a; {NOTE}"))
+        );
+        assert_eq!(compare_sent(), ["track:text"; 2]);
+        set_compare(None);
     }
 
     fn set_mode(m: Option<&str>) {
