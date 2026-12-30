@@ -2,8 +2,9 @@
 //! sees it. Each failure is one refusal line, prefixed with the field it is
 //! about ("unit", "quote", "was", "en", "zh").
 
-use super::brief::{Brief, ReportFacts, Run, Unit};
+use super::brief::{Brief, ReportFacts, Run, Section, Unit};
 use super::diff::{is_redated, keyed, Calendar, Item, Keyed};
+use super::read::SectionText;
 use super::write::{Point, MAX_UNIT_POINTS};
 use crate::anchor::{has_word, normalize, verify_quote};
 use crate::track::fiscal::Report;
@@ -148,16 +149,48 @@ fn report_of<'a>(brief: &'a Brief, run: &Run) -> &'a ReportFacts {
         .unwrap_or(&brief.previous)
 }
 
+/// The 10-Ks of the baseline, which a 10-Q's quarter is counted from.
+fn annuals(brief: &Brief) -> Vec<&ReportFacts> {
+    std::iter::once(&brief.previous)
+        .chain(&brief.others)
+        .filter(|r| r.report == Report::Annual)
+        .collect()
+}
+
+/// For each of `wases`, the words of a was-point: why it is refused when it
+/// stands in a paragraph of `text`, the new report's stored sections. The
+/// brief has neither its unchanged sentences nor the units the ceiling left
+/// out, so `check` cannot see those.
+pub fn still_said(wases: &[&str], brief: &Brief, text: &[SectionText]) -> Vec<Option<String>> {
+    let annuals = annuals(brief);
+    let now = Calendar::of(&brief.new, &annuals);
+    let then = Calendar::of(&brief.previous, &annuals);
+    let wases: Vec<Keyed> = wases.iter().map(|w| keyed(w)).collect();
+    let mut out = vec![None; wases.len()];
+    for section in Section::ALL {
+        let of = text.iter().filter(|t| t.section == section);
+        for paragraph in of.flat_map(|t| t.body.lines()) {
+            let paragraph = keyed(paragraph);
+            for (was, why) in wases.iter().zip(&mut out).filter(|(_, why)| why.is_none()) {
+                if stands(was, &paragraph, |w, t| is_redated(t, &now, w, &then)) {
+                    *why = Some(format!(
+                        "was: still stands in the new report, in its section \"{}\"; copy words it no longer has",
+                        section.key()
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Why `passage`, words of the report `of`, does not differ: a passage of
 /// any unit from the other side has them too, but for case, marks and the
 /// calendar. A `quote` is looked for in every `earlier` and `gone`, a `was`
 /// in every `now`. Of every unit, because a matter rewritten from scratch is
 /// two: a `removed` one and a `new` one.
 fn unchanged(brief: &Brief, passage: &str, field: &str, of: &ReportFacts) -> Option<String> {
-    let annuals: Vec<&ReportFacts> = std::iter::once(&brief.previous)
-        .chain(&brief.others)
-        .filter(|r| r.report == Report::Annual)
-        .collect();
+    let annuals = annuals(brief);
     let is_quote = field == "quote";
     let words = keyed(passage);
     let ours = Calendar::of(of, &annuals);
@@ -776,6 +809,57 @@ mod tests {
             assert_eq!(same(new, &around(old), false), want, "{new}");
             assert_eq!(same(old, &around(new), true), want, "was: {old}");
         }
+    }
+
+    /// Looked for in every section, a paragraph at a time, with the calendar
+    /// and whole figures as in the brief.
+    #[test]
+    fn a_was_is_looked_for_in_the_whole_new_report() {
+        let mut b = b();
+        let facts = |report, period: &str| ReportFacts {
+            report,
+            period: period.parse().unwrap(),
+            ..b.new.clone()
+        };
+        let (new, previous, annual) = (
+            facts(Report::Quarterly, "2026-09-30"),
+            facts(Report::Quarterly, "2026-06-30"),
+            facts(Report::Annual, "2025-12-31"),
+        );
+        (b.new, b.previous, b.others) = (new, previous, vec![annual]);
+        let of = |section, body: &str| SectionText {
+            accession: "new".into(),
+            section,
+            ticker: "HALV".into(),
+            body: body.into(),
+        };
+        let text = [
+            of(
+                Section::Notes,
+                "We sold a mill.\nAs of September 30, 2026, we lease nine plants.",
+            ),
+            of(
+                Section::Risks,
+                "We rely on one supplier.\nOur costs rose by 5.2% in the period.",
+            ),
+        ];
+        let got = still_said(
+            &[
+                "As of June 30, 2026, we lease nine plants",
+                "we rely on ONE supplier",
+                "Our costs rose by 5",
+                "we rely on one supplier. Our costs rose",
+                "As of June 30, 2026, we lease ten plants",
+            ],
+            &b,
+            &text,
+        );
+        let why = |s: &str| {
+            Some(format!(
+                "was: still stands in the new report, in its section \"{s}\"; copy words it no longer has"
+            ))
+        };
+        assert_eq!(got, [why("notes"), why("risks"), None, None, None]);
     }
 
     /// The same through `check`: each passage is read by the calendar of the

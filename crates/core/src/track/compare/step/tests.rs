@@ -179,6 +179,16 @@ fn text_after_json() -> Answer {
     ))
 }
 
+/// A stored section of the report `Q3`.
+fn new_text(section: Section, body: &str) -> SectionText {
+    SectionText {
+        accession: Q3.into(),
+        section,
+        ticker: "TSLA".into(),
+        body: body.into(),
+    }
+}
+
 async fn run_with(
     s: &MemCompareStore,
     alerts: &MemStore,
@@ -192,6 +202,7 @@ async fn run_with(
         judge: j,
     };
     let texts = MemTextStore::default();
+    *texts.texts.borrow_mut() = vec![new_text(Section::Risks, RISK)];
     compare_tick(at, Mode::Shadow, s, &texts, alerts, Ok(models), cfg)
         .await
         .unwrap()
@@ -1667,6 +1678,114 @@ async fn stored_report_texts_become_passed_points() {
     assert!(!j.user.borrow().contains("Lynn v. NVIDIA"));
     assert_eq!(rec.brief.baseline, [PREVIOUS, FIRST, ANNUAL]);
     assert!(d.alerts.alerts.borrow().is_empty());
+}
+
+/// Nvidia's 10-K for the year to 2025-01-26, in its discussion of results.
+const EXPORTS_WAS: &str = "In the event of such change, we may be unable to sell our inventory of such products and may be unable to develop replacement products not subject to the licensing requirements, effectively excluding us from all or part of the China market, as well as other impacted markets, including the Middle East and countries designated “Tier 2” by the AI Diffusion IFR.";
+/// The 10-K for the year to 2026-01-25, in its risk factors.
+const EXPORTS_NOW: &str = "Given the increasing strategic importance of AI and rising geopolitical tensions, the USG has changed and may again change the export control rules at any time and further subject a wider range of our products to export restrictions and licensing requirements, negatively impacting our business and financial results. In the event of such change, we may be unable to sell our inventory of such products and may be unable to develop replacement products not subject to the licensing requirements.";
+
+/// The check stage over `written`, with the new report's text as `texts` has
+/// it: its record and the D1 queries of the message. `n` points are judged.
+async fn checked(texts: &MemTextStore, written: &[Value], n: u64) -> (Record, usize) {
+    let s = MemCompareStore::default();
+    with_brief(&s, Q3, "2026-10-22").await;
+    let mut b = brief();
+    let mut u = unit(4, Kind::Removed, &[], &[], &[EXPORTS_WAS]);
+    u.section = Section::Mda;
+    b.units.push(u);
+    s.comparisons.borrow_mut()[0].brief = Some(serde_json::to_string(&b).unwrap());
+    let alerts = MemStore::default();
+    let w = Llm::writer(vec![points(written)]);
+    let judged: Vec<u64> = (1..=n).collect();
+    let j = Llm::judge(if n == 0 {
+        vec![]
+    } else {
+        vec![verdicts(&judged)]
+    });
+    for _ in 0..2 {
+        s.calls.set(0);
+        texts.calls.set(0);
+        let models = Models {
+            writer: &w,
+            judge: &j,
+        };
+        compare_tick(now(), Mode::Shadow, &s, texts, &alerts, Ok(models), &cfg())
+            .await
+            .unwrap();
+    }
+    assert_eq!(j.calls.get(), usize::from(n > 0));
+    (record(&s, Q3), s.calls.get() + texts.calls.get())
+}
+
+/// A was-point on `EXPORTS_WAS` that copies it up to and with `end`.
+fn exports_point(end: &str) -> Value {
+    let (words, _) = EXPORTS_WAS.split_once(end).unwrap();
+    json!({"unit": 4, "was": format!("{words}{end}"),
+        "en": "In the previous report, Tesla said it may be unable to sell its inventory of such products.",
+        "zh": "特斯拉在上一份报告中称，公司可能无法出售此类产品的库存。"})
+}
+
+/// Words the discussion dropped and the risk factors still have, which no
+/// passage of the brief shows, make no was-point; with the words that did go
+/// they make one. Only a was-point costs the query.
+#[tokio::test]
+async fn a_was_point_whose_words_the_new_report_still_has_is_refused() {
+    let texts = MemTextStore::default();
+    *texts.texts.borrow_mut() = vec![
+        new_text(Section::Mda, "Our revenue rose."),
+        new_text(Section::Risks, &format!("{RISK}\n{EXPORTS_NOW}")),
+        // Another report's is not looked at.
+        SectionText {
+            accession: Q2.into(),
+            ..new_text(Section::Mda, EXPORTS_WAS)
+        },
+    ];
+    let kept = exports_point("licensing requirements");
+    let why = "was: still stands in the new report, in its section \"risks\"; copy words it no longer has";
+    let (rec, calls) = checked(&texts, &[now_point(), kept.clone()], 1).await;
+    assert_eq!(rec.points[0].refusals, [] as [&str; 0]);
+    assert_eq!(rec.points[1].refusals, [why]);
+    assert_eq!((rec.state, calls), (State::Passed, 8));
+
+    let (rec, calls) = checked(&texts, &[kept], 0).await;
+    assert_eq!(rec.points[0].refusals, [why]);
+    assert_eq!((rec.state, calls), (State::Refused, 5));
+
+    let dropped = exports_point("all or part of the China market");
+    let (rec, calls) = checked(&texts, &[dropped], 1).await;
+    assert_eq!(rec.points[0].refusals, [] as [&str; 0]);
+    assert_eq!((rec.state, calls), (State::Passed, 8));
+
+    // A `was` beside a quote is not a was-point; nor is one refused before.
+    let mut bad = exports_point("licensing requirements");
+    bad["unit"] = json!(1);
+    let (rec, calls) = checked(&texts, &[reworded_point(), bad], 1).await;
+    assert_eq!(rec.points[0].refusals, [] as [&str; 0]);
+    assert_eq!((rec.state, calls), (State::Passed, 7));
+}
+
+/// Without the new report's text no was-point passes, and its record says
+/// why; the other points go on to the judge.
+#[tokio::test]
+async fn a_was_point_is_refused_when_the_new_reports_text_cannot_be_read() {
+    let fails = MemTextStore {
+        fail: Some("D1_ERROR: network".into()),
+        ..Default::default()
+    };
+    let blank = MemTextStore::default();
+    *blank.texts.borrow_mut() = vec![new_text(Section::Risks, "")];
+    for (texts, why) in [
+        (fails, "D1_ERROR: network"),
+        (MemTextStore::default(), "no text is stored for it"),
+        (blank, "no text is stored for it"),
+    ] {
+        let (rec, calls) = checked(&texts, &[was_point(), now_point()], 1).await;
+        let why = format!("was: not looked for in the new report's text: {why}");
+        assert_eq!(rec.points[0].refusals, [why]);
+        assert_eq!(rec.points[1].refusals, [] as [&str; 0]);
+        assert_eq!((rec.state, calls), (State::Passed, 8));
+    }
 }
 
 /// Runs in a child process (`each_stage_compiles_only_what_it_warmed`),

@@ -11,7 +11,7 @@ use prebell_core::edgar::Concept;
 use prebell_core::track::compare::brief::{
     Brief, Kind, ReportFacts, ReportText, Run, Section, Unit,
 };
-use prebell_core::track::compare::{check, diff, text, write};
+use prebell_core::track::compare::{check, diff, read::SectionText, text, write};
 use prebell_core::track::figures::{table, Filed, Metric, Tagged};
 use prebell_core::track::fiscal::Report;
 use prebell_core::track::summary::{company_name, warm_check};
@@ -223,17 +223,41 @@ fn check_input() -> &'static (String, Value) {
     })
 }
 
+/// Nvidia's third quarter as stored, its sections again and again to 500 KB.
+fn new_text() -> &'static [SectionText] {
+    static TEXT: OnceLock<Vec<SectionText>> = OnceLock::new();
+    TEXT.get_or_init(|| {
+        let r = report_text(&REPORTS[0]);
+        let mut size = 0;
+        let sections = r.sections.iter().cycle().map(|(section, p)| SectionText {
+            accession: r.facts.accession.clone(),
+            section: *section,
+            ticker: "NVDA".into(),
+            body: p.join("\n"),
+        });
+        sections
+            .take_while(|t| {
+                size += t.body.len();
+                size - t.body.len() < 500_000
+            })
+            .collect()
+    })
+}
+
 /// Makes the check stage's input, so the next export's first call times the
 /// stage alone; returns the brief's characters.
 #[no_mangle]
 pub extern "C" fn track_compare_input() -> u32 {
     let b: Brief = serde_json::from_str(&check_input().0).expect("brief");
+    new_text();
     b.chars
 }
 
 /// The code half of a `track:compare` check stage: reads the stored brief,
 /// compiles the patterns, reads the reply and checks its 8 points; returns
-/// the points found in their passages (all 8, so every check ran).
+/// the points found in their passages (all 8, so every check ran). Then it
+/// looks for the words of one was-point, which stand nowhere, in the new
+/// report's text, repeated to 500 KB.
 #[no_mangle]
 pub extern "C" fn track_compare_check() -> u32 {
     let (brief, reply) = check_input();
@@ -250,5 +274,8 @@ pub extern "C" fn track_compare_check() -> u32 {
             kept.push(p);
         }
     }
+    let was = kept[0].was.as_deref().expect("was");
+    let refused = check::still_said(&[was], &b, new_text());
+    assert!(refused == [None]);
     kept.len() as u32
 }
