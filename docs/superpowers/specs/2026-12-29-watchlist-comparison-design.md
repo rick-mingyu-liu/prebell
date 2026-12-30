@@ -267,9 +267,16 @@ have it.
    over as gone. The second review found 108 of about 422 gone sentences of the three real
    annual briefs to be such (Nvidia's list of regulators "... South Korea and China", which the
    new report has with Japan added). What this hides is words dropped inside such a sentence;
-   the comparison of that year's 10-Q was where that change showed. Not in a 10-Q: there the
+   the comparison of that year's 10-Q is where that change shows. Not in a 10-Q: there the
    other baseline reports are older than the previous one, so a sentence that went back to
    older wording really lost something.
+
+   **The first year is the exception, and it must be said wherever the first results are
+   read:** the step did not exist when the 10-Qs of 2026 were filed, and switch-on compares
+   only reports of the last 45 days. So the first annual reports (January and February 2027)
+   will show what changed since the third quarter, and what only an annual report carries,
+   and nothing of what the year's 10-Qs changed; that part was never shown. The trial's
+   selection includes the 2026 10-Qs for this reason.
 5. **Reworded.** Candidates of the new report are taken in order, section by section, and each
    is given an earlier wording where there is one, looked for in the same section: first among
    the previous report's sentences that are not `same` or `figures` to anything and not yet
