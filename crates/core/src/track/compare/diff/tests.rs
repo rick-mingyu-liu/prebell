@@ -1231,6 +1231,58 @@ fn an_earlier_form_is_the_one_a_report_earlier() {
     assert_eq!(texts(&b.units[0].earlier), [y25]);
 }
 
+/// Nvidia added Japan in its 10-Q of April 2025: its next 10-K has that
+/// 10-Q's sentence, and the one before is not gone. The other one is.
+#[test]
+fn a_sentence_that_a_10_q_of_the_year_reworded_is_not_gone_from_the_10_k() {
+    let list = |end: &str| {
+        format!(
+            "Our position in markets relating to AI has led to increased interest in our \
+             business from regulators worldwide, including the European Union, the United \
+             States, the United Kingdom, {end}."
+        )
+    };
+    let (was, now) = (
+        list("South Korea and China"),
+        list("South Korea, Japan, and China"),
+    );
+    let cloud = "NVIDIA DGX Cloud services may not be successful and will take time, \
+                 resources, and investment.";
+    let of = |r, period, text: String| report(r, period, &[(Section::Risks, vec![&*text])]);
+    let b = brief(
+        &of(Report::Annual, "2026-01-25", now.clone()),
+        &of(Report::Annual, "2025-01-26", format!("{was} {cloud}")),
+        &[of(Report::Quarterly, "2025-04-27", now.clone())],
+    );
+    assert_eq!(b.units.len(), 1);
+    assert_eq!(texts(&b.units[0].gone), [cloud]);
+    assert!(b.units[0].now.is_empty());
+}
+
+/// In a 10-Q the older reports come before the previous one: Meta's went
+/// back to the 10-K's sentence, without the Tennessee trial's date.
+#[test]
+fn a_10_q_that_goes_back_to_older_words_lost_the_newer_ones() {
+    let short = "Trials in other state attorneys general cases are currently scheduled or \
+                 expected to be scheduled in the second half of 2026 or in 2027";
+    let now = format!("{short}.");
+    let was = format!(
+        "{short}, including the Tennessee Attorney General's case which is scheduled to begin \
+         on July 20, 2026."
+    );
+    let b = pair(
+        (Report::Quarterly, "2026-06-30", &now),
+        (Report::Quarterly, "2026-03-31", &was),
+        &[report(
+            Report::Annual,
+            "2025-12-31",
+            &[(Section::Mda, vec![&*now])],
+        )],
+    );
+    assert_eq!(b.units.len(), 1);
+    assert_eq!(texts(&b.units[0].gone), [was]);
+}
+
 /// A made-up report of 16 times the size takes about 16 times as long; work
 /// that grows with the square takes 256.
 fn assert_grows_with_size(paragraphs: impl Fn(usize, usize) -> Vec<String>, size: usize) {

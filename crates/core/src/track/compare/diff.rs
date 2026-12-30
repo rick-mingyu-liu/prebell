@@ -1094,6 +1094,35 @@ fn labels(new: &Prose, baseline: &[Prose], earlier: &Earlier, is_gone: &[Vec<boo
     labels
 }
 
+/// Rule 4 in a 10-K: which of `left`, sentences of the previous 10-K, a 10-Q
+/// between the two already gave the wording the new report has. The new
+/// sentence is then `same` and never looks for its earlier wording.
+fn reworded_between(new: &Prose, previous: &Prose, labels: &[Label], left: &[usize]) -> Vec<usize> {
+    let of_previous: HashSet<&str> = previous
+        .sentences
+        .iter()
+        .flat_map(|s| [s.keyed.key.as_str(), s.keyed.masked.as_str()])
+        .collect();
+    let is_from_between = |i: &usize| {
+        let s = &new.sentences[*i].keyed;
+        labels[*i] == Label::Same
+            && !of_previous.contains(s.key.as_str())
+            && !of_previous.contains(s.masked.as_str())
+    };
+    let pool: Vec<usize> = (0..labels.len()).filter(is_from_between).collect();
+    let mut found = vec![Label::Added; previous.sentences.len()];
+    for section in Section::ALL {
+        let of = |prose: &Prose, all: &[usize]| -> Vec<usize> {
+            let is_here = |i: &usize| prose.section_of(*i) == section;
+            all.iter().copied().filter(is_here).collect()
+        };
+        let (left, pool) = (of(previous, left), of(new, &pool));
+        reword(previous, &left, (0, new), &pool, true, &mut found);
+    }
+    let is_found = |i: &usize| found[*i] != Label::Added;
+    left.iter().copied().filter(is_found).collect()
+}
+
 /// Rule 6: each new paragraph's counterpart, a paragraph of the previous
 /// report.
 fn counterparts(
@@ -1197,6 +1226,12 @@ fn units(
         new.write_keys(None, &mut now);
         elsewhere.write_keys(None, &mut now);
         for i in still_standing(&now, left, previous) {
+            removed[i] = false;
+        }
+    }
+    if report == Report::Annual {
+        let left: Vec<usize> = (0..removed.len()).filter(|i| removed[*i]).collect();
+        for i in reworded_between(new, previous, &labels, &left) {
             removed[i] = false;
         }
     }
