@@ -238,7 +238,11 @@ have it.
      beside a three-month one is worse than none. A sentence whose only difference from a
      candidate form is the quarter or the length itself keeps that form: there the difference is
      the change being shown (a lease expected to begin "in the third quarter", then "in the
-     fourth quarter");
+     fourth quarter"). Where a date differs that the calendar does not explain, an earlier form
+     is shown only when the first sentences of the two paragraphs are themselves a pair (`same`,
+     `figures` or `reworded`): a short dated sentence otherwise picks up another matter's ("On
+     September 22, 2026, Tesla moved to dismiss the amended complaint." beside a 2023 motion in
+     another case; one officer's trading plan beside another's);
    - else a candidate, settled by rule 5.
 
    Run over seven real pairs by the design review, the first revision (every masked match
@@ -254,21 +258,37 @@ have it.
    sections: a sentence that moved to another item was not removed). Never in `risks` when the
    new report is a 10-Q (an update list drops what did not change), and never in a comparison
    that is not like for like.
+
+   **In a 10-K**, a removal candidate left over after rule 5 is also tried, by rule 5's own
+   test, against the new report's `same` sentences of its section that the previous report does
+   not have (by key or masked key): a match is no removal and gives no unit. Those are
+   sentences the year's 10-Qs already reworded: the new 10-K's sentence is `same` (a 10-Q had
+   it), so it never looks for an earlier wording, and the old 10-K's sentence would be left
+   over as gone. The second review found 108 of about 422 gone sentences of the three real
+   annual briefs to be such (Nvidia's list of regulators "... South Korea and China", which the
+   new report has with Japan added). What this hides is words dropped inside such a sentence;
+   the comparison of that year's 10-Q was where that change showed. Not in a 10-Q: there the
+   other baseline reports are older than the previous one, so a sentence that went back to
+   older wording really lost something.
 5. **Reworded.** Candidates of the new report are taken in order, section by section, and each
    is given an earlier wording where there is one, looked for in the same section: first among
    the previous report's sentences that are not `same` or `figures` to anything and not yet
    used (all of them, also where rule 4 makes no removal candidates); then, when none is found
    there, among the sentences of the other baseline reports, newest report first, that do not
    stand in the new report by key or masked key (a sentence still there was not replaced). An
-   earlier wording is:
-   - a sentence whose key contains the candidate's key, or is contained in it, on word
-     boundaries, the shorter of them at least `CONTAIN_MIN_WORDS` (6) words: a sentence that
-     was only extended or cut short ("... filed their notice of appeal." becoming "... filed
-     their notice of appeal and oral argument was held on January 6, 2026.");
-   - else the sentence with the highest word overlap with it, when that overlap is at least
-     `REWORDED_OVERLAP` (0.6); on a tie the earlier sentence. Word overlap is the number of
-     distinct words (runs of letters or digits, lower case) the two share over the number
-     either has.
+   earlier wording is the sentence with the highest word overlap with the candidate among those
+   that qualify, on a tie the earlier one. A sentence qualifies when:
+   - its key contains the candidate's key, or is contained in it, on word boundaries, the
+     shorter of them at least `CONTAIN_MIN_WORDS` (6) words, whatever the overlap: a sentence
+     that was only extended or cut short ("... filed their notice of appeal." becoming "...
+     filed their notice of appeal and oral argument was held on January 6, 2026.");
+   - or its word overlap with the candidate is at least `REWORDED_OVERLAP` (0.6). Word overlap
+     is the number of distinct words (runs of letters or digits, lower case) the two share over
+     the number either has.
+
+   (A contained sentence does not go before a closer one: the build that took it first showed a
+   sentence of Tesla's about a new accounting standard beside another standard's one line, at
+   an overlap of 0.33, while its own earlier form, at 0.96, was there.)
 
    With an earlier wording the sentence is `reworded`; one taken from the previous report is
    used up (it is not a removal). Then **the words still stand**: a candidate of at least
@@ -437,6 +457,9 @@ Known limits of the rule, accepted for the shadow stage:
   its sections (the last occurrence of a heading wins). None of the four companies files one.
 - A section missing from an older baseline report makes that report's sentences of it read as
   new; the brief names the report and the section in `baseline_missing`.
+- One document EDGAR always refuses is asked for again every hour (a refusal counts no try),
+  and comparisons older than its own wait behind it until its comparison is 45 days old. The
+  daily `sec-throttled` alert shows it.
 
 Shared types (`track::compare::brief`): `Section`, `Kind`, `ReportFacts { accession, report,
 period, filed }`, `ReportText { facts, sections }`, `Run { text, after, from }`, `Unit { id,
