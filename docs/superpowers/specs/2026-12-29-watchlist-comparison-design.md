@@ -668,9 +668,9 @@ summary's). One message does one stage of one comparison:
 
   | | Reads at most | Writes at most | Worst case | Expected |
   |---|---|---|---|---|
-  | writer call | 190,000 characters (the brief's 180,000 with its labels; the prompt and the reports' facts, at most 10,000, held by a test): 63,000 tokens, $0.13 | 16,000 tokens, $0.16 | $0.29 | $0.06 to $0.15 |
+  | writer call | 190,000 characters (the brief's 180,000 with its labels; the prompt and the reports' facts, at most 10,000, held by a test): 63,000 tokens, $0.13 | 16,000 tokens, $0.16 | $0.29 | $0.10 to $0.16 (measured sizes of the 21 real comparisons, a 4,000-token reply assumed) |
   | judge call | 114,000 characters (8 points of two 6,000-character runs, the prompt): 38,000 tokens, $0.08 | 16,000 tokens, $0.16 | $0.24 | $0.02 to $0.03 |
-  | a comparison | | | $1.54 (2 writer tries, 4 judge calls) | $0.08 to $0.18 (one of each) |
+  | a comparison | | | $1.54 (2 writer tries, 4 judge calls) | $0.12 to $0.19 (one of each) |
   | a month | | | $5.80 (the cap's 20 calls, all writer calls at the worst case) | under $1 (at most 4 reports) |
 
   The worst cases are bounds by construction (the ceiling, the run cap, `max_tokens`, the tries,
