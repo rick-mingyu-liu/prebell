@@ -31,7 +31,8 @@ name = "week-cpu"
 crate-type = ["cdylib"]
 
 # The watchlist check's Wasm CPU probe (crates/core/examples/track-cpu.rs):
-# parses Nvidia's submissions JSON and reads its late-filing notice and an 8-K.
+# parses Nvidia's submissions JSON, reads its late-filing notice and an 8-K,
+# builds a figures table and a report comparison's brief.
 # Not shipped.
 [[example]]
 name = "track-cpu"
