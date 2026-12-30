@@ -1170,6 +1170,30 @@ fn counterparts(
     out
 }
 
+/// How many sentences of the new paragraph `range` each paragraph of the
+/// baseline has, by key or masked key: by (report, paragraph).
+fn shares(
+    new: &Prose,
+    range: Range<usize>,
+    baseline: &[Prose],
+    earlier: &Earlier,
+) -> HashMap<(usize, usize), usize> {
+    let mut out: HashMap<(usize, usize), usize> = HashMap::new();
+    for i in range {
+        let copies = earlier.get(new.sentences[i].keyed.masked.as_str());
+        let mut last = None;
+        for &(r, s) in copies.into_iter().flatten() {
+            let at = (r, baseline[r].sentences[s].paragraph);
+            // In order, so a paragraph that has it twice counts once.
+            if last != Some(at) {
+                last = Some(at);
+                *out.entry(at).or_default() += 1;
+            }
+        }
+    }
+    out
+}
+
 /// Rules 3 to 7: every unit, in the order of the reports. `baseline` has the
 /// previous report first, then the others, newest first; `elsewhere` is the
 /// new report's sections that are not compared.
@@ -1298,14 +1322,18 @@ fn units(
                 },
             ));
         }
+        let shares = OnceCell::new();
         for i in range.clone().filter(|i| labels[*i] == Label::Figures) {
             if *section == Section::Notes && legal_now.contains(new.key(i)) {
                 continue;
             }
             // In the newest report that has it, of those that fit the period:
-            // this section first, then the one with the sentence's own dates
-            // a report earlier, and one that stands word for word in the new
-            // report last. Each is shown once; when none is left, none is.
+            // the one whose paragraph shares the most sentences with this one
+            // (Tesla gives the same sentence for its regulatory credits and
+            // for its energy contracts), then this section first, then the
+            // one with the sentence's own dates a report earlier, and one
+            // that stands word for word in the new report last. Each is shown
+            // once; when none is left, none is.
             let all = &earlier[new.sentences[i].keyed.masked.as_str()];
             let newest = all.first().map(|o| o.0);
             let items = &new.sentences[i].keyed.items;
@@ -1320,10 +1348,17 @@ fn units(
                 .filter(|o| Some(o.0) == newest && !shown.contains(o))
                 .filter(|o| with_items(is_earlier_form, o))
                 .collect();
+            let shares =
+                shares.get_or_init(|| self::shares(new, range.clone(), baseline, &earlier));
+            let shared = |&(r, o): &(usize, usize)| {
+                let at = (r, baseline[r].sentences[o].paragraph);
+                shares.get(&at).copied().unwrap_or(0)
+            };
             old.sort_by_key(|&(r, o)| {
                 let is_here = baseline[r].section_of(o) == *section;
                 let stands = now_keys.contains(baseline[r].key(o));
-                (!is_here, !with_items(has_its_dates, &(r, o)), stands, o)
+                let has_dates = with_items(has_its_dates, &(r, o));
+                (Reverse(shared(&(r, o))), !is_here, !has_dates, stands, o)
             });
             let mut m = Maker::new(new, p);
             let run = m.run(new, range.start, i..i + 1).0;

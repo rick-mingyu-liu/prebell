@@ -13,6 +13,10 @@
 //! compare-brief --text 10-K=$D/TSLA-10-K-2024-12-31.htm mda:22
 //! compare-brief --text 10-K=$D/META-10-K-2025-12-31.htm legal:8-12 notes:153-157
 //! compare-brief --text 10-K=$D/META-10-K-2024-12-31.htm legal:8-12 notes:157-161
+//! compare-brief --text 10-K=$D/TSLA-10-K-2025-12-31.htm notes:33 notes:44
+//! compare-brief --text 10-K=$D/TSLA-10-K-2024-12-31.htm notes:30 notes:40
+//! compare-brief --text 10-Q=$D/TSLA-10-Q-2025-06-30.htm notes:12 notes:14
+//! compare-brief --text 10-Q=$D/TSLA-10-Q-2025-03-31.htm notes:12 notes:14
 //! ```
 
 use super::*;
@@ -1229,6 +1233,35 @@ fn an_earlier_form_is_the_one_a_report_earlier() {
     assert_eq!(b.units.len(), 1);
     assert_eq!(texts(&b.units[0].now), [y26]);
     assert_eq!(texts(&b.units[0].earlier), [y25]);
+}
+
+/// Tesla gives the same sentences for its regulatory credits and then for its
+/// energy contracts.
+#[test]
+fn an_earlier_form_is_the_one_whose_paragraph_is_most_alike() {
+    let earlier = |b: &Brief, part: &str| texts(&unit(b, part).earlier).join(" ");
+    let b = brief(
+        &fixture!("credits_tsla_10k_20251231", Annual, "2025-12-31"),
+        &fixture!("credits_tsla_10k_20241231", Annual, "2024-12-31"),
+        &[],
+    );
+    // The credits' own sum is now "$841 million", another masked key.
+    let energy = earlier(&b, "more than one year was $10.42 billion.");
+    assert!(energy.ends_with("was $7.18 billion."), "{energy}");
+
+    let b = brief(
+        &fixture!("credits_tsla_10q_20250630", Quarterly, "2025-06-30"),
+        &fixture!("credits_tsla_10q_20250331", Quarterly, "2025-03-31"),
+        &[],
+    );
+    for (now, before) in [
+        ("was $3.47 billion.", "was $4.58 billion."),
+        ("was $10.38 billion.", "was $9.95 billion."),
+        ("recognize $5.47 billion in", "recognize $4.71 billion in"),
+    ] {
+        let earlier = earlier(&b, now);
+        assert!(earlier.contains(before), "{now} {earlier}");
+    }
 }
 
 /// Nvidia added Japan in its 10-Q of April 2025: its next 10-K has that
