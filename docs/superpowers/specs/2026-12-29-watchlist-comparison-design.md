@@ -165,7 +165,7 @@ its heading. A section runs from its heading to the next item or part heading.
 ## 4. What changed (code)
 
 Input: the stored prose paragraphs of the new report, the previous report and the rest of the
-baseline, section by section. A section is compared when both the new and the previous report
+baseline (taken newest first, whatever order they are given in), section by section. A section is compared when both the new and the previous report
 have it.
 
 1. **Sentences.** Each paragraph is split into sentences by a fixed rule (a `.`, `?` or `!`,
@@ -202,7 +202,7 @@ have it.
      different amount, count, term or date. Its earlier form is that sentence in the newest
      baseline report that has it, the previous report first, the same section first; where
      several sentences there have the masked key (repeated boilerplate), they are taken in
-     order, each once;
+     order, each once, and the last of them again when they run out;
    - else a candidate, settled by rule 5.
 
    Run over seven real pairs by the design review, the first revision (every masked match
@@ -222,7 +222,8 @@ have it.
    overlap is at least `REWORDED_OVERLAP` (0.6), looked for in the same section: first among the
    previous report's sentences that are not `same` or `figures` to anything and not yet used
    (all of them, also where rule 4 makes no removal candidates); then, when none is found there,
-   among the sentences of the other baseline reports, newest report first. On a tie the earlier
+   among the sentences of the other baseline reports, newest report first, that do not stand in
+   the new report by key or masked key (a sentence still there was not replaced). On a tie the earlier
    sentence wins. Word overlap is the number of distinct words (runs of letters or digits,
    lower case) the two share over the number either has. With an earlier wording the sentence
    is `reworded`; one taken from the previous report is used up (it is not a removal). Without
@@ -290,10 +291,15 @@ have it.
      `unable`, and words ending in `n't`). Barely changed sentences are kept, since one word can
      matter, but they took 78,000 of 255,000 characters in Meta's annual comparison.
    - **Pass 1** takes from each part except the rest of `notes`, in order, at most
-     `SECTION_MAX_CHARS` (40,000) characters, so no part crowds out the others. **Pass 2** takes
-     what those parts have left, in the same order, while it fits. **Then** the rest of `notes`,
-     and last the `figures` units in the order of the parts. (With the general notes in pass 1,
-     Meta lost 31 risk units while 18,000 characters of general notes went in.)
+     `SECTION_MAX_CHARS` (40,000) characters, so no part crowds out the others. It leaves room
+     for the `figures` units: it stops at the ceiling less their size, at most
+     `FIGURES_MAX_CHARS` (16,000). **Then** the `figures` units in the order of the parts, up to
+     that share. **Pass 2** takes what the parts of pass 1 have left, in the same order, while
+     it fits; **then** the rest of `notes`; and last the `figures` units still out. (With the
+     general notes in pass 1, Meta lost 31 risk units while 18,000 characters of general notes
+     went in. With the `figures` units last, none got into any brief that reached the ceiling:
+     Nvidia's staff count and Tesla's warranty term were left out of four of the seven real
+     comparisons.)
    - A unit that does not fit is left out whole and counted (`left_out.units`, `left_out.chars`,
      and the same two counts per section in `left_out.sections`), and filling goes on with the
      next unit that fits.
