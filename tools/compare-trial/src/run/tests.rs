@@ -156,6 +156,57 @@ async fn a_comparison_goes_through_the_worker_s_stages_and_its_cost_is_measured(
     fs::remove_dir_all(d).unwrap();
 }
 
+/// Both points are about sentences the new report dropped from its MD&A. The
+/// words of the second still stand in its risk factors, unchanged and so not
+/// in the brief: only the stored text of the new report shows them.
+#[tokio::test]
+async fn a_was_point_is_held_against_the_new_report_s_stored_text() {
+    let d = temp("run-was");
+    let entries = [
+        entry("2026-07-26", "2026-08-26"),
+        entry("2026-04-26", "2026-05-20"),
+    ];
+    let gone = "We expect to open a second plant in Orvane before the end of the year.";
+    let half_gone = "Costs rose when a strike at the port of Tarrow delayed our shipments.";
+    let risk = "We lost sales after a strike at the port of Tarrow delayed our shipments.";
+    let new = html(&[KEPT, risk]);
+    let dropped = format!("<p>{gone}</p><p>{half_gone}</p><p>PART II</p>");
+    let old = new.replace("<p>PART II</p>", &dropped);
+    fs::write(d.join(&entries[0].file), new).unwrap();
+    fs::write(d.join(&entries[1].file), old).unwrap();
+
+    let was = |unit: u32, was: &str, en: &str, zh: &str| json!({"unit": unit, "was": was, "en": en, "zh": zh});
+    let points = json!({"points": [
+        was(1, "We expect to open a second plant in Orvane before the end of the year",
+            "In the previous report, Nvidia said it expected to open a second plant in Orvane before the end of the year.",
+            "英伟达在上一份报告中称，预计在年底前于Orvane开设第二家工厂。"),
+        was(2, "a strike at the port of Tarrow delayed our shipments",
+            "In the previous report, Nvidia said a strike at the port of Tarrow delayed its shipments.",
+            "英伟达在上一份报告中称，Tarrow港口的罢工使其发货推迟。"),
+    ]});
+    let at = Endpoint::new(vec![Ok(points), Ok(verdict(true))]);
+    let t = trial(&at, &d, 1.0);
+    let (all, _) = t.run(&d, &entries, &[Q2.into()], |_| Ok(())).await.unwrap();
+    let rec = &all[0].record;
+    assert_eq!(rec.state, State::Passed, "{rec:?}");
+    let [truly, still] = &rec.points[..] else {
+        panic!("two points: {:?}", rec.points);
+    };
+    assert!(truly.passed && truly.refusals.is_empty(), "{truly:?}");
+    assert!(!still.passed);
+    assert_eq!(
+        still.refusals,
+        ["was: still stands in the new report, in its section \"risks\"; copy words it no longer has"]
+    );
+    // The judge was asked about the first only.
+    let sent = at.sent.borrow();
+    assert_eq!(sent.len(), 2);
+    let asked = sent[1]["messages"][0]["content"].as_str().unwrap();
+    assert!(asked.contains("a second plant in Orvane"));
+    assert!(!asked.contains("Nvidia said a strike"), "{asked}");
+    fs::remove_dir_all(d).unwrap();
+}
+
 /// The writer's call fits and the judge's does not: it is refused before it
 /// is sent, the comparison stays where it stands and the next is not begun.
 #[tokio::test]
