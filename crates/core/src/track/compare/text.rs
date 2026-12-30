@@ -70,6 +70,8 @@ impl Tokens {
     fn of(line: &str) -> Tokens {
         let mut out = Tokens::default();
         for t in line.split_whitespace() {
+            #[cfg(test)]
+            crate::work::tick();
             out.all += 1;
             out.is_last_word = is_word(t);
             out.words += usize::from(out.is_last_word);

@@ -24,6 +24,8 @@ pub mod tavily;
 pub mod themes;
 pub mod track;
 pub mod why;
+#[cfg(test)]
+mod work;
 pub mod yahoo;
 pub mod yahoo_calendar;
 

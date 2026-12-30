@@ -1316,34 +1316,27 @@ fn a_10_q_that_goes_back_to_older_words_lost_the_newer_ones() {
     assert_eq!(texts(&b.units[0].gone), [was]);
 }
 
-/// A made-up report of 16 times the size takes about 16 times as long; work
-/// that grows with the square takes 256.
+/// The work of a brief of two made-up reports grows with their size.
 fn assert_grows_with_size(paragraphs: impl Fn(usize, usize) -> Vec<String>, size: usize) {
-    let time = |n: usize| {
+    let run = |n: usize| {
         let of = |period, k| {
             let mut r = report(Report::Quarterly, period, &[]);
             r.sections.push((Section::Notes, paragraphs(n, k)));
             r
         };
-        let (new, old) = (of("2026-09-30", 1), of("2026-06-30", 2));
-        let run = || {
-            let from = std::time::Instant::now();
-            brief(&new, &old, &[]);
-            from.elapsed()
-        };
-        (0..5).map(|_| run()).min().unwrap()
+        brief(&of("2026-09-30", 1), &of("2026-06-30", 2), &[]);
     };
-    let (a, b) = (time(size), time(size * 16));
-    assert!(b < a * 64, "{a:?}, then {b:?}");
+    crate::work::assert_grows_with_size(run, size);
 }
 
 #[test]
 fn a_paragraph_of_changed_figures_is_compared_in_one_go() {
+    // Two wordings, so that both sizes have more copies of each than are kept.
     let of = |n, k| {
-        let of = |i| format!("Plant {}made {} cars.", words("p", i % 50 + 1), i * 10 + k);
+        let of = |i| format!("Plant {}made {} cars.", words("p", i % 2 + 1), i * 10 + k);
         vec![(0..n).map(of).collect::<Vec<_>>().join(" ")]
     };
-    assert_grows_with_size(of, 200);
+    assert_grows_with_size(of, 250);
 }
 
 #[test]

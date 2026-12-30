@@ -354,22 +354,14 @@ fn a_running_heading_does_not_cut_its_section() {
     assert_eq!(cut, lines[..2]);
 }
 
-/// A paragraph over many lines: 16 times as many take about 16 times as long;
-/// work that grows with the square takes 256.
 #[test]
 fn a_paragraph_of_many_lines_is_joined_in_one_go() {
-    let time = |lines: usize| {
+    let run = |lines: usize| {
         let text = "and then the company went on to say more of the same things\n".to_string();
         let text: String = (0..lines).map(|i| text.replace("more", &word(i))).collect();
-        let run = || {
-            let from = std::time::Instant::now();
-            assert_eq!(join_lines(&text).len(), 1);
-            from.elapsed()
-        };
-        (0..5).map(|_| run()).min().unwrap()
+        assert_eq!(join_lines(&text).len(), 1);
     };
-    let (a, b) = (time(500), time(8_000));
-    assert!(b < a * 64, "lines: {a:?}, then {b:?}");
+    crate::work::assert_grows_with_size(run, 200);
 }
 
 /// A word of its own for each number.

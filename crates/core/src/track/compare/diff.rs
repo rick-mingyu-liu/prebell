@@ -458,7 +458,11 @@ impl<'a> Prose<'a> {
         *self.legal[paragraph].get_or_init(|| {
             self.sentences[self.paragraphs[paragraph].1.clone()]
                 .iter()
-                .any(|s| is_legal(&s.keyed.key))
+                .any(|s| {
+                    #[cfg(test)]
+                    crate::work::tick();
+                    is_legal(&s.keyed.key)
+                })
         })
     }
 
@@ -539,6 +543,8 @@ fn find_keys(text: &str, keys: &[&str], mut hit: impl FnMut(usize, usize) -> boo
     for (k, found) in rarest.iter().enumerate() {
         let Some((s, in_key)) = found else { continue };
         for at in places[*s].iter().flatten() {
+            #[cfg(test)]
+            crate::work::tick();
             let Some(start) = at.checked_sub(*in_key) else {
                 continue;
             };
@@ -762,6 +768,8 @@ fn reword(
         // (shared, either, place in the pool)
         let mut best: Option<(usize, usize, usize)> = None;
         let mut score = |i: usize, is_contained: bool| {
+            #[cfg(test)]
+            crate::work::tick();
             let shared = shared(&known, &pool_words[i]);
             let either = all + pool_words[i].len() - shared;
             if !is_contained && shared < needed(either) {
@@ -954,6 +962,8 @@ impl<'p, 'a> Maker<'p, 'a> {
         let mut lost = HashSet::new();
         let mut i = range.start;
         while i < range.end {
+            #[cfg(test)]
+            crate::work::tick();
             let from = i;
             while i < range.end && picked(i) {
                 i += 1;
@@ -1149,6 +1159,8 @@ fn counterparts(
             };
             let mut last = None;
             for (_, s) in pairs.iter().take_while(|(r, _)| *r == 0) {
+                #[cfg(test)]
+                crate::work::tick();
                 let p = previous.sentences[*s].paragraph;
                 // In order, so a paragraph that has it twice counts once.
                 if last == Some(p) || taken[p] || previous.paragraphs[p].0 != *section {
@@ -1183,6 +1195,8 @@ fn shares(
         let copies = earlier.get(new.sentences[i].keyed.masked.as_str());
         let mut last = None;
         for &(r, s) in copies.into_iter().flatten() {
+            #[cfg(test)]
+            crate::work::tick();
             let at = (r, baseline[r].sentences[s].paragraph);
             // In order, so a paragraph that has it twice counts once.
             if last != Some(at) {
@@ -1338,6 +1352,8 @@ fn units(
             let newest = all.first().map(|o| o.0);
             let items = &new.sentences[i].keyed.items;
             let with_items = |test: ItemTest, &(r, o): &(usize, usize)| {
+                #[cfg(test)]
+                crate::work::tick();
                 let then = &baseline[r];
                 let old = &then.sentences[o].keyed.items;
                 test(items, &new.calendar, old, &then.calendar)
