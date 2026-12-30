@@ -220,6 +220,18 @@ pub async fn fetch(
     Ok(out)
 }
 
+/// The reports with the accessions `only`, or all when it is empty.
+pub fn wanted<'a>(entries: &'a [Entry], only: &[String]) -> Result<Vec<&'a Entry>, String> {
+    if let Some(a) = only
+        .iter()
+        .find(|a| !entries.iter().any(|e| e.accession == **a))
+    {
+        return Err(format!("{a} is not in the manifest"));
+    }
+    let is_wanted = |e: &&Entry| only.is_empty() || only.contains(&e.accession);
+    Ok(entries.iter().filter(is_wanted).collect())
+}
+
 /// The folder's documents in place of EDGAR.
 pub struct DirDocs {
     files: HashMap<String, PathBuf>,

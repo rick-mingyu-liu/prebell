@@ -1,14 +1,18 @@
-//! `compare-trial fetch` and `compare-trial brief`; see README.md. Neither
-//! calls a model.
+//! `compare-trial fetch`, `brief` and `run`; see README.md. Only `run`
+//! without `--dry-run` calls a model, and not before Rick approves the spend.
 
 use std::fs;
-use std::path::PathBuf;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::rc::Rc;
 
 use chrono::NaiveDate;
 use compare_trial::brief::{compare_all, render, Outcome};
-use compare_trial::docs::{fetch, load, Source};
-use compare_trial::http::{EdgarHttp, TokioTimer};
+use compare_trial::docs::{fetch, load, Entry, Source};
+use compare_trial::http::{load_keys, Budget, EdgarHttp, ReqwestHttp, TokioTimer};
+use compare_trial::report::{report, Ran};
+use compare_trial::run::{prompts, Trial};
 use prebell_core::edgar::Edgar;
 use prebell_core::track::{tracked, Tracked};
 
@@ -20,7 +24,9 @@ const GAP_MS: u64 = 350;
 
 const USAGE: &str = "usage:
   compare-trial fetch --docs DIR --ticker T [--ticker T ...] --since YYYY-MM-DD [--submissions DIR]
-  compare-trial brief --docs DIR [--only ACCESSION ...] [--json DIR]";
+  compare-trial brief --docs DIR [--only ACCESSION ...] [--json DIR]
+  compare-trial run --docs DIR --out DIR --budget USD [--only ACCESSION ...] [--dev-vars FILE]
+  compare-trial run --docs DIR [--only ACCESSION ...] --dry-run";
 
 #[derive(Default)]
 struct Args {
@@ -30,6 +36,19 @@ struct Args {
     submissions: Option<PathBuf>,
     json: Option<PathBuf>,
     only: Vec<String>,
+    out: Option<PathBuf>,
+    budget: Option<f64>,
+    dev_vars: Option<PathBuf>,
+    dry_run: bool,
+}
+
+/// USD, finite and above 0: NaN or infinity would let every call through.
+fn usd(raw: &str) -> Result<f64, String> {
+    raw.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|b| b.is_finite() && *b > 0.0)
+        .ok_or(format!("--budget is USD above 0, not {raw}"))
 }
 
 /// The options of one command; an option of the other one is an error.
@@ -47,6 +66,10 @@ fn options(allowed: &[&str], mut it: impl Iterator<Item = String>) -> Result<Arg
             return Err(format!("unknown option {k}\n{USAGE}"));
         }
         last.clone_from(&k);
+        if k == "--dry-run" {
+            a.dry_run = true;
+            continue;
+        }
         let v = given
             .or_else(|| it.next())
             .ok_or(format!("{k} needs a value"))?;
@@ -60,6 +83,9 @@ fn options(allowed: &[&str], mut it: impl Iterator<Item = String>) -> Result<Arg
                 a.since = Some(day);
             }
             "--only" => a.only.push(v),
+            "--out" => a.out = Some(v.into()),
+            "--budget" => a.budget = Some(usd(&v)?),
+            "--dev-vars" => a.dev_vars = Some(v.into()),
             "--submissions" => a.submissions = Some(v.into()),
             _ => a.json = Some(v.into()),
         }
@@ -114,12 +140,65 @@ async fn run_fetch(a: Args) -> Result<bool, String> {
     Ok(got.failed.is_empty())
 }
 
-async fn run_brief(a: Args) -> Result<bool, String> {
-    let docs = a.docs.ok_or("brief needs --docs DIR")?;
-    let entries = load(&docs)?;
+/// The folder's reports; one without any is an error.
+fn listed(docs: &Path) -> Result<Vec<Entry>, String> {
+    let entries = load(docs)?;
     if entries.is_empty() {
         return Err(format!("{} has no manifest; run fetch", docs.display()));
     }
+    Ok(entries)
+}
+
+/// Whether every report was begun and no call was refused for the budget.
+async fn run_trial(a: Args) -> Result<bool, String> {
+    let docs = a.docs.ok_or("run needs --docs DIR")?;
+    if a.dry_run {
+        let all = compare_all(&docs, &listed(&docs)?, &a.only).await?;
+        print!("{}", prompts(&all));
+        return Ok(true);
+    }
+    let out = a.out.ok_or("run needs --out DIR")?;
+    let cap = a
+        .budget
+        .ok_or("run needs --budget USD; it has no default")?;
+    let entries = listed(&docs)?;
+    fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let budget = Rc::new(Budget::new(cap, out.join("spend.jsonl"))?);
+    let keys = load_keys(a.dev_vars.as_deref())?;
+    let trial = Trial::new(Rc::new(ReqwestHttp::new()?), &keys, budget.clone())?;
+    let records = out.join("records.jsonl");
+    // Kept as each comparison ends: its calls are paid.
+    let keep = |r: &Ran| {
+        eprintln!(
+            "{}: {}, ${:.4}",
+            r.record.accession,
+            r.record.state.code(),
+            r.usd()
+        );
+        let line = serde_json::json!({
+            "record": r.record, "brief": r.brief, "messages": r.messages
+        });
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&records)
+            .and_then(|mut f| writeln!(f, "{line}"))
+            .map_err(|e| format!("{}: {e}", records.display()))
+    };
+    let (all, not_begun) = trial.run(&docs, &entries, &a.only, keep).await?;
+    let path = out.join("report.md");
+    fs::write(&path, report(&all, &not_begun, budget.spent.get(), cap))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    println!("{}", path.display());
+    if budget.exceeded.get() {
+        eprintln!("the budget was reached: a call was refused");
+    }
+    Ok(!budget.exceeded.get())
+}
+
+async fn run_brief(a: Args) -> Result<bool, String> {
+    let docs = a.docs.ok_or("brief needs --docs DIR")?;
+    let entries = listed(&docs)?;
     let all = compare_all(&docs, &entries, &a.only).await?;
     if let Some(dir) = &a.json {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -147,6 +226,20 @@ async fn main() -> ExitCode {
             Ok(a) => run_brief(a).await,
             Err(e) => Err(e),
         },
+        Some("run") => {
+            let allowed = [
+                "--docs",
+                "--out",
+                "--budget",
+                "--only",
+                "--dev-vars",
+                "--dry-run",
+            ];
+            match options(&allowed, it) {
+                Ok(a) => run_trial(a).await,
+                Err(e) => Err(e),
+            }
+        }
         _ => Err(USAGE.into()),
     };
     match done {
@@ -176,5 +269,23 @@ mod tests {
         assert_eq!((a.docs, a.json), (Some("D".into()), Some("J".into())));
         assert!(of("--docs D E").is_err());
         assert!(of("--since 2026-01-01").is_err());
+    }
+
+    /// Without a budget nothing is opened, no key is read and no call made.
+    #[tokio::test]
+    async fn run_needs_a_budget_above_0() {
+        let of = |words: &str| {
+            let allowed = ["--docs", "--out", "--budget", "--only", "--dry-run"];
+            options(&allowed, words.split(' ').map(String::from))
+        };
+        for bad in ["0", "-1", "nan", "inf", "all"] {
+            assert!(of(&format!("--budget {bad}")).is_err(), "{bad}");
+        }
+        assert_eq!(of("--budget 2.5").unwrap().budget, Some(2.5));
+        let none = of("--docs /nowhere --out /nowhere/out").unwrap();
+        let err = run_trial(none).await.unwrap_err();
+        assert_eq!(err, "run needs --budget USD; it has no default");
+        let a = of("--only A --dry-run --docs D").unwrap();
+        assert!(a.dry_run && a.only == ["A"] && a.docs == Some("D".into()));
     }
 }

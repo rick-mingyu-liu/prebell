@@ -64,15 +64,14 @@ pub struct Budget {
 
 impl Budget {
     /// A budget of `cap` USD that has already spent what `ledger` records.
-    pub fn new(cap: f64, ledger: PathBuf) -> Self {
-        Budget {
+    pub fn new(cap: f64, ledger: PathBuf) -> Result<Self, String> {
+        Ok(Budget {
             cap,
-            // `+ 0.0`: an empty ledger sums to -0.0.
-            spent: Cell::new(read_ledger(&ledger) + 0.0),
+            spent: Cell::new(read_ledger(&ledger)?),
             reserved: Cell::new(0.0),
             exceeded: Cell::new(false),
             ledger,
-        }
+        })
     }
     fn reserve(&self, usd: f64) -> bool {
         if self.spent.get() + self.reserved.get() + usd > self.cap {
@@ -97,18 +96,38 @@ impl Budget {
     }
 }
 
-pub fn read_ledger(path: &Path) -> f64 {
-    fs::read_to_string(path)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter_map(|v| v["usd"].as_f64())
-        .sum()
+/// The USD a ledger records; 0 when there is none yet. A ledger that cannot
+/// be read whole is an error: what it hides would be spent twice.
+pub fn read_ledger(path: &Path) -> Result<f64, String> {
+    if !path.exists() {
+        return Ok(0.0);
+    }
+    let raw = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut usd = 0.0;
+    for (n, l) in raw.lines().enumerate() {
+        usd += serde_json::from_str::<Value>(l)
+            .ok()
+            .and_then(|v| v["usd"].as_f64())
+            .ok_or(format!("{}: line {} has no usd", path.display(), n + 1))?;
+    }
+    Ok(usd)
 }
 
 /// The real HTTP client: POST only.
 pub struct ReqwestHttp {
-    pub client: reqwest::Client,
+    client: reqwest::Client,
+}
+
+impl ReqwestHttp {
+    /// No redirect is followed, so the key goes nowhere else.
+    pub fn new() -> Result<Self, String> {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(600))
+            .build()
+            .map(|client| ReqwestHttp { client })
+            .map_err(|e| e.to_string())
+    }
 }
 
 #[async_trait(?Send)]
@@ -374,14 +393,15 @@ impl Http for RecordingHttp {
 }
 
 /// `KEY=value` lines (optionally quoted); only the two LLM keys are kept.
-pub fn load_keys(dev_vars: Option<&str>) -> HashMap<String, String> {
+pub fn load_keys(dev_vars: Option<&Path>) -> Result<HashMap<String, String>, String> {
     let wanted = ["ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY"];
     let mut keys: HashMap<String, String> = wanted
         .iter()
         .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
         .collect();
     if let Some(p) = dev_vars {
-        for line in fs::read_to_string(p).expect("read dev vars").lines() {
+        let vars = fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        for line in vars.lines() {
             if let Some((k, v)) = line.split_once('=') {
                 let k = k.trim();
                 if wanted.contains(&k) {
@@ -391,7 +411,7 @@ pub fn load_keys(dev_vars: Option<&str>) -> HashMap<String, String> {
             }
         }
     }
-    keys
+    Ok(keys)
 }
 
 #[cfg(test)]
@@ -433,17 +453,21 @@ mod tests {
         // Sonnet: a small prompt's worst case is about $0.16 (16,000 output
         // tokens at $10/M); after the first call's $0.007 the second's
         // reservation passes $0.165.
-        let b = Rc::new(Budget::new(0.165, ledger.clone()));
+        let b = Rc::new(Budget::new(0.165, ledger.clone()).unwrap());
         let h = RecordingHttp::new(Rc::new(Fake), "claude-sonnet-5-5", "writer", b.clone());
         assert!(h.post_json("u", &[], &json!({"x": 1})).await.is_ok());
         // 1000 in at $2/M and 500 out at $10/M.
-        assert!((read_ledger(&ledger) - 0.007).abs() < 1e-9);
+        assert!((read_ledger(&ledger).unwrap() - 0.007).abs() < 1e-9);
         assert!(h.post_json("u", &[], &json!({"x": 1})).await.is_err());
         assert!(b.exceeded.get());
         assert_eq!(h.calls.borrow().len(), 1);
         // A later run starts from what the ledger records.
-        let again = Budget::new(1.0, ledger);
+        let again = Budget::new(1.0, ledger.clone()).unwrap();
         assert!((again.spent.get() - 0.007).abs() < 1e-9);
+        // One it cannot read whole stops the run.
+        let whole = fs::read_to_string(&ledger).unwrap();
+        fs::write(&ledger, whole + "{\"at\": \"2026").unwrap();
+        assert!(Budget::new(1.0, ledger).is_err());
         fs::remove_dir_all(d).unwrap();
     }
 
@@ -478,7 +502,7 @@ mod tests {
         for network in [false, true] {
             let d = dir(&format!("lost-{network}"));
             let ledger = d.join("spend.jsonl");
-            let b = Rc::new(Budget::new(1.0, ledger.clone()));
+            let b = Rc::new(Budget::new(1.0, ledger.clone()).unwrap());
             let h = RecordingHttp::new(
                 Rc::new(Lost(network)),
                 "claude-sonnet-5-5",
@@ -489,7 +513,10 @@ mod tests {
             let _ = h.post_json("u", &[], &body).await;
             let worst = estimate_usd("claude-sonnet-5-5", body.to_string().len());
             assert!(worst > 0.15);
-            assert!((read_ledger(&ledger) - worst).abs() < 1e-12, "{network}");
+            assert!(
+                (read_ledger(&ledger).unwrap() - worst).abs() < 1e-12,
+                "{network}"
+            );
             assert!((b.spent.get() - worst).abs() < 1e-12);
             fs::remove_dir_all(d).unwrap();
         }
@@ -500,7 +527,7 @@ mod tests {
         let d = dir("keys");
         let p = d.join("vars");
         fs::write(&p, "ANTHROPIC_API_KEY=\"a-test\"\nOTHER=x\n").unwrap();
-        let keys = load_keys(Some(p.to_str().unwrap()));
+        let keys = load_keys(Some(&p)).unwrap();
         assert_eq!(
             keys.get("ANTHROPIC_API_KEY").map(String::as_str),
             Some("a-test")

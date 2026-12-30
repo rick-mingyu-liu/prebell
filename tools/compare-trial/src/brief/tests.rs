@@ -15,7 +15,7 @@ fn paragraph(n: usize) -> String {
 }
 
 /// A 10-Q with 24 paragraphs of discussion and these risk factors.
-fn html(risks: &[&str]) -> String {
+pub fn html(risks: &[&str]) -> String {
     let mda: String = (10..34)
         .map(|n| format!("<p>{}</p>", paragraph(n)))
         .collect();
@@ -26,7 +26,7 @@ fn html(risks: &[&str]) -> String {
     )
 }
 
-fn entry(period: &str, filed: &str) -> Entry {
+pub fn entry(period: &str, filed: &str) -> Entry {
     Entry {
         ticker: "NVDA".into(),
         company: "Nvidia".into(),
@@ -39,9 +39,9 @@ fn entry(period: &str, filed: &str) -> Entry {
     }
 }
 
-const KEPT: &str = "We depend on a few suppliers for most of our parts.";
+pub const KEPT: &str = "We depend on a few suppliers for most of our parts.";
 /// 69 characters.
-const ADDED: &str = "A strike at the port of Tarrow could delay our shipments for a month.";
+pub const ADDED: &str = "A strike at the port of Tarrow could delay our shipments for a month.";
 
 #[tokio::test]
 async fn a_report_is_compared_with_the_one_before_and_its_call_is_priced() {
@@ -140,7 +140,7 @@ async fn the_reserved_cost_is_what_the_priced_client_reserves() {
     let cfg = prebell_core::track::compare::step::config(None, None, None).unwrap();
     assert_eq!(cfg.writer_model, DEFAULT_MODEL);
     let k = cost("NVDA", &brief).await.unwrap();
-    let budget = Rc::new(Budget::new(1.0, d.join("spend.jsonl")));
+    let budget = Rc::new(Budget::new(1.0, d.join("spend.jsonl")).unwrap());
     let http = RecordingHttp::new(Rc::new(Lost), DEFAULT_MODEL, "writer", budget.clone());
     let (system, user) = write::prompt("NVDA", &company_name("NVDA"), &brief);
     let client = Claude::new(http, "test".into(), DEFAULT_MODEL.into());

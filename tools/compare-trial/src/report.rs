@@ -3,10 +3,11 @@
 
 use std::fmt::Write as _;
 
-use prebell_core::track::compare::brief::{Brief, Kind};
+use prebell_core::track::compare::brief::{Brief, Kind, Section};
 use prebell_core::track::compare::step::{PointRecord, Record};
 use prebell_core::track::compare::write::Shape;
 
+use crate::docs::Entry;
 use crate::http::Call;
 
 /// One comparison as it ended, with the calls made for it.
@@ -16,10 +17,12 @@ pub struct Ran {
     pub brief: Option<Brief>,
     pub writer_calls: Vec<Call>,
     pub judge_calls: Vec<Call>,
+    /// Each message's log line.
+    pub messages: Vec<String>,
 }
 
 impl Ran {
-    fn usd(&self) -> f64 {
+    pub fn usd(&self) -> f64 {
         let all = self.writer_calls.iter().chain(&self.judge_calls);
         all.map(|c| c.cost_usd).sum()
     }
@@ -152,6 +155,41 @@ fn point(out: &mut String, n: usize, p: &PointRecord, brief: Option<&Brief>) {
     }
 }
 
+/// The units the writer was given and those no point of its reply names, by
+/// section: (section, given, not used). None before it gave a usable reply.
+fn unused(r: &Ran) -> Vec<(Section, usize, usize)> {
+    let rec = &r.record;
+    let Some(b) = &r.brief else { return vec![] };
+    if rec.points.is_empty() && rec.nothing.is_none() {
+        return vec![];
+    }
+    let used: Vec<u32> = rec
+        .points
+        .iter()
+        .filter_map(|p| Some(p.point.as_ref()?.unit))
+        .collect();
+    let count = |s: Section| {
+        let of = b.units.iter().filter(|u| u.section == s);
+        let left = of.clone().filter(|u| !used.contains(&u.id)).count();
+        (s, of.count(), left)
+    };
+    let all = Section::ALL.into_iter().map(count);
+    all.filter(|(_, given, _)| *given > 0).collect()
+}
+
+fn unused_table(out: &mut String, rows: &[(Section, usize, usize)]) {
+    if rows.is_empty() {
+        return;
+    }
+    let _ = writeln!(
+        out,
+        "\n| Section | Units given to the writer | In no point |\n|---|---|---|"
+    );
+    for (s, given, left) in rows {
+        let _ = writeln!(out, "| {} | {given} | {left} |", s.key());
+    }
+}
+
 fn comparison(out: &mut String, r: &Ran) {
     let rec = &r.record;
     let _ = writeln!(
@@ -193,14 +231,15 @@ fn comparison(out: &mut String, r: &Ran) {
     if !notes.is_empty() {
         let _ = write!(out, "\n{notes}");
     }
+    unused_table(out, &unused(r));
     for (i, p) in rec.points.iter().enumerate() {
         point(out, i + 1, p, r.brief.as_ref());
     }
 }
 
 /// `OUT/report.md`. `spent` is the ledger's total, over every run with the
-/// same `OUT`.
-pub fn report(all: &[Ran], spent: f64, budget: f64) -> String {
+/// same `OUT`; `not_begun` are the reports the budget left no room for.
+pub fn report(all: &[Ran], not_begun: &[Entry], spent: f64, budget: f64) -> String {
     let mut out = String::from("# Watchlist report comparison trial\n");
     if let Some(r) = all.first() {
         let _ = writeln!(
@@ -254,6 +293,25 @@ pub fn report(all: &[Ran], spent: f64, budget: f64) -> String {
         let _ = writeln!(out, "\n| Refusals by code | Times |\n|---|---|");
         for (code, n) in codes {
             let _ = writeln!(out, "| {} | {n} |", plain(&code));
+        }
+    }
+    let mut sums: Vec<(Section, usize, usize)> = Vec::new();
+    for s in Section::ALL {
+        let of = all.iter().flat_map(unused).filter(|u| u.0 == s);
+        let (given, left) = of.fold((0, 0), |sum, u| (sum.0 + u.1, sum.1 + u.2));
+        if given > 0 {
+            sums.push((s, given, left));
+        }
+    }
+    unused_table(&mut out, &sums);
+    if !not_begun.is_empty() {
+        let _ = writeln!(out, "\nNot begun, the budget was reached:\n");
+        for e in not_begun {
+            let _ = writeln!(
+                out,
+                "- {} {} {} (`{}`)",
+                e.ticker, e.form, e.period, e.accession
+            );
         }
     }
     for r in all {

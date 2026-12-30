@@ -19,7 +19,7 @@ use prebell_core::track::compare::{diff, text, write};
 use prebell_core::track::summary::company_name;
 use serde_json::Value;
 
-use crate::docs::{DirDocs, Entry};
+use crate::docs::{wanted, DirDocs, Entry};
 use crate::http::{estimate_usd, prices};
 
 /// The writer's reply as the expected cost counts it: eight points of about
@@ -100,7 +100,7 @@ async fn cost(ticker: &str, brief: &Brief) -> Result<Cost, String> {
 }
 
 /// Noon in New York, or an hour later, on the day a report was filed.
-fn filed_at(row: &ReportRow) -> Result<DateTime<Utc>, String> {
+pub fn filed_at(row: &ReportRow) -> Result<DateTime<Utc>, String> {
     let day: NaiveDate = row
         .filing_date
         .parse()
@@ -116,31 +116,36 @@ pub async fn compare_all(
     entries: &[Entry],
     only: &[String],
 ) -> Result<Vec<(Entry, Outcome)>, String> {
-    if let Some(a) = only
-        .iter()
-        .find(|a| !entries.iter().any(|e| e.accession == **a))
-    {
-        return Err(format!("{a} is not in the manifest"));
-    }
     let docs = DirDocs::new(dir, entries)?;
-    let alerts = MemStore::default();
     let store = MemTextStore::default();
     let mut out = Vec::new();
-    let is_wanted = |e: &&Entry| only.is_empty() || only.contains(&e.accession);
-    for e in entries.iter().filter(is_wanted) {
-        // Only this report is open, so only what it needs is read.
-        *store.reports.borrow_mut() = entries
-            .iter()
-            .map(|x| ReportRow {
-                comparison: (x.accession != e.accession).then(|| "passed".to_string()),
-                ..x.row()
-            })
-            .collect();
-        let now = filed_at(&e.row())?;
-        while text_tick(now, &store, &alerts, &docs).await?.next == Next::Text {}
+    for e in wanted(entries, only)? {
+        read_texts(e, entries, &docs, &store).await?;
         out.push((e.clone(), compare(e, &store).await?));
     }
     Ok(out)
+}
+
+/// Reads what the comparison of `e` needs into `store`, as the Worker's text
+/// step does on the day it was filed. Only this report is open, so nothing
+/// else is read.
+pub async fn read_texts(
+    e: &Entry,
+    entries: &[Entry],
+    docs: &DirDocs,
+    store: &MemTextStore,
+) -> Result<(), String> {
+    *store.reports.borrow_mut() = entries
+        .iter()
+        .map(|x| ReportRow {
+            comparison: (x.accession != e.accession).then(|| "passed".to_string()),
+            ..x.row()
+        })
+        .collect();
+    let now = filed_at(&e.row())?;
+    let alerts = MemStore::default();
+    while text_tick(now, store, &alerts, docs).await?.next == Next::Text {}
+    Ok(())
 }
 
 async fn compare(e: &Entry, store: &MemTextStore) -> Result<Outcome, String> {
@@ -321,4 +326,4 @@ pub fn render(all: &[(Entry, Outcome)]) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
