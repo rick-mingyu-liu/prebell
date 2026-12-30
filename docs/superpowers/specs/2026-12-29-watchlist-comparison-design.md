@@ -436,7 +436,9 @@ Known limits of the rule, accepted for the shadow stage:
 - A page break after a line that ends in a full stop inside a name ("held by Mr.") is not
   joined.
 - A year that moves by one with the calendar reads as re-dating even where it is a real change
-  (tax credits that "may expire beginning in 2035", then "2036").
+  (tax credits that "may expire beginning in 2035", then "2036"). The check of section 5 takes
+  the same view, so between two annual reports a point that rests only on a plan moved from
+  2027 to 2028 is refused as no change.
 - Legal matters whose paragraph uses none of the legal words stay in the general notes and can
   be left out at the ceiling (Tesla's "claims and regulatory scrutiny" over new technologies).
 - A matter rewritten from scratch gives a `removed` unit for its old paragraph and a `new` one
@@ -615,8 +617,10 @@ summary's). One message does one stage of one comparison:
   a message at most); delivering an alert adds at most 20 posts and 2 queries; in shadow a `track:check` gains
   a kv read, the send and the mark. CPU
   of the check stage, measured in V8 on the Wasm build on this Mac (the probe's
-  `track_compare_check`: a brief of 159,269 characters, 8 points on runs of 6,000 characters):
-  47 to 51 ms on a first call, 7 ms warm. With section 3's and section 4's numbers that is the
+  `track_compare_check`: a brief at the ceiling, 179,994 characters, 8 points on runs of 6,000
+  characters, each point's words looked for in every unit's passages): 67 to 86 ms on a first
+  call and 21 to 24 ms warm, on a busy machine (before the words of a point were looked for
+  across every unit: 47 to 51 ms and 7 ms). With section 3's and section 4's numbers that is the
   whole of what is known: **nothing is measured on Workers**, and the first shadow run must read
   `cpuTime` for all three messages, as the summaries' first run did.
 - Volume: four companies file 16 reports a year, at most 4 in one month.
