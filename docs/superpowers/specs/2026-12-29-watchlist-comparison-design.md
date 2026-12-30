@@ -231,8 +231,14 @@ have it.
      baseline report that has it, the previous report first, the same section first. Where
      several sentences there have the masked key (the same line for three, six and nine months),
      the one whose own period length and quarter stand to the new sentence's as the two reports
-     do is taken, each once in order; when none fits, the unit has no earlier form, since a
-     nine-month amount beside a three-month one is worse than none;
+     do is taken, each once in order, and among those that fit, the one that carries the new
+     sentence's own dates a report earlier comes first (goodwill "as of January 25, 2026" beside
+     the sentence for January 26, 2025, not the one for 2024 that still stands as the
+     comparative); when none fits, the unit has no earlier form, since a nine-month amount
+     beside a three-month one is worse than none. A sentence whose only difference from a
+     candidate form is the quarter or the length itself keeps that form: there the difference is
+     the change being shown (a lease expected to begin "in the third quarter", then "in the
+     fourth quarter");
    - else a candidate, settled by rule 5.
 
    Run over seven real pairs by the design review, the first revision (every masked match
@@ -409,8 +415,24 @@ Known limits of the rule, accepted for the shadow stage:
 - A matter rewritten from scratch gives a `removed` unit for its old paragraph and a `new` one
   for its new paragraph (Meta's account of the Kadrey copyright suits). "Gone" is true of the
   passage, not of the matter: the writer, which sees both units, is told to write about the new
-  passage and not to present the old one as dropped, and a later page must label a was-point
-  "this passage is not in the new report", never "no longer an issue".
+  passage and not to present the old one as dropped; code refuses a point whose words still
+  stand on the other side in any unit of the brief (section 5); and a later page must label a
+  was-point "this passage is not in the new report", never "no longer an issue". What code
+  cannot see is words that stand in an unchanged sentence or in a unit the ceiling left out.
+- A sentence that goes back to the wording an older baseline report had, after the previous
+  report worded it differently, is `changed` with the previous report's wording as its earlier
+  one: true of the two reports compared, though the words are not new to the year. Four
+  sentences in the 21 real comparisons. (Checking "the words still stand" before looking for a
+  rewording would make them `same`, but it would also hide every sentence cut short.)
+- Caps against a made-up report, far above anything in the 24 real documents. Of one masked
+  sentence, only its first 100 copies in a report are looked at: a new sentence that only a
+  later copy would explain by the calendar is `figures`, not `same`, and its earlier form can
+  only be one of the 100 (an exact match is `same` with no cap). Of a sentence's rarest word,
+  only the first 2,000 places in the searched text are tried for containment: past them the
+  sentence is settled as if it were not contained (`reworded` at an overlap of 0.6, else
+  `added` or `removed`). A sentence contained in more than 50 others pairs by containment with
+  the first 50 only; the others can still pair by overlap, and "the words still stand" has no
+  cap.
 - A report that ends with a cross-reference index of its items would have that index taken for
   its sections (the last occurrence of a heading wins). None of the four companies files one.
 - A section missing from an older baseline report makes that report's sentences of it read as
