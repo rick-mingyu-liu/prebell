@@ -51,15 +51,40 @@ impl Section {
     }
 }
 
+/// `Report` in JSON as its EDGAR form code (`10-Q`, `10-K`).
+mod form {
+    use super::Report;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(r: &Report, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(r.form())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Report, D::Error> {
+        let raw = String::deserialize(d)?;
+        Report::of_form(&raw)
+            .ok_or_else(|| serde::de::Error::custom(format!("not a 10-Q or 10-K: {raw}")))
+    }
+}
+
+/// Which report: what a sentence about a passage of it may rely on (its
+/// dates and fiscal labels), and what the calendar rule compares.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportFacts {
+    pub accession: String,
+    #[serde(rename = "form", with = "form")]
+    pub report: Report,
+    /// The last day of the period the report covers.
+    pub period: NaiveDate,
+    /// The day it was filed.
+    pub filed: NaiveDate,
+}
+
 /// One report's stored prose: for each section found, its paragraphs in the
 /// document's order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReportText {
-    pub accession: String,
-    pub report: Report,
-    /// The last day of the period the report covers: its month, day and
-    /// year are the period markers a re-dated sentence may differ by.
-    pub period: NaiveDate,
+    pub facts: ReportFacts,
     pub sections: Vec<(Section, Vec<String>)>,
 }
 
@@ -83,7 +108,7 @@ pub enum Kind {
     Changed,
     /// A paragraph of the previous report the new one no longer has.
     Removed,
-    /// The same sentence with a new amount.
+    /// The same sentence with a different amount, count, term or date.
     Figures,
 }
 
@@ -91,23 +116,46 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
-/// One changed passage. `now` and `before` are runs: consecutive sentences
-/// of one paragraph joined by a space. Never both empty.
+/// A passage: in `now` and `gone`, consecutive sentences of one paragraph
+/// joined by a space; in `earlier`, one sentence.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Run {
+    /// The only part a quote may come from.
+    pub text: String,
+    /// Context, never quotable: the sentence just before the run in its
+    /// paragraph, when the run does not start the paragraph and that
+    /// sentence is not already the unit's context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// For a run of `earlier`: the accession of the report it is from, when
+    /// that is not the previous report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+}
+
+/// One changed passage. Never all three lists empty.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Unit {
     /// From 1, in the order the brief took the units.
     pub id: u32,
     pub section: Section,
     pub kind: Kind,
-    /// From the new report.
-    pub now: Vec<String>,
-    /// From the previous report (a `figures` unit's: from the newest
-    /// baseline report that has the sentence).
-    pub before: Vec<String>,
-    /// What the passage is about: the lead-in of the list the paragraph is
-    /// an item of, then the paragraph's first sentence when no run starts
-    /// with it (design section 4, rule 7). Chosen by code, shown to the
-    /// writer and the judge, never quotable.
+    /// From the new report: its added and reworded sentences, or the
+    /// `figures` sentence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub now: Vec<Run>,
+    /// What a `now` sentence replaced: the earlier wording of each reworded
+    /// sentence, or a `figures` sentence's earlier form. Never presented as
+    /// dropped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<Run>,
+    /// Sentences of the previous report with no successor in the new one.
+    /// Only in a like-for-like comparison, never in a 10-Q's risk factors.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gone: Vec<Run>,
+    /// Context, never quotable: the lead-in of the list the paragraph is an
+    /// item of, then the paragraph's first sentence when no run starts with
+    /// it (design section 4, rule 7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
     /// A run was longer than the cap and cut at a sentence end.
@@ -133,11 +181,16 @@ pub struct LeftOut {
     pub sections: Vec<LeftOutSection>,
 }
 
-/// What `tracked_comparisons.brief` holds: the changed passages handed to
-/// the writer, and what the comparison could not cover.
+/// What `tracked_comparisons.brief` holds: the two reports, the changed
+/// passages handed to the writer, and what the comparison could not cover.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Brief {
     pub v: u32,
+    pub new: ReportFacts,
+    pub previous: ReportFacts,
+    /// The rest of the baseline a sentence was looked for in, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<ReportFacts>,
     /// The two reports have the same form, so a passage can be called
     /// removed.
     pub like_for_like: bool,
@@ -145,13 +198,74 @@ pub struct Brief {
     pub left_out: LeftOut,
     /// Sections not found in the new or the previous report: not compared.
     pub missing: Vec<Section>,
-    /// Accessions of the reports a sentence was looked for in, the previous
-    /// report first.
-    pub baseline: Vec<String>,
     /// Baseline reports left out: the accession of one that could not be
     /// read, or for one the table never held, its form and period in words.
     /// Set by the step that knows them, not by the diff.
     pub baseline_missing: Vec<String>,
-    /// Characters of `now`, `before` and `context` over all units.
+    /// Characters of every run's text and context over all units.
     pub chars: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts(accession: &str, report: Report, period: &str, filed: &str) -> ReportFacts {
+        ReportFacts {
+            accession: accession.into(),
+            report,
+            period: period.parse().unwrap(),
+            filed: filed.parse().unwrap(),
+        }
+    }
+
+    /// The stored JSON names a report by its form and leaves out what is
+    /// empty, and reads back to the same brief.
+    #[test]
+    fn a_brief_round_trips_through_its_json() {
+        let brief = Brief {
+            v: 1,
+            new: facts(
+                "0000000000-26-000002",
+                Report::Quarterly,
+                "2026-07-26",
+                "2026-08-27",
+            ),
+            previous: facts(
+                "0000000000-26-000001",
+                Report::Annual,
+                "2026-01-25",
+                "2026-02-26",
+            ),
+            others: vec![],
+            like_for_like: false,
+            units: vec![Unit {
+                id: 1,
+                section: Section::Legal,
+                kind: Kind::Changed,
+                now: vec![Run {
+                    text: "The lawsuit has been stayed.".into(),
+                    ..Default::default()
+                }],
+                earlier: vec![],
+                gone: vec![],
+                context: Some("On October 21, 2022, a lawsuit was filed.".into()),
+                cut: false,
+            }],
+            left_out: LeftOut::default(),
+            missing: vec![Section::Other],
+            baseline_missing: vec![],
+            chars: 69,
+        };
+        let json = serde_json::to_string(&brief).unwrap();
+        assert_eq!(
+            json,
+            r#"{"v":1,"new":{"accession":"0000000000-26-000002","form":"10-Q","period":"2026-07-26","filed":"2026-08-27"},"previous":{"accession":"0000000000-26-000001","form":"10-K","period":"2026-01-25","filed":"2026-02-26"},"like_for_like":false,"units":[{"id":1,"section":"legal","kind":"changed","now":[{"text":"The lawsuit has been stayed."}],"context":"On October 21, 2022, a lawsuit was filed."}],"left_out":{"units":0,"chars":0},"missing":["other"],"baseline_missing":[],"chars":69}"#
+        );
+        assert_eq!(serde_json::from_str::<Brief>(&json).unwrap(), brief);
+        assert!(serde_json::from_str::<ReportFacts>(
+            r#"{"accession":"a","form":"8-K","period":"2026-07-26","filed":"2026-08-27"}"#
+        )
+        .is_err());
+    }
 }

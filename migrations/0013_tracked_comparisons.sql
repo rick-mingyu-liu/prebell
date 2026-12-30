@@ -51,7 +51,7 @@ CREATE TABLE tracked_comparisons (
   calls INTEGER NOT NULL DEFAULT 0,
   -- JSON: the changed passages handed to the writer (design section 4); set by the brief stage and kept.
   brief TEXT,
-  -- JSON array of {unit, kind, section, quote?, was?, en, zh}; only when passed.
+  -- JSON array of {unit, kind, section, shape, quote?, was?, en, zh} (shape: now or was); only when passed.
   points TEXT,
   -- JSON: the stage, the brief's counts, the writer's reply, each point's refusals by code, the judge's
   -- replies and verdicts, prompt versions, models, calls, and why earlier tries did not finish.
