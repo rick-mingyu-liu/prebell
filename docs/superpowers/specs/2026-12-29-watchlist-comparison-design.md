@@ -548,7 +548,8 @@ summary's). One message does one stage of one comparison:
   ms of CPU; `docs/runbook.md`, "Free plan"). Counted from the code, the D1 counts asserted by
   tests: `track:text` at most 5 D1 queries, the one EDGAR request, the queue send and its mark;
   `track:compare` at most 7 D1 queries, the model call, 2 queries for an alert and the queue
-  send; delivering an alert adds at most 20 posts and 2 queries; in shadow a `track:check` gains
+  send, and 1 more query for each other report it sees for the first time (its `pending` row; 10
+  a message at most); delivering an alert adds at most 20 posts and 2 queries; in shadow a `track:check` gains
   a kv read, the send and the mark. CPU
   of the check stage, measured in V8 on the Wasm build on this Mac (the probe's
   `track_compare_check`: a brief of 159,269 characters, 8 points on runs of 6,000 characters):
