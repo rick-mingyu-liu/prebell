@@ -97,18 +97,35 @@ pub struct Unit {
     pub kind: Kind,
     /// From the new report.
     pub now: Vec<String>,
-    /// From the previous report.
+    /// From the previous report (a `figures` unit's: from the newest
+    /// baseline report that has the sentence).
     pub before: Vec<String>,
+    /// The first sentence of the unit's paragraph, when no run starts with
+    /// it: what the passage is about. Chosen by code, shown to the writer
+    /// and the judge, never quotable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
     /// A run was longer than the cap and cut at a sentence end.
     #[serde(default, skip_serializing_if = "is_false")]
     pub cut: bool,
 }
 
-/// What did not fit under the brief's ceiling.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// What of one section did not fit under the brief's ceiling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftOutSection {
+    pub section: Section,
+    pub units: u32,
+    pub chars: u32,
+}
+
+/// What did not fit under the brief's ceiling: in all, and for each section
+/// that lost a unit, in `Section::ALL` order.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct LeftOut {
     pub units: u32,
     pub chars: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<LeftOutSection>,
 }
 
 /// What `tracked_comparisons.brief` holds: the changed passages handed to
@@ -126,9 +143,10 @@ pub struct Brief {
     /// Accessions of the reports a sentence was looked for in, the previous
     /// report first.
     pub baseline: Vec<String>,
-    /// Accessions of baseline reports that could not be read and were left
-    /// out.
+    /// Baseline reports left out: the accession of one that could not be
+    /// read, or for one the table never held, its form and period in words.
+    /// Set by the step that knows them, not by the diff.
     pub baseline_missing: Vec<String>,
-    /// Characters of `now` and `before` over all units.
+    /// Characters of `now`, `before` and `context` over all units.
     pub chars: u32,
 }
