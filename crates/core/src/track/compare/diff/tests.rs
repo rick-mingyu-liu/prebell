@@ -726,8 +726,9 @@ fn figures_have_a_share_of_a_full_brief() {
     assert_eq!(market.unwrap().units, 20);
 }
 
-/// The two real changes of a count and a term, when 40 new general notes of
-/// 4,986 characters each would fill the brief on their own.
+/// The two real changes of a count and a term, when new general notes would
+/// fill the brief on their own: 40 of about 5,000 characters, then 90 of
+/// about 100 for the gap the long ones leave.
 #[test]
 fn the_staff_count_and_the_warranty_term_get_into_a_full_brief() {
     let crowd = |mut r: ReportText, notes: Vec<String>| {
@@ -741,6 +742,10 @@ fn the_staff_count_and_the_warranty_term_get_into_a_full_brief() {
         let letter = |i: u8| char::from(b'a' + i);
         (0..40)
             .map(|i| long(&format!("not{}{}", letter(i / 26), letter(i % 26))))
+            .chain((0..90).map(|i| {
+                let tag = format!("gap{}{}", letter(i / 26), letter(i % 26));
+                format!("The {}end.", words(&tag, 10))
+            }))
             .collect()
     };
     let none = || vec!["Nothing of note happened.".to_string()];
