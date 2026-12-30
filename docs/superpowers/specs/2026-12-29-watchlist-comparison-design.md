@@ -66,7 +66,7 @@ report) of a tracked company, with a period, filed in the last `COMPARE_DAYS` (4
 10-Q's risk factors are an update list ("other than the risk factors listed below, there have been
 no material changes" from the annual report), so a sentence missing from the previous 10-Q may
 stand word for word in the 10-K. The baseline of a new report is therefore the previous report
-**and** every report from the company's last 10-K on: for a 10-Q, that 10-K and the 10-Qs after
+**and** every report from the company's last 10-K on: for a 10-Q, that 10-K (when its period ended at most 290 days before) and the 10-Qs after
 it; for a 10-K, the previous 10-K and the 10-Qs after that one. A sentence found anywhere in the
 baseline is not new. So a comparison reads up to four earlier documents (each read once and kept,
 so in steady state a new report costs one read). A baseline report other than the previous one
@@ -95,12 +95,13 @@ record (`baseline_missing`); the comparison goes on.
   Eight paragraphs in the eleven documents go on after the break with a capital or a digit:
   Nvidia's third-quarter report has one that begins "2026 failed to disclose ...", cut from
   its sentence in the account of a new lawsuit.
-- Measured on 2026-12-29 in V8 on the Wasm build: making the text of a 1.67 MB 10-Q takes 21 to
-  25 ms and 45 to 48 ms on the first call in a fresh instance (a 1.97 MB 10-K: 24 and 43 ms).
-  That is above the free plan's nominal 10 ms and below what completes there (earnings polls at
-  84 to 179 ms, runbook "Mover insights"). So **one message reads one document**, its try is
-  counted before the request, and it does nothing else heavy. The CPU probe
-  (`crates/core/examples/track-cpu.rs`) gains this path on a real document's worth of text.
+- Measured on 2026-12-30 in V8 on the Wasm build (the CPU probe's `track_sections`, on this
+  Mac; nothing is measured on Workers): the lines and sections of the largest document on hand,
+  a 2.6 MB 10-K, take 41 to 42 ms, at most 57, and 68 to 69 ms on the first call in a fresh
+  instance; nearly all of it is `notice::text`. That is above the free plan's nominal 10 ms and
+  below what completes there (earnings polls at 84 to 179 ms, runbook "Mover insights"). So
+  **one message reads one document**, its try is counted before the request, and it does
+  nothing else heavy.
 
 ### Sections
 
@@ -119,11 +120,23 @@ its heading. A section runs from its heading to the next item or part heading.
 | `other` | Part II, Item 5 | Item 9B |
 | `notes` | Part I, Item 1 (the financial statements: their notes) | Item 8, or Item 15 when Item 8 only points there |
 
-- Kept from a section: its **prose paragraphs**: lines of at least 40 characters that read as
-  sentences and not as a table row. The rule that tells them apart is one function, stated in
-  full in its doc comment and tested on real lines of both kinds: "mostly words" is not enough
-  (the review's draft let cash-flow rows through: "Net cash provided by operating activities"
-  with its figures is mostly words). Headings, table rows and page furniture are dropped.
+- Kept from a section: its **prose paragraphs**. Headings, table rows and page furniture are
+  dropped. A line is prose when it has at least 40 characters and:
+  - it ends in `.`, `?`, `!`, `:` or `;` (closing quotes and brackets aside) and at least 55% of
+    its tokens are words; or
+  - it does not, and it is a bullet or has at least 120 characters, its last token is a word, at
+    least 70% of its tokens are words and at least half of its tokens start with a lower-case
+    letter.
+
+  A token is what stands between spaces. It is a word when, with the signs at its ends taken
+  off, it is only letters, apostrophes, hyphens, `/`, `&` and full stops ("third-party" and
+  "(the" are words; "$1.2", "2026", "10-Q" and "—" are not). "Mostly words" alone is not enough:
+  "Net cash provided by operating activities" with its figures is mostly words. Tested on nine
+  real table rows (cash flow, balance sheet, segments, equity) that are dropped and three real
+  footnotes full of amounts that are kept.
+- A heading is an item heading only when nothing, a mark or a capital letter follows the item's
+  number ("Item 1A of this report ..." is a cross-reference). One with nothing under it is a
+  contents line. "None." under a heading makes the section found and empty.
 - `notes` is in because two of the four companies give their legal matters only in the notes
   (Nvidia's and Tesla's "Legal Proceedings" items are one line pointing there). In Nvidia's 10-K
   Item 8 is itself one line and the statements sit under Item 15: when a 10-K's Item 8 holds
@@ -135,7 +148,9 @@ its heading. A section runs from its heading to the next item or part heading.
   comparison's record lists every section missing on either side, and a section missing on one
   side is not compared at all.
 - A report whose `mda` is not found, or with fewer than two sections found, is `failed` text
-  (alert below): the document did not have the shape the rule knows.
+  at once, with the alert below and without further tries: the document did not have the shape
+  the rule knows, and reading it again would not change that. In a document cut at the byte cap
+  the section still open at the cut is recorded as missing.
 - Not read: the 10-K's Business section (Item 1), exhibits, the cover page, signatures.
 
 ### The step
@@ -194,7 +209,7 @@ have it.
        (a 10-K is the fourth quarter and twelve months; a 10-Q's quarter is counted from the
        period end of the last 10-K in the baseline, and when that 10-K is not there no ordinal
        or length is forgiven);
-     - a figure right after the word `note`, `item` or `page`.
+     - the first figure right after the word `note`, `item` or `page`.
 
      That is re-dated boilerplate ("as of July 26, 2026" for "as of April 26, 2026") and nothing
      else;
@@ -263,7 +278,9 @@ have it.
      one), up to two parts: the **lead-in**, for an item of a list (going back from the unit's
      paragraph through its section, over at most 20 paragraphs of at most 400 characters each,
      the first paragraph that ends with a colon; its last sentence: an item under "factors that
-     could cause ... include:" is a risk named in a list, not a statement that it happened);
+     could cause ... include:" is a risk named in a list, not a statement that it happened; only
+     for a paragraph marked as an item, by a bullet, a dash, "(a)" or a lower-case start, since
+     tables are not stored and any paragraph after "as follows:" would otherwise pass for one);
      then the paragraph's **first sentence**, when no run of the unit starts with it.
    - On each run of `now` and `gone` that does not start its paragraph: the sentence just before
      it (`after`), when that is not the first sentence already given. One paragraph can cover
@@ -278,8 +295,8 @@ have it.
      `derivative` before `action`, `suit`, `claim` or `complaint`, or in a sentence with
      `shareholder`, `stockholder`, `purported` or `putative`; `court` as `district court`,
      `superior court`, `supreme court`, `court of`, `appeals court`, `chancery` or `tax court`;
-     `investigation` or `inquiry` in a sentence with `government`, `governmental` or
-     `regulatory`, or `opened an investigation`. Two of the four companies report their legal
+     `investigat` (investigation, investigating) or `inquiry` in a sentence with `government`,
+     `governmental` or `regulatory`, or `opened an investigation`. Two of the four companies report their legal
      matters only in the notes. (The first list, tested on the changed sentences, took in
      hedging "derivatives" and share "settlements" and missed "The trial is currently set for
      July 20, 2026": half of Nvidia's 16 legal units were not legal.)
@@ -309,19 +326,45 @@ have it.
 
 Building the brief is the heavy part of its message: the reworded rule pairs sentences across
 reports (the largest real section, Tesla's annual notes, has about 350 candidates against 240
-unused sentences). It must not score every pair: an index from words to sentences gives each
-candidate a short list. The CPU probe measures it on the largest real pair and on an annual
-report with its full baseline before the pull request is opened.
+unused sentences). Not every pair is scored: an index on each sentence's rarest words finds the
+candidates, with the same result. Measured on 2026-12-30 in V8 on the Wasm build (the probe's
+`track_brief`; text already in memory, so without the reads and the JSON): 16 to 20 ms, at most
+39, and 31 to 48 ms on a first call, for Meta's two annual reports, for Nvidia's third quarter
+with its three baseline reports, and for an annual report against four others.
 
 The ceiling is the cost bound (section 7): the monthly cap counts calls, and a call's size is
-bounded here. Sizes on real pairs before the ceiling, from the design review's own run of these
-rules on 2026-12-29 (its Python, not the shipped code; the three annual pairs without the prior
-year's 10-Qs in the baseline): Tesla's third against second quarter 72,000 characters; Nvidia's
-second against first quarter 81,000; Nvidia's third against second quarter, the report after
-its restatement, 159,000; Nvidia's first quarter against its 10-K 68,000; 10-K against 10-K:
-Nvidia 154,000, Tesla 238,000, Meta 255,000. So the ceiling cuts the two largest annual
-comparisons, the general notes and the `figures` units first, and the record says how much. The
-trial tool's `brief` command prints the shipped code's own counts.
+bounded here. What the shipped code makes of the seven real pairs on hand (the dev tool
+`crates/core/examples/compare-brief.rs`, 2026-12-30; characters of runs and context):
+
+| New report against the previous | Units in the brief | Characters | Left out by the ceiling |
+|---|---|---|---|
+| Nvidia, second quarter against first | 190 | 89,896 | nothing |
+| Nvidia, first quarter against its 10-K | 167 | 72,826 | nothing |
+| Tesla, third quarter against second | 127 | 94,369 | nothing |
+| Nvidia, third quarter against second (the report after its restatement) | 225 | 159,967 | 51 units, 29,049 characters, all general notes |
+| Nvidia, 10-K against 10-K | 292 | 159,987 | 62 units, 22,556, all general notes |
+| Tesla, 10-K against 10-K | 177 | 159,894 | 189 units, 125,265: general notes and 20 units of `mda` |
+| Meta, 10-K against 10-K | 177 | 159,990 | 173 units, 136,111: general notes, 35 units of `risks`, 15 of `mda` |
+
+All seven sections were found on both sides of every pair, every unit of the legal parts is in
+every brief, and the five lawsuits filed against Nvidia in November and December 2026 are in
+its third-quarter brief. Two limits on these numbers: the three annual pairs and Tesla's
+quarter ran without part of their baseline (the prior year's 10-Qs and Tesla's first quarter
+are not on disk), so more reads as new there than will in production; and that the sections
+are found in whole documents is seen with the dev tool, not tested, because the fixtures are
+excerpts.
+
+Known limits of the rule, accepted for the shadow stage:
+- A new lawsuit's paragraph can come out `changed` and not `new` when one of its sentences is
+  close to one in an older case (Nvidia's Kistenmacher suit: "plaintiffs sought class
+  certification, an award of ..."), and its `earlier` then quotes that other case. The judge's
+  check that a `was` is the earlier wording of the same statement is the guard.
+- A page break after a line that ends in a full stop inside a name ("held by Mr.") is not
+  joined.
+- A year that moves by one with the calendar reads as re-dating even where it is a real change
+  (tax credits that "may expire beginning in 2035", then "2036").
+- Legal matters whose paragraph uses none of the legal words stay in the general notes and can
+  be left out at the ceiling (Tesla's "claims and regulatory scrutiny" over new technologies).
 
 Shared types (`track::compare::brief`): `Section`, `Kind`, `ReportFacts { accession, report,
 period, filed }`, `ReportText { facts, sections }`, `Run { text, after, from }`, `Unit { id,
