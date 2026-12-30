@@ -84,7 +84,10 @@ record (`baseline_missing`); the comparison goes on.
 - **Page furniture** is dropped first: a line of digits only (a page number), and a line of at
   most 120 characters that occurs three or more times in the document (a running header or
   footer such as "Notes to Condensed Consolidated Financial Statements (Continued)", which
-  otherwise passes for prose and pairs with itself over and over).
+  otherwise passes for prose and pairs with itself over and over). Never an item or part
+  heading, and never a line under 40 characters that ends a sentence: "None." is the whole of
+  some items, four or five times in one annual report, and dropping it would turn "found,
+  nothing to say" into "missing".
 - **A page break can split a paragraph in two**, and the halves get different keys when the
   break moves. So a line is joined to the prose line before it when that line does not end in
   closing punctuation and either the line starts with a lower-case letter, or page furniture
