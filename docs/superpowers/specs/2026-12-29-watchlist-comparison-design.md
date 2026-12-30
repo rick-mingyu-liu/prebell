@@ -524,6 +524,16 @@ summary's). One message does one stage of one comparison:
 - The brief stage is counted too: its try is written before it reads the texts, and after
   `BRIEF_MAX_TRIES` (3) the comparison is `failed` with the alert (a brief that cannot be built
   in a message's CPU must not come back every hour for 45 days).
+- A report in the window gets its `pending` row at the brief stage the first time a message
+  sees it, also while a text it needs is not read yet (a wait counts no try). So the 45-day
+  deadline of section 2 closes it with the alert whatever happens to its texts, a report EDGAR
+  refuses for 45 days included.
+- **Which comparison a message takes:** one past its 45 days first (to end it); then one whose
+  writer reply is stored; then one whose brief is to be built; then one waiting for its first
+  writer call; then what waits for the hour (a judge call to make again, a second writer try).
+  Within each, the newest report first. Only the first four queue another message, so the chain
+  never retries a failed call at once: a retry comes with the next hourly message, or sooner
+  when a `track:text` message has read a document.
 - Tries: at most `MAX_ATTEMPTS` (2) writer tries a comparison, 2 judge calls a writer reply and 3
   check tries a reply, each counted before the work it guards. So at most 6 calls a comparison,
   2 in the usual case, 1 for `empty` or when code refuses every point. After the tries:
@@ -531,7 +541,20 @@ summary's). One message does one stage of one comparison:
 - `TRACK_COMPARE_MONTHLY_CALLS` (default 20) model calls per ET month, each claimed in kv
   `track_compare_calls:<YYYY-MM>` before it is made. A writer try starts only with 2 calls left.
   At the cap nothing starts until next month, with one alert `track-compare-cap:<YYYY-MM>`. This
-  cap is separate from the summaries' cap.
+  cap is separate from the summaries' cap. Known limit: with exactly one call left in a month,
+  a comparison waiting for its first writer call is taken first and stops at the cap, so one
+  that waits only for its judge call waits for next month too.
+- **A message's cost on the Free plan** (its limits an invocation: 50 fetches, 50 D1 queries, 10
+  ms of CPU; `docs/runbook.md`, "Free plan"). Counted from the code, the D1 counts asserted by
+  tests: `track:text` at most 5 D1 queries, the one EDGAR request, the queue send and its mark;
+  `track:compare` at most 7 D1 queries, the model call, 2 queries for an alert and the queue
+  send; delivering an alert adds at most 20 posts and 2 queries; in shadow a `track:check` gains
+  a kv read, the send and the mark. CPU
+  of the check stage, measured in V8 on the Wasm build on this Mac (the probe's
+  `track_compare_check`: a brief of 159,269 characters, 8 points on runs of 6,000 characters):
+  47 to 51 ms on a first call, 7 ms warm. With section 3's and section 4's numbers that is the
+  whole of what is known: **nothing is measured on Workers**, and the first shadow run must read
+  `cpuTime` for all three messages, as the summaries' first run did.
 - Volume: four companies file 16 reports a year, at most 4 in one month.
 - **Cost.** Prices from the repo's table (`tools/summary-trial/src/http.rs`: `claude-sonnet-5-5`
   at $2 a million input tokens and $10 a million output tokens), text counted at 3 characters a
@@ -560,8 +583,16 @@ summary's). One message does one stage of one comparison:
   a new 10-Q or 10-K, or when none was queued in the last 60 minutes (kv
   `track_compare_queued`). The chain then runs forward by itself: a `track:text` message that
   read a document queues the next while one waits; one that finds nothing to read queues
-  `track:compare`; a `track:compare` message queues the next stage of its comparison. A failed
-  call, a new writer try and a stage the cap stopped wait for the next hourly message.
+  `track:compare`, and so does one EDGAR refused or whose try failed without being the last
+  (`track:compare` asks EDGAR nothing, and it is what gives a waiting report its row and ends
+  an overdue one); a `track:compare` message queues the next stage of its comparison, and never
+  `track:text`. A failed call, a new writer try and a stage the cap stopped wait for the next
+  hourly message.
+- `TRACK_ENABLED` not on wins over everything: nothing runs and nothing is alerted, whatever
+  the mode says. A bad `SEC_CONTACT`, provider or cap value in these jobs is alerted as
+  `config:track-compare`; a D1 error is logged only.
+- A report with no period on EDGAR's list is never compared: no row and no alert. A new report
+  whose own text failed and that has no previous report ends `no_previous`, not `unreadable`.
 - Needs migration `0013_tracked_comparisons.sql`. Before it is applied both jobs log "tables
   missing (apply migration 0013); skipped" and do nothing, with no alert.
 
@@ -572,7 +603,8 @@ summary's). One message does one stage of one comparison:
   (section keys not found, comma separated), `cut` (0 or 1), `chars`, `updated_at`.
 - `tracked_report_texts`: `accession`, `section`, `ticker`, `body` (the section's prose
   paragraphs, one a line); key (`accession`, `section`). The largest section measured is 193,000
-  characters; D1 allows 2 MB a value.
+  characters; D1 allows 2 MB a value, and a section over 1.5 MB fails the report (section 3).
+  Not run against real D1: the store's queries were run in local SQLite only.
 - `tracked_comparisons`: `accession` (key, the new report), `ticker`, `previous` (accession or
   NULL), `state` (`pending`, `passed`, `empty`, `refused`, `failed`, `no_previous`,
   `unreadable`), `attempts`, `calls`, `brief` (JSON, set by the brief stage and kept), `points`
