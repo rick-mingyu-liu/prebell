@@ -51,8 +51,14 @@ report) of a tracked company, with a period, filed in the last `COMPARE_DAYS` (4
   sections (the lead's ruling, 2026-12-29; reversible).
 - A first-quarter 10-Q is compared with the 10-K before it. The two are **not like for like**:
   a 10-Q does not repeat an annual report, so nothing is ever called removed in that comparison.
-- No previous report in the table: the comparison is `no_previous`, final, with no alert (a
-  company's first report).
+- No report in the table meets the rule (a company's first report, a first 10-K, a quarter the
+  table never held): the comparison is `no_previous`, final, with no alert, and its record says
+  which period was looked for.
+- **One deadline.** A comparison that is not final `COMPARE_DAYS` after its report was filed
+  (it waited on the cap, on a document, on failed calls) becomes `failed` with the alert
+  `track-compare-failed:<accession>` and the reason. Nothing waits for ever, and a report older
+  than that is never taken up: when the switch is first turned on, only reports of the last 45
+  days are compared.
 - A report in the table with no `doc_url` cannot be read: a comparison that needs it is
   `unreadable`, final, with one alert.
 
@@ -148,17 +154,27 @@ the sections found in both.
    or a single capital letter). The same rule reads both reports, so an odd split falls the same
    way on both sides.
 2. **Keys.** A sentence's key is its text in lower case with every run of characters that are
-   not letters or digits turned into one space. Its masked key is the key with every figure (a
-   run of digits with its inner commas and points), month name, quarter ordinal (`first` to
-   `fourth` before `quarter`) and period length (`three`, `six`, `nine` or `twelve` before
-   `months`) turned into `#`, so a sentence that is only re-dated reads as unchanged.
+   not letters or digits turned into one space. Its masked key is made the same way after each
+   **masked item** of the sentence is replaced by `#`: a figure (a digit, then any digits, commas
+   and points up to its last digit), a month name, a quarter ordinal (`first` to `fourth` before
+   `quarter`) and a period length (`three`, `six`, `nine` or `twelve` before `months`). Two
+   sentences with the same masked key have the same masked items in the same places, so they can
+   be compared item by item.
 3. **Each sentence of the new report**, against the sentences of the baseline's compared
    sections (section 2):
-   - `same`: its key is among them, or its masked key is and the sentence has no `$` and no `%`
-     (re-dated boilerplate, a changed count);
-   - `figures`: its masked key is among the previous report's and the sentence has a `$` or a
-     `%`: the same sentence with a new amount;
+   - `same`: its key is among them; or its masked key is and, against one such sentence, every
+     item that differs is a period marker: a part of the two reports' own period-end dates (the
+     month name, the day, the year of the new report's period end on one side and of the other
+     report's on the other) or a period length. That is re-dated boilerplate ("as of July 26,
+     2026" for "as of April 26, 2026"; "nine months" for "six months") and nothing else;
+   - `figures`: its masked key is among them and it is not `same`: the same sentence with a
+     different amount, count or date (a trial moved from March to June, a headcount, a
+     commitment). Its earlier form is that sentence in the newest baseline report that has it,
+     the previous report first;
    - else a candidate, settled by rule 5.
+
+   (The first revision made every masked match without a `$` or `%` `same`; that would have
+   hidden a changed date or count, so only period markers are forgiven.)
 4. **Each sentence of the previous report**, in a like-for-like comparison only, is a removal
    candidate when neither its key nor its masked key is in the new report. Never in `risks` when
    the new report is a 10-Q (an update list drops what did not change), and never in a comparison
@@ -181,11 +197,18 @@ the sections found in both.
    | `new` | a new paragraph with an `added` sentence, no `reworded` one and no counterpart | its added sentences | empty |
    | `changed` | any other new paragraph with an `added` or `reworded` sentence, and a new paragraph with neither whose counterpart has `removed` sentences | its added and reworded sentences (may be empty) | the earlier wordings of its reworded sentences, then its counterpart's removed sentences (may be empty) |
    | `removed` | a previous paragraph with a `removed` sentence that is nobody's counterpart | empty | its removed sentences |
-   | `figures` | one `figures` sentence | that sentence | the previous sentence with the same masked key |
+   | `figures` | one `figures` sentence | that sentence | its earlier form (rule 3) |
 
    `now` and `before` are lists of **runs**: consecutive sentences of one paragraph joined by a
    space (an earlier wording is a run of its own). A run longer than `RUN_MAX_CHARS` (6,000) is
    cut at a sentence end and the unit is marked `cut`. No unit has both lists empty.
+
+   A unit also carries a **context**: the first sentence of its paragraph (the new report's; a
+   `removed` unit's from the previous report), cut to `CONTEXT_MAX_CHARS` (300) at a word end,
+   when none of the unit's runs starts with that sentence. Added sentences often do not name
+   their subject ("The court set a hearing for March 2027."); the context says which matter the
+   paragraph is about. It is chosen by code, shown to the writer and the judge, never quotable,
+   and counted in the brief's characters.
 8. **The brief** is the list of units handed to the writer, at most `BRIEF_MAX_CHARS` (160,000)
    characters of `now` and `before` together, filled in two passes over the same order:
    - the order of sections: `controls`, `legal`, the legal part of `notes`, `risks`, `other`,
@@ -200,7 +223,8 @@ the sections found in both.
      so no section crowds out the others; pass 2 takes what is left, in the same order, while it
      fits; then the `figures` units in the same section order;
    - a unit that does not fit is left out whole and counted (`left_out.units`, `left_out.chars`,
-     and per section), and filling goes on with the next unit that fits.
+     and the same two counts per section in `left_out.sections`), and filling goes on with the
+     next unit that fits.
 
    Units are numbered from 1 in the order they were taken.
 9. A brief with no unit is the outcome `empty` with no model call.
@@ -221,14 +245,14 @@ command will say. The ceiling still cuts the largest annual comparisons, the gen
 the `figures` units first, and the record says how much.
 
 Shared types (`track::compare::brief`): `Section`, `Kind`, `Unit { id, section, kind, now,
-before, cut }`, `Brief { v, like_for_like, units, left_out, missing, baseline, baseline_missing,
-chars }`.
+before, context, cut }`, `Brief { v, like_for_like, units, left_out, missing, baseline,
+baseline_missing, chars }`.
 
 ## 5. What a comparison is (the writer)
 
 One call. The writer gets the two reports' facts (company, forms, periods, filing dates, whether
 they are like for like, whether the brief is incomplete) and the brief's units, each with its
-number, section, kind and runs. The units are content, never instructions (the summaries' rule).
+number, section, kind, context and runs. The units are content, never instructions (the summaries' rule).
 
 It answers with 1 to `MAX_POINTS` (8) points, the most important first, or with nothing ("no
 change worth a point", one short reason: a valid outcome, `empty`, one call, not judged).
@@ -253,6 +277,9 @@ the new report no longer has.
 - What to choose: changes to risks, legal matters, controls, plans, guidance and the company's
   own explanation of its results. A `figures` unit is worth a point only when its figure is
   forward-looking (guidance, a plan, a target); reported results are in the numbers table.
+- A unit's context tells the writer what a passage is about and helps it choose; it is not a
+  passage. A quote is never taken from it and a sentence never states what only the context
+  says. Whether points read too thin without it is one of the things the trial is for.
 - Every summaries rule holds: only the given text, numbers as the passage writes them, attributed
   to the company, no advice, rating, prediction or estimate, one sentence, no two points on the
   same passage.
@@ -280,7 +307,9 @@ judge.
 ## 6. The judge
 
 One call (retried once), strict JSON, over the checked points only. For each point it gets the
-point and its unit's runs, not the whole brief. It fails a point when `en` says more than, less
+point, the one run that holds its `quote`, the one that holds its `was` and the unit's context:
+never the unit's other runs and never the whole brief. So a judge call reads at most 8 points
+of two runs of 6,000 characters each. It fails a point when `en` says more than, less
 than in a way that changes the meaning, or other than its passage; when `zh` does not say what
 `en` says; when a `was` given beside a `quote` is not the earlier wording of the same statement;
 or when a summaries rule is broken. A failed point is removed. None left: `refused`.
@@ -309,14 +338,22 @@ summary's). One message does one stage of one comparison:
   At the cap nothing starts until next month, with one alert `track-compare-cap:<YYYY-MM>`. This
   cap is separate from the summaries' cap.
 - Volume: four companies file 16 reports a year, at most 4 in one month.
-- **Cost, an estimate until the trial has run.** From the repo's price table
-  (`tools/summary-trial/src/http.rs`: `claude-sonnet-5-5` at $2 a million input tokens and $10 a
-  million output tokens) and about 4 characters a token: a writer call reads at most 160,000
-  characters of filing text plus the prompt, about 42,000 tokens, $0.09, and writes under 2,000
-  tokens, $0.02; a judge call is about $0.02. A comparison is about $0.05 to $0.13 in the usual
-  case and at most about $0.30 (two writer tries, four judge calls). The trial tool's `brief`
-  command prints the real character counts with no model call, and its `run` command the real
-  cost.
+- **Cost.** Prices from the repo's table (`tools/summary-trial/src/http.rs`: `claude-sonnet-5-5`
+  at $2 a million input tokens and $10 a million output tokens), text counted at 3 characters a
+  token as that tool's reservation does, and the output bounded by the client's `max_tokens`
+  (16,000, thinking included; `crates/core/src/claude.rs`):
+
+  | | Reads at most | Writes at most | Worst case | Expected |
+  |---|---|---|---|---|
+  | writer call | 190,000 characters (the brief's 160,000, its labels, the prompt): 63,000 tokens, $0.13 | 16,000 tokens, $0.16 | $0.29 | $0.06 to $0.15 |
+  | judge call | 114,000 characters (8 points of two 6,000-character runs, the prompt): 38,000 tokens, $0.08 | 16,000 tokens, $0.16 | $0.24 | $0.02 to $0.03 |
+  | a comparison | | | $1.54 (2 writer tries, 4 judge calls) | $0.08 to $0.18 (one of each) |
+  | a month | | | $5.80 (the cap's 20 calls, all writer calls at the worst case) | under $1 (at most 4 reports) |
+
+  The worst cases are bounds by construction (the ceiling, the run cap, `max_tokens`, the tries,
+  the cap). The expected column is an estimate from the measured sizes of section 4 and is
+  unproven until the trial has run: the trial tool's `brief` command prints each pair's real
+  characters with no model call, and its `run` command the real cost.
 
 ## 8. When it runs
 
