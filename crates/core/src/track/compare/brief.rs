@@ -3,6 +3,7 @@
 //! writer. Design: `docs/superpowers/specs/2026-12-29-watchlist-comparison-design.md`,
 //! sections 3 and 4.
 
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use crate::track::fiscal::Report;
@@ -56,6 +57,9 @@ impl Section {
 pub struct ReportText {
     pub accession: String,
     pub report: Report,
+    /// The last day of the period the report covers: its month, day and
+    /// year are the period markers a re-dated sentence may differ by.
+    pub period: NaiveDate,
     pub sections: Vec<(Section, Vec<String>)>,
 }
 
