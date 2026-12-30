@@ -239,10 +239,15 @@ have it.
      candidate form is the quarter or the length itself keeps that form: there the difference is
      the change being shown (a lease expected to begin "in the third quarter", then "in the
      fourth quarter"). Where a date differs that the calendar does not explain, an earlier form
-     is shown only when the first sentences of the two paragraphs are themselves a pair (`same`,
-     `figures` or `reworded`): a short dated sentence otherwise picks up another matter's ("On
-     September 22, 2026, Tesla moved to dismiss the amended complaint." beside a 2023 motion in
-     another case; one officer's trading plan beside another's);
+     comes only from the same paragraph: one that shares another sentence with the new
+     sentence's paragraph, or whose first sentence is nearly the same (an overlap of 0.9, figures
+     masked); otherwise the unit has none. A short dated sentence otherwise picks up another
+     matter's ("On September 22, 2026, Tesla moved to dismiss the amended complaint." beside a
+     2023 motion in another case; one officer's trading plan beside another's). Over the 21 real
+     comparisons 14 units lose their earlier form, all 14 wrong before. (Asking that the two
+     first sentences be a pair loses right ones such as Nvidia's lease terms; asking it
+     whatever differs changes 79 to 110 units.) Still wrong: in Tesla's 10-Q of June 2026 one
+     accounting standard's effective date stands beside another's;
    - else a candidate, settled by rule 5.
 
    Run over seven real pairs by the design review, the first revision (every masked match
@@ -480,6 +485,11 @@ Known limits of the rule, accepted for the shadow stage:
   `added` or `removed`). A sentence contained in more than 50 others pairs by containment with
   the first 50 only; the others can still pair by overlap, and "the words still stand" has no
   cap.
+- Not done, from the reviews: a cap on the places of a word in rule 5's search and a test for
+  the cap in the containment search (work can still grow with the square on a made-up section
+  of thousands of sentences from one template; a real section has about 350 candidates, and a
+  killed message ends after three counted tries); a page break after "U.S." still splits a
+  sentence, as after "Mr.".
 - A report that ends with a cross-reference index of its items would have that index taken for
   its sections (the last occurrence of a heading wins). None of the four companies files one.
 - A section missing from an older baseline report makes that report's sentences of it read as

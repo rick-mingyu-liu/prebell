@@ -828,8 +828,17 @@ fn shared(a: &[usize], b: &[usize]) -> usize {
     n
 }
 
-/// The words of two keys differ in at most 10%, and in no figure and no
-/// negation (each counted, so a second "not" is a difference).
+/// The words of two keys differ in at most 10%.
+fn is_nearly(a: &str, b: &str) -> bool {
+    let words = |key| -> HashSet<&str> { str::split(key, ' ').collect() };
+    let (x, y) = (words(a), words(b));
+    let shared = x.intersection(&y).count();
+    let either = x.len() + y.len() - shared;
+    shared as f64 >= either as f64 * LIGHT_OVERLAP - 1e-9
+}
+
+/// `is_nearly`, and the two differ in no figure and no negation (each
+/// counted, so a second "not" is a difference).
 fn is_light(a: &str, b: &str) -> bool {
     let telling = |key: &str| {
         let mut w: Vec<String> = key
@@ -840,11 +849,7 @@ fn is_light(a: &str, b: &str) -> bool {
         w.sort_unstable();
         w
     };
-    let words = |key| -> HashSet<&str> { str::split(key, ' ').collect() };
-    let (x, y) = (words(a), words(b));
-    let shared = x.intersection(&y).count();
-    let either = x.len() + y.len() - shared;
-    shared as f64 >= either as f64 * LIGHT_OVERLAP - 1e-9 && telling(a) == telling(b)
+    is_nearly(a, b) && telling(a) == telling(b)
 }
 
 /// Sentences joined by a space, cut at a sentence end at `RUN_MAX_CHARS`: the
@@ -1339,6 +1344,9 @@ fn units(
             ));
         }
         let shares = OnceCell::new();
+        // By paragraph of the baseline: its first sentence is this one's,
+        // figures and a word or two aside.
+        let mut begins_alike: HashMap<(usize, usize), bool> = HashMap::new();
         for i in range.clone().filter(|i| labels[*i] == Label::Figures) {
             if *section == Section::Notes && legal_now.contains(new.key(i)) {
                 continue;
@@ -1368,10 +1376,22 @@ fn units(
                 .collect();
             let shares =
                 shares.get_or_init(|| self::shares(new, range.clone(), baseline, &earlier));
-            let shared = |&(r, o): &(usize, usize)| {
-                let at = (r, baseline[r].sentences[o].paragraph);
-                shares.get(&at).copied().unwrap_or(0)
-            };
+            let paragraph = |&(r, o): &(usize, usize)| (r, baseline[r].sentences[o].paragraph);
+            let shared = |o: &(usize, usize)| shares.get(&paragraph(o)).copied().unwrap_or(0);
+            // With a date the calendar does not explain, only from the same
+            // paragraph: one officer's trading plan ends on another day than
+            // another's, and is not that plan moved. The same is one that
+            // shares a second sentence or begins alike.
+            old.retain(|o| {
+                with_items(has_its_dates, o)
+                    || shared(o) > 1
+                    || *begins_alike.entry(paragraph(o)).or_insert_with(|| {
+                        let (r, p) = paragraph(o);
+                        let first = baseline[r].paragraphs[p].1.start;
+                        let first = &baseline[r].sentences[first].keyed.masked;
+                        is_nearly(&new.sentences[range.start].keyed.masked, first)
+                    })
+            });
             old.sort_by_key(|&(r, o)| {
                 let is_here = baseline[r].section_of(o) == *section;
                 let stands = now_keys.contains(baseline[r].key(o));

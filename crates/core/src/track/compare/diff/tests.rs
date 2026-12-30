@@ -1264,6 +1264,115 @@ fn an_earlier_form_is_the_one_whose_paragraph_is_most_alike() {
     }
 }
 
+/// One officer's trading plan, then another's; a motion in one case, then in
+/// another. Neither paragraph is the other one a report earlier.
+#[test]
+fn another_matter_s_date_is_no_earlier_form() {
+    let plan = |who: &str, shares: &str, end: &str| {
+        format!(
+            "On {who}, entered into a trading plan intended to satisfy the affirmative defense \
+             conditions of Rule 10b5-1(c) under the Securities Exchange Act of 1934, as amended. \
+             The trading plan provides for the sale of an aggregate of {shares} shares of our \
+             Class A common stock. The plan will terminate on {end}, subject to early \
+             termination for certain specified events set forth in the plan."
+        )
+    };
+    let kimmitt = "August 15, 2025, Robert M. Kimmitt, a member of our board of directors";
+    let cox = "May 5, 2025, Christopher K. Cox, our Chief Product Officer";
+    let b = pair(
+        (
+            Report::Quarterly,
+            "2025-09-30",
+            &plan(kimmitt, "3,500", "April 15, 2026"),
+        ),
+        (
+            Report::Quarterly,
+            "2025-06-30",
+            &plan(cox, "up to 75,000", "July 31, 2026"),
+        ),
+        &[],
+    );
+    let u = unit(&b, "The plan will terminate on April 15, 2026");
+    assert_eq!((u.kind, u.earlier.len()), (Kind::Figures, 0));
+
+    let b = pair(
+        (
+            Report::Quarterly,
+            "2026-09-30",
+            "On June 4, 2026, a proposed class action was filed in the U.S. District Court for \
+             the Northern District of California against Tesla, Inc. and related entities. On \
+             September 22, 2026, Tesla moved to dismiss the amended complaint.",
+        ),
+        (
+            Report::Quarterly,
+            "2026-06-30",
+            "On February 27, 2023, a proposed class action was filed in the U.S. District Court \
+             for the Northern District of California against Tesla, Inc., Elon Musk and certain \
+             current and former Company executives. On November 6, 2023, Tesla moved to dismiss \
+             the amended complaint.",
+        ),
+        &[],
+    );
+    let u = unit(&b, "On September 22, 2026, Tesla moved to dismiss");
+    assert_eq!((u.kind, u.earlier.len()), (Kind::Figures, 0));
+}
+
+/// Nvidia's year ends on another day each year, which the calendar does not
+/// explain for the year before last; a trial's date moves. Both paragraphs
+/// are the same ones: the first begins alike, the second shares a sentence.
+#[test]
+fn a_moved_date_in_the_same_paragraph_keeps_its_earlier_form() {
+    let balance = |support: &str, dates: &str, sums: &str| {
+        format!(
+            "(2)Includes customer advances and unearned revenue related to {support}, cloud \
+             services, and license and development arrangements. The balance as of {dates} \
+             included {sums} of customer advances, respectively."
+        )
+    };
+    let b = pair(
+        (
+            Report::Annual,
+            "2026-01-25",
+            &balance(
+                "hardware and software support",
+                "January 25, 2026 and January 26, 2025",
+                "$160 million and $81 million",
+            ),
+        ),
+        (
+            Report::Annual,
+            "2025-01-26",
+            &balance(
+                "hardware support, software support",
+                "January 26, 2025 and January 28, 2024",
+                "$81 million and $233 million",
+            ),
+        ),
+        &[],
+    );
+    let earlier = texts(&unit(&b, "included $160 million").earlier).join(" ");
+    assert!(earlier.contains("included $81 million and $233 million"));
+
+    let trial = |opening: &str, day: &str| {
+        format!("{opening} The case was sent back to the trial court. Trial is scheduled to begin on {day}.")
+    };
+    let b = pair(
+        (
+            Report::Quarterly,
+            "2025-03-31",
+            &trial("Several suits are pending.", "July 16, 2025"),
+        ),
+        (
+            Report::Annual,
+            "2024-12-31",
+            &trial("Beginning in 2018, we were sued.", "April 2, 2025"),
+        ),
+        &[],
+    );
+    let earlier = texts(&unit(&b, "July 16, 2025").earlier).join(" ");
+    assert_eq!(earlier, "Trial is scheduled to begin on April 2, 2025.");
+}
+
 /// Tesla's one line about another standard is contained in the sentence, and
 /// its own earlier form is one word away.
 #[test]
