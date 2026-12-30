@@ -59,8 +59,8 @@ report) of a tracked company, with a period, filed in the last `COMPARE_DAYS` (4
   `track-compare-failed:<accession>` and the reason. Nothing waits for ever, and a report older
   than that is never taken up: when the switch is first turned on, only reports of the last 45
   days are compared.
-- A report in the table with no `doc_url` cannot be read: a comparison that needs it is
-  `unreadable`, final, with one alert.
+- A report in the table with no `doc_url` cannot be read: the text step marks it `failed` at
+  once with its alert, and a comparison whose new or previous report it is becomes `unreadable`.
 
 **The baseline.** Whether a sentence is new is not judged against the previous report alone. A
 10-Q's risk factors are an update list ("other than the risk factors listed below, there have been
@@ -110,9 +110,10 @@ its heading. A section runs from its heading to the next item or part heading.
 | `notes` | Part I, Item 1 (the financial statements: their notes) | Item 8, or Item 15 when Item 8 only points there |
 
 - Kept from a section: its **prose paragraphs**: lines of at least 40 characters that read as
-  sentences and not as a table row. The rule that tells them apart is fixed in code and tested on
-  the real documents (a table row is mostly figures and labels; a prose line is mostly words).
-  Headings, table rows and page furniture are dropped.
+  sentences and not as a table row. The rule that tells them apart is one function, stated in
+  full in its doc comment and tested on real lines of both kinds: "mostly words" is not enough
+  (the review's draft let cash-flow rows through: "Net cash provided by operating activities"
+  with its figures is mostly words). Headings, table rows and page furniture are dropped.
 - `notes` is in because two of the four companies give their legal matters only in the notes
   (Nvidia's and Tesla's "Legal Proceedings" items are one line pointing there). In Nvidia's 10-K
   Item 8 is itself one line and the statements sit under Item 15: when a 10-K's Item 8 holds
@@ -136,6 +137,13 @@ its heading. A section runs from its heading to the next item or part heading.
   for one comparison serves the next).
 - Before the request the row is written `pending` with the try counted. Then: fetch, make the
   lines, split the sections, store them and `read` in one batch.
+- A row found `pending` with all its tries used (a message was killed during the last one) is
+  marked `failed` with the alert by the next message, before any request: nothing stays
+  `pending` for ever.
+- `TEXT_VERSION` (`report-text/v1`) names the rules of this section and is stored with each
+  read. A row read or failed under another version counts as not tried: when the section or
+  prose rule is corrected, the documents are read again, and comparisons not yet final use the
+  new text.
 - A 403 or 429 ends the message, is not counted and raises the shared `sec-throttled` alert. Any
   other failure counts as the try. After `TEXT_MAX_TRIES` (3) the report is `failed` with one
   alert `track-text-failed:<accession>`; a comparison whose new or previous report it is becomes
@@ -150,8 +158,10 @@ the sections found in both.
 
 1. **Sentences.** Each paragraph is split into sentences by a fixed rule (a `.`, `?` or `!`,
    optional closing quote or bracket, a space, then a capital letter, an opening quote, an
-   opening bracket or a bullet; never after a known abbreviation such as `U.S.`, `Inc.`, `No.`
-   or a single capital letter). The same rule reads both reports, so an odd split falls the same
+   opening bracket or a bullet; never after an abbreviation of a fixed list in code, which has
+   at least `U.S.`, `Inc.`, `Corp.`, `Co.`, `Ltd.`, `No.`, `Nos.`, `v.`, `vs.`, `al.`, `e.g.`,
+   `i.e.`, `etc.`, `Mr.`, `Ms.`, `Dr.`, `Jr.`, `Sr.` and the short month names, nor after a
+   single capital letter: case names such as "Smith v. Tesla, Inc. et al." must stay whole). The same rule reads both reports, so an odd split falls the same
    way on both sides.
 2. **Keys.** A sentence's key is its text in lower case with every run of characters that are
    not letters or digits turned into one space. Its masked key is made the same way after each
@@ -170,7 +180,8 @@ the sections found in both.
    - `figures`: its masked key is among them and it is not `same`: the same sentence with a
      different amount, count or date (a trial moved from March to June, a headcount, a
      commitment). Its earlier form is that sentence in the newest baseline report that has it,
-     the previous report first;
+     the previous report first, the same section first; where several sentences there have the
+     masked key (repeated boilerplate), they are taken in order, each once;
    - else a candidate, settled by rule 5.
 
    (The first revision made every masked match without a `$` or `%` `same`; that would have
@@ -203,12 +214,18 @@ the sections found in both.
    space (an earlier wording is a run of its own). A run longer than `RUN_MAX_CHARS` (6,000) is
    cut at a sentence end and the unit is marked `cut`. No unit has both lists empty.
 
-   A unit also carries a **context**: the first sentence of its paragraph (the new report's; a
-   `removed` unit's from the previous report), cut to `CONTEXT_MAX_CHARS` (300) at a word end,
-   when none of the unit's runs starts with that sentence. Added sentences often do not name
-   their subject ("The court set a hearing for March 2027."); the context says which matter the
-   paragraph is about. It is chosen by code, shown to the writer and the judge, never quotable,
-   and counted in the brief's characters.
+   A unit also carries a **context** of up to two parts, each cut to `CONTEXT_MAX_CHARS` (300)
+   at a word end, taken from the unit's own report (the new report; a `removed` unit's from the
+   previous report):
+   - the **lead-in**, for an item of a list: going back from the unit's paragraph through its
+     section, over at most 20 paragraphs of at most 400 characters each, the first paragraph
+     that ends with a colon; its last sentence. An item under "factors that could cause ...
+     include:" is a risk named in a list, not a statement that the thing happened;
+   - the paragraph's **first sentence**, when none of the unit's runs starts with it. Added
+     sentences often do not name their subject ("The court set a hearing for March 2027.").
+
+   The context is chosen by code, shown to the writer and the judge, never quotable, and counted
+   in the brief's characters.
 8. **The brief** is the list of units handed to the writer, at most `BRIEF_MAX_CHARS` (160,000)
    characters of `now` and `before` together, filled in two passes over the same order:
    - the order of sections: `controls`, `legal`, the legal part of `notes`, `risks`, `other`,
@@ -329,6 +346,9 @@ summary's). One message does one stage of one comparison:
 3. **check and judge**: count the check try, compile the patterns, run the checks; then claim a
    call, call the judge, store its reply, read the verdicts and store the final state.
 
+- The brief stage is counted too: its try is written before it reads the texts, and after
+  `BRIEF_MAX_TRIES` (3) the comparison is `failed` with the alert (a brief that cannot be built
+  in a message's CPU must not come back every hour for 45 days).
 - Tries: at most `MAX_ATTEMPTS` (2) writer tries a comparison, 2 judge calls a writer reply and 3
   check tries a reply, each counted before the work it guards. So at most 6 calls a comparison,
   2 in the usual case, 1 for `empty` or when code refuses every point. After the tries:
@@ -373,8 +393,8 @@ summary's). One message does one stage of one comparison:
 ## 9. Storage (`migrations/0013_tracked_comparisons.sql`)
 
 - `tracked_report_reads`: one row per report whose document was tried: `accession` (key),
-  `ticker`, `state` (`pending`, `read`, `failed`), `attempts`, `missing` (section keys not
-  found, comma separated), `cut` (0 or 1), `chars`, `updated_at`.
+  `ticker`, `state` (`pending`, `read`, `failed`), `attempts`, `rule_version`, `missing`
+  (section keys not found, comma separated), `cut` (0 or 1), `chars`, `updated_at`.
 - `tracked_report_texts`: `accession`, `section`, `ticker`, `body` (the section's prose
   paragraphs, one a line); key (`accession`, `section`). The largest section measured is 193,000
   characters; D1 allows 2 MB a value.

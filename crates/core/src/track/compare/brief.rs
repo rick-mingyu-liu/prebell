@@ -104,9 +104,10 @@ pub struct Unit {
     /// From the previous report (a `figures` unit's: from the newest
     /// baseline report that has the sentence).
     pub before: Vec<String>,
-    /// The first sentence of the unit's paragraph, when no run starts with
-    /// it: what the passage is about. Chosen by code, shown to the writer
-    /// and the judge, never quotable.
+    /// What the passage is about: the lead-in of the list the paragraph is
+    /// an item of, then the paragraph's first sentence when no run starts
+    /// with it (design section 4, rule 7). Chosen by code, shown to the
+    /// writer and the judge, never quotable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
     /// A run was longer than the cap and cut at a sentence end.

@@ -10,8 +10,11 @@ CREATE TABLE tracked_report_reads (
   -- pending: a try is under way or did not finish; read: its sections are stored; failed: given up after 3
   -- tries, or the document did not have the sections the rule knows.
   state TEXT NOT NULL CHECK (state IN ('pending', 'read', 'failed')),
-  -- Tries, each counted before its request.
+  -- Tries under rule_version, each counted before its request.
   attempts INTEGER NOT NULL DEFAULT 0,
+  -- The version of the reading rules (sections, prose) this row was tried under; a row under another
+  -- version counts as not tried, so a corrected rule reads the document again.
+  rule_version TEXT NOT NULL,
   -- Section keys not found in the document, comma separated ('' when all seven were found).
   missing TEXT NOT NULL DEFAULT '',
   -- 1 when the document ran past the read cap and was cut there.
