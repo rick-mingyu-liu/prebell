@@ -8,14 +8,30 @@ import {
   formLabel,
   itemLabels,
   loadWatchlist,
+  toFigures,
   toFiling,
   TRACKED_TICKERS,
   type TrackedDeadline,
 } from "../src/lib/tracked";
 import type { D1Like } from "../src/lib/posts";
 import { translator } from "../src/lib/translator";
+import enMessages from "../messages/en.json";
+import zhMessages from "../messages/zh.json";
 import { memoryD1 } from "./d1";
-import { BODY_FIRST, EARNINGS_SEED, NO_TRACKED_TABLES, NOW, REASON_FILLER, REASON_FIRST, SEED, TODAY } from "./trackedseed";
+import {
+  BODY_FIRST,
+  EARNINGS_SEED,
+  FIGURES,
+  FIGURES_SEED,
+  figuresRow,
+  NO_TRACKED_TABLES,
+  NOW,
+  REASON_FILLER,
+  REASON_FIRST,
+  REPORTS_SEED,
+  SEED,
+  TODAY,
+} from "./trackedseed";
 
 const env = vi.hoisted(() => ({ db: null as unknown, locale: "en" as string }));
 vi.mock("@/lib/db", () => ({ getDb: () => env.db }));
@@ -170,11 +186,11 @@ describe("lenient rows", () => {
 });
 
 describe("loadWatchlist", () => {
-  it("reads the page in three D1 queries", async () => {
+  it("reads the page in four D1 queries", async () => {
     const db = memoryD1(SEED);
     const prepare = vi.spyOn(db, "prepare");
     await loadWatchlist(db, "en", TODAY);
-    expect(prepare).toHaveBeenCalledTimes(3);
+    expect(prepare).toHaveBeenCalledTimes(4);
   });
 
   it("joins each filing with its notice, its deadline row and its earnings check", async () => {
@@ -269,7 +285,7 @@ describe("loadWatchlist", () => {
     ]);
   });
 
-  it("before migration 0010: the earnings dates and no filings, in the same three queries", async () => {
+  it("before migration 0010: the earnings dates and no filings", async () => {
     const db = memoryD1(`${EARNINGS_SEED}\n${NO_TRACKED_TABLES}`);
     const w = await loadWatchlist(db, "en", TODAY);
     expect(w.filings).toEqual([]);
@@ -512,5 +528,213 @@ describe("the watchlist page while a report is late", () => {
     expect(out).toContain("报告期截至2024年12月31日。3月20日提交，晚于3月3日的截止日。");
     expect(out).toContain("延期的报告：年度报告（10-K）。");
     expect(out).not.toMatch(/\{(form|date|due|period|extended|filed)\}/);
+  });
+});
+
+const NVDA_Q3 = "0001045810-26-000101";
+const NVDA_Q1 = "0001045810-26-000052";
+const NVDA_FY = "0001045810-26-000021";
+const SPCX_Q3 = "0001628280-26-066880";
+const SPCX_Q2 = "0001628280-26-052535";
+
+describe("toFigures (contract section 8)", () => {
+  const fig = (value: unknown, over: object = {}) => ({ start: "2026-07-27", end: "2026-10-25", value, derived: false, ...over });
+  const row = (over: object = {}) => ({ metric: "revenue", tag: "Revenues", unit: "USD", quarter: { current: fig(5) }, ...over });
+  const parse = (rows: unknown, form: "10-Q" | "10-K" = "10-Q", v: unknown = 1) => toFigures(JSON.stringify({ v, rows }), form);
+
+  it("reads a stored table", () => {
+    const rows = toFigures(FIGURES[NVDA_Q3], "10-Q")!;
+    expect(rows.map((r) => r.metric)).toEqual(["revenue", "gross_profit", "operating_income", "net_income", "eps_diluted"]);
+    expect(rows[0]).toEqual({
+      metric: "revenue",
+      unit: "USD",
+      quarter: {
+        current: { start: "2026-07-27", end: "2026-10-25", value: 115844000000, derived: false },
+        previous: { start: "2026-04-27", end: "2026-07-26", value: 96221000000, derived: false },
+        yearAgo: { start: "2025-07-28", end: "2025-10-26", value: 57006000000, derived: false },
+      },
+      year: null,
+    });
+  });
+
+  it("is null for anything but a version 1 table with a row left", () => {
+    for (const raw of [null, undefined, 7, "", "{", "null", "[]", '"x"', '{"v":1}', '{"v":1,"rows":{}}', '{"v":1,"rows":[]}', '{"v":1,"rows":[null,3]}'])
+      expect(toFigures(raw, "10-Q"), String(raw)).toBeNull();
+    expect(parse([row()], "10-Q", 2)).toBeNull();
+    expect(parse([row()], "10-Q", "1")).toBeNull();
+    expect(parse([row()])).toHaveLength(1);
+  });
+
+  it("drops a row without a known metric and its unit, and shows the rest in the page's order", () => {
+    const eps = row({ metric: "eps_diluted", unit: "USD/shares" });
+    const rows = parse([
+      eps,
+      row({ metric: "constructor" }),
+      row({ metric: "net_income", unit: "EUR" }),
+      row({ metric: "gross_profit", unit: undefined }),
+      row({ metric: "operating_income", unit: "USD/shares" }),
+      row(),
+    ]);
+    expect(rows?.map((r) => r.metric)).toEqual(["revenue", "eps_diluted"]);
+    expect(parse([{ ...eps, unit: "USD" }])).toBeNull();
+  });
+
+  it("drops a figure without a finite number and two dates, and a span without its current figure", () => {
+    for (const bad of [fig("5"), fig(null), fig(5, { start: "2026-13-01" }), fig(5, { end: undefined }), null, [5]]) {
+      expect(parse([row({ quarter: { current: bad, previous: fig(4) } })]), JSON.stringify(bad)).toBeNull();
+      expect(parse([row({ quarter: { current: fig(5), previous: bad, year_ago: fig(3) } })])?.[0].quarter).toMatchObject({
+        previous: null,
+        yearAgo: { value: 3 },
+      });
+    }
+    // JSON's 1e999 reads as Infinity.
+    expect(toFigures(JSON.stringify({ v: 1, rows: [row()] }).replace('"value":5', '"value":1e999'), "10-Q")).toBeNull();
+    expect(parse([row({ quarter: { current: fig(5, { derived: 1 }) } })])?.[0].quarter?.current.derived).toBe(false);
+  });
+
+  it("keeps a year only for a 10-K, beside the previous year alone", () => {
+    const year = { current: fig(9), previous: fig(8), year_ago: fig(7) };
+    expect(parse([row({ quarter: undefined, year })])).toBeNull();
+    expect(parse([row({ quarter: undefined, year })], "10-K")?.[0]).toMatchObject({ quarter: null, year: { previous: { value: 8 }, yearAgo: null } });
+  });
+});
+
+describe("the watchlist's messages", () => {
+  it("have the same keys and placeholders in both languages", () => {
+    const shape = (v: unknown): unknown =>
+      typeof v === "string"
+        ? [...v.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort()
+        : Object.fromEntries(Object.entries(v as object).map(([k, x]) => [k, shape(x)]));
+    expect(shape(zhMessages.watchlist)).toEqual(shape(enMessages.watchlist));
+  });
+});
+
+describe("report figures on the page", () => {
+  beforeEach(() => at(NOW));
+
+  const render = async (locale: "en" | "zh", seed = FIGURES_SEED) => {
+    env.db = memoryD1(seed);
+    return renderToStaticMarkup(await WatchlistPage(props(locale)));
+  };
+  /** One filing's entry, by the accession in its link. */
+  const entry = (out: string, acc: string) => out.split('<li class="watch-filing">').find((e) => e.includes(`${acc}-index.htm`))!;
+  /** Each table as rows of cell text. */
+  const tables = (html: string) =>
+    [...html.matchAll(/<table.*?<\/table>/g)].map(([t]) =>
+      [...t.matchAll(/<tr>.*?<\/tr>/g)].map(([r]) => [...r.matchAll(/<t[hd][^>]*>(.*?)<\/t[hd]>/g)].map((c) => c[1].replace(/<[^>]+>/g, ""))),
+    );
+
+  it("a 10-Q beside the previous quarter and a year earlier", async () => {
+    const e = entry(await render("en"), NVDA_Q3);
+    expect(tables(e)).toEqual([
+      [
+        ["Metric", "Quarter ended Oct 25, 2026", "Previous quarter Jul 26, 2026", "A year earlier Oct 26, 2025"],
+        ["Revenue", "$115.84B", "$96.22B +20.4%", "$57.01B +103.2%"],
+        ["Gross profit", "$86.68B", "$72.14B +20.1%", "$41.85B +107.1%"],
+        ["Operating income", "$77.52B", "$63.73B +21.6%", "$36.01B +115.3%"],
+        ["Net income", "$65.29B", "$59.69B +9.4%", "$31.91B +104.6%"],
+        ["Diluted EPS", "$2.70", "$2.46 +9.8%", "$1.30 +107.7%"],
+      ],
+    ]);
+    expect(e).toContain("<summary>The numbers</summary>");
+    expect(e).toContain('<table class="table watch-figures" aria-label="The numbers">');
+    expect(e).toContain('<th scope="row">Revenue</th>');
+    expect(e).toContain('<span class="watch-figures-sub num up">+20.4%</span>');
+    expect(e).toContain('<p class="meta">Figures are as the company tagged them in its SEC reports (structured data); the previous quarter comes from earlier reports.</p></details>');
+    // The entry's own link follows; the note does not repeat it.
+    expect(e.match(/SEC filing ↗/g)).toHaveLength(1);
+    expect(e).not.toContain("US dollars");
+    expect(e).not.toContain("computed by PreBell");
+  });
+
+  it("a 10-K: the fiscal year, then the fourth quarter with its computed figures marked", async () => {
+    const e = entry(await render("en"), NVDA_FY);
+    expect([...e.matchAll(/<caption>(.*?)<\/caption>/g)].map((m) => m[1])).toEqual(["Fiscal year", "Fourth quarter"]);
+    const [year, quarter] = tables(e);
+    expect(year[0]).toEqual(["Metric", "Year ended Jan 25, 2026", "Previous year Jan 26, 2025"]);
+    expect(year[1]).toEqual(["Revenue", "$215.94B", "$130.50B +65.5%"]);
+    expect(year[5]).toEqual(["Diluted EPS", "$4.90", "$2.94 +66.7%"]);
+    expect(quarter[0]).toEqual(["Metric", "Quarter ended Jan 25, 2026", "Previous quarter Oct 26, 2025", "A year earlier Jan 26, 2025"]);
+    expect(quarter[1]).toEqual(["Revenue", "$68.13B*", "$57.01B +19.5%", "$39.33B* +73.2%"]);
+    // Per-share figures do not subtract: no EPS row for the quarter.
+    expect(quarter.map((r) => r[0])).toEqual(["Metric", "Revenue", "Gross profit", "Operating income", "Net income"]);
+    expect(e).toContain("* The fiscal year less its first nine months, computed by PreBell: the annual report does not tag this quarter separately. It can differ from the figure the company gives by rounding (up to $1 million), or by more if the annual report restated earlier quarters.");
+  });
+
+  it("marks a computed previous quarter, and shows a dash where a column has no figure", async () => {
+    const e = entry(await render("en"), NVDA_Q1);
+    const [t] = tables(e);
+    expect(t[1]).toEqual(["Revenue", "$81.62B", "$68.13B* +19.8%", "$44.06B +85.2%"]);
+    expect(t[5]).toEqual(["Diluted EPS", "$2.39", "—", "$0.76 +214.5%"]);
+    expect(e).toContain("computed by PreBell");
+  });
+
+  it("losses: no percentage unless both figures are above zero; no column or row without a figure", async () => {
+    const out = await render("en");
+    expect(tables(entry(out, SPCX_Q3))[0].slice(1)).toEqual([
+      ["Revenue", "$14.58B", "$7.81B +86.5%", "$5.58B +161.4%"],
+      ["Operating income", "$2.79B", "−$143M", "−$273M"],
+      ["Net income", "$4.40B", "−$541M", "−$1.05B"],
+      ["Diluted EPS", "$0.35", "−$0.09", "−$0.36"],
+    ]);
+    expect(tables(entry(out, SPCX_Q2))[0]).toEqual([
+      ["Metric", "Quarter ended Jun 30, 2026", "A year earlier Jun 30, 2025"],
+      ["Revenue", "$7.81B", "$4.07B +91.9%"],
+      ["Operating income", "−$143M", "−$970M"],
+      ["Net income", "−$541M", "−$1.01B"],
+      ["Diluted EPS", "−$0.09", "−$0.34"],
+    ]);
+  });
+
+  it("in Chinese", async () => {
+    const out = await render("zh");
+    const q = entry(out, NVDA_Q3);
+    expect(q).toContain("<summary>财务数据</summary>");
+    expect(tables(q)[0].slice(0, 2)).toEqual([
+      ["项目", "截至2026年10月25日的季度", "上一季度 2026年7月26日", "上年同期 2025年10月26日"],
+      ["营收", "1,158.44 亿", "962.21 亿 +20.4%", "570.06 亿 +103.2%"],
+    ]);
+    expect(tables(q)[0].map((r) => r[0])).toEqual(["项目", "营收", "毛利", "营业利润", "净利润", "稀释每股收益"]);
+    expect(tables(q)[0][5][1]).toBe("2.70");
+    expect(q).toContain('<p class="meta">金额单位：美元。</p><p class="meta">数字取自公司向 SEC 提交的报告中的结构化数据（XBRL）；上一季度的数字取自此前的报告。</p></details>');
+    expect(tables(entry(out, SPCX_Q3))[0][3][3]).toBe("−10.54 亿");
+    const k = entry(out, NVDA_FY);
+    expect([...k.matchAll(/<caption>(.*?)<\/caption>/g)].map((m) => m[1])).toEqual(["财年", "第四季度"]);
+    expect(k).toContain("由 PreBell 以全财年数字减去前九个月数字算出");
+  });
+
+  it("opens each company's newest report that has a table, and no other", async () => {
+    const open = (out: string) =>
+      [NVDA_Q3, NVDA_Q1, NVDA_FY, SPCX_Q3, SPCX_Q2].filter((a) => entry(out, a).includes('<details class="ipo-src-quote" open="">'));
+    const out = await render("en");
+    expect(out.match(/<summary>The numbers<\/summary>/g)).toHaveLength(5);
+    expect(open(out)).toEqual([NVDA_Q3, SPCX_Q3]);
+    expect(open(await render("en", `${FIGURES_SEED}\nDELETE FROM tracked_figures WHERE accession = '${NVDA_Q3}';`))).toEqual([NVDA_Q1, SPCX_Q3]);
+  });
+
+  it("shows nothing for a pending, failed or unreadable table, or for an amendment", async () => {
+    const seed = [
+      SEED,
+      REPORTS_SEED,
+      figuresRow(NVDA_Q3, "NVDA", null, "pending"),
+      figuresRow(NVDA_Q1, "NVDA", null, "failed"),
+      figuresRow(NVDA_FY, "NVDA", "{not json"),
+      figuresRow(SPCX_Q3, "SPCX", FIGURES[SPCX_Q3]),
+      figuresRow(SPCX_Q2, "SPCX", FIGURES[SPCX_Q2]),
+      `UPDATE tracked_filings SET form = '10-Q/A' WHERE accession = '${SPCX_Q3}';`,
+      `UPDATE tracked_filings SET form = '10-QT' WHERE accession = '${SPCX_Q2}';`,
+    ].join("\n");
+    const out = await render("en", seed);
+    expect(out).toContain("Amended quarterly report (10-Q/A)");
+    expect(out).not.toMatch(/The numbers|<table/);
+  });
+
+  it("before migration 0012: the page as it was, filings, notices and deadlines included", async () => {
+    const without = await render("en", `${SEED}\n${REPORTS_SEED}\nDROP TABLE tracked_figures;`);
+    expect(without).toBe(await render("en", `${SEED}\n${REPORTS_SEED}`));
+    expect(without).toContain("Period ended Oct 25, 2026. Due Dec 4; filed Dec 9, within the extension.");
+    expect(without).toContain("<summary>The company&#x27;s stated reason</summary>");
+    expect(without).toContain("Next SEC deadline: Annual report (10-K), due Apr 1, 2027");
+    expect(without).not.toContain("<table");
   });
 });

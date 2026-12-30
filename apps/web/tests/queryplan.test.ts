@@ -154,10 +154,11 @@ describe.each([false, true])("IPO query plans (ANALYZE: %s)", (analyze) => {
 });
 
 /**
- * Rick's watchlist is three reads, each on a key or an index: the earnings dates by the calendar's key or date index,
+ * Rick's watchlist is four reads, each on a key or an index: the earnings dates by the calendar's key or date index,
  * the latest filings walking the acceptance index backwards (stopping at 40) and the recent notices by a range on it,
- * each filing's notice, 8-K text and earnings check by primary key. Only the deadline rows may be read whole: a few per tracked
- * company (at most 12), every one of which the page needs.
+ * each filing's notice, 8-K text and earnings check by primary key. Only two tables may be read whole: the deadline rows, a few per
+ * tracked company (at most 12), every one of which the page needs; and the figures, one row a 10-Q or 10-K (about 16 a
+ * year), all of the tracked companies, so with statistics SQLite may prefer a scan to the ticker index.
  */
 const TRACKED_BULK = `${TRACKED}
 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 600)
@@ -171,13 +172,17 @@ INSERT INTO tracked_notices (accession, ticker, late_form, period_end, seeks_ext
 SELECT printf('0009999999-25-%06d', i), 'NVDA', '10-Q', NULL, 1, 0, 'x', 0 FROM n;
 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 600)
 INSERT INTO tracked_texts (accession, ticker, body, body_cut)
-SELECT printf('0009999999-25-%06d', i), 'NVDA', 'Item 8.01 Other Events.', 0 FROM n WHERE i % 50 <> 0;`;
+SELECT printf('0009999999-25-%06d', i), 'NVDA', 'Item 8.01 Other Events.', 0 FROM n WHERE i % 50 <> 0;
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 80)
+INSERT INTO tracked_figures (accession, ticker, state, attempts, figures, updated_at)
+SELECT printf('0009999999-25-%06d', i), CASE i % 4 WHEN 0 THEN 'NVDA' WHEN 1 THEN 'TSLA' WHEN 2 THEN 'META' ELSE 'SPCX' END,
+  'done', 1, '{"v":1,"rows":[]}', '2025-01-01T00:00:00Z' FROM n;`;
 
 describe.each([false, true])("watchlist query plans (ANALYZE: %s)", (analyze) => {
-  it("reads each table by its key or index; only the tracked companies' deadline rows whole", async () => {
+  it("reads each table by its key or index; only the tracked companies' deadline and figures rows whole", async () => {
     const { db, plans } = planning(database(analyze, TRACKED_BULK));
     await loadWatchlist(db, "en", TODAY);
-    expect(plans).toHaveLength(3);
+    expect(plans).toHaveLength(4);
     const plan = (table: string) => plans.find((p) => new RegExp(`FROM ${table}\\b`).test(p.sql))!.plan;
     expect(plan("earnings_calendar")).toMatch(/SEARCH earnings_calendar USING INDEX/);
     const filings = plans.find((p) => p.sql.includes("FROM tracked_filings"))!.plan;
@@ -189,6 +194,9 @@ describe.each([false, true])("watchlist query plans (ANALYZE: %s)", (analyze) =>
     // The earnings check: earnings_filings by its key (SQLite names the index only without statistics).
     expect(filings).toMatch(/SEARCH ef\b/);
     expect(filings).not.toMatch(/SCAN (tracked_filings|f|n|x|ef|p|en|t)\b(?! USING INDEX idx_tracked_filings_accepted)/);
+    expect(plan("tracked_figures")).toMatch(
+      analyze ? /^(SEARCH|SCAN) tracked_figures\b/ : /SEARCH tracked_figures USING INDEX idx_tracked_figures_ticker \(ticker=\?\)/,
+    );
     for (const p of plans) expect(p.plan, p.sql).not.toMatch(/SCAN (earnings_calendar|tracked_notices|tracked_texts|posts|post_translations)\b/);
   });
 });

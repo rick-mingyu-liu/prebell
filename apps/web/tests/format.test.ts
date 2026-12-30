@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dirOf, fmtPct, fmtPoint, fmtPrice, round2 } from "../src/lib/format";
+import { dirOf, figureChange, fmtPct, fmtPoint, fmtPrice, fmtUsd, fmtUsdPerShare, round2 } from "../src/lib/format";
 
 describe("fmtPrice", () => {
   it("uses 2 decimals and thousands separators", () => {
@@ -95,5 +95,50 @@ describe("fmtPoint with dir", () => {
     expect(fmtPoint(24.75, "up")).toBe("+24.75");
     expect(fmtPoint(-88.75, "down")).toBe("\u221288.75");
     expect(fmtPoint(0.3, "down")).toBe("\u22120.30");
+  });
+});
+
+describe("reported figures", () => {
+  it.each([
+    [115_844_000_000, "$115.84B", "1,158.44 亿"],
+    [787_000_000, "$787M", "7.87 亿"],
+    [-1_054_000_000, "−$1.05B", "−10.54 亿"],
+    // The unit follows the rounded number: 1000 million is a billion, 10000 万 is 1 亿.
+    [1_000_000_000, "$1.00B", "10.00 亿"],
+    [999_500_000, "$1.00B", "10.00 亿"],
+    [999_499_999, "$999M", "9.99 亿"],
+    [100_000_000, "$100M", "1.00 亿"],
+    [99_995_000, "$100M", "1.00 亿"],
+    [99_994_999, "$100M", "9,999 万"],
+    [-87_400_000, "−$87M", "−8,740 万"],
+    // Under a million: whole dollars.
+    [1_000_000, "$1M", "100 万"],
+    [999_999, "$999,999", "999,999"],
+    [-483_000, "−$483,000", "−483,000"],
+    [0, "$0", "0"],
+    [-0.4, "$0", "0"],
+    [1_234_000_000_000, "$1,234.00B", "12,340.00 亿"],
+    [NaN, "—", "—"],
+  ])("%d is %s and %s", (n, en, zh) => {
+    expect(fmtUsd(n, "en")).toBe(en);
+    expect(fmtUsd(n, "zh")).toBe(zh);
+  });
+
+  it("per share, to the cent", () => {
+    expect(fmtUsdPerShare(2.7, "en")).toBe("$2.70");
+    expect(fmtUsdPerShare(2.7, "zh")).toBe("2.70");
+    expect(fmtUsdPerShare(-0.09, "en")).toBe("−$0.09");
+    expect(fmtUsdPerShare(-0.09, "zh")).toBe("−0.09");
+    expect(fmtUsdPerShare(-0.004, "en")).toBe("$0.00");
+    expect(fmtUsdPerShare(Infinity, "en")).toBe("—");
+  });
+
+  it("the change to 1 decimal, only between two figures above zero", () => {
+    expect(figureChange(96_221, 115_844)).toEqual({ text: "+20.4%", dir: "up" });
+    expect(figureChange(1000, 993)).toEqual({ text: "−0.7%", dir: "down" });
+    expect(figureChange(1, 21)?.text).toBe("+2,000.0%");
+    // No sign and no colour when it rounds to zero.
+    expect(figureChange(100_000, 99_960)).toEqual({ text: "0.0%", dir: "flat" });
+    for (const [a, b] of [[-1, 1], [1, -1], [-2, -1], [0, 1], [1, 0]]) expect(figureChange(a, b)).toBeNull();
   });
 });

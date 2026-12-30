@@ -13,7 +13,7 @@ use crate::insight::step::{self, Mode, Tick};
 use crate::run::TickOutcome;
 use crate::schedule::{ContentJob, EarningsStep, JobKind};
 use crate::store::Store;
-use crate::track::summary;
+use crate::track::{figures, summary};
 
 /// What the Worker supplies to run a job.
 #[async_trait(?Send)]
@@ -46,6 +46,11 @@ pub trait JobRunner {
     async fn track_summary(&self) -> Result<Tick, InsightError>;
     /// Sends a `track:summary` message now.
     async fn queue_track_summary(&self) -> Result<(), String>;
+    /// Whether report figures are on (`track::figures::enabled` over the raw
+    /// settings). No I/O: off, nothing else of the figures step runs.
+    fn track_figures_on(&self) -> bool;
+    /// Sends a `track:figures` message now.
+    async fn queue_track_figures(&self) -> Result<(), String>;
 }
 
 /// Why an `insight` message did nothing.
@@ -175,6 +180,34 @@ pub async fn track_summary_after_check(
     }
 }
 
+/// After a `track:check` that ran (`new_report`: it stored a new 10-Q or
+/// 10-K), the note for its log line: a `track:figures` message queued and
+/// marked (kv `track_figures_queued`) when `figures::queue_due`. Off is
+/// `None`, with no read and no send.
+pub async fn track_figures_after_check(
+    now: DateTime<Utc>,
+    runner: &dyn JobRunner,
+    es: &dyn EarningsStore,
+    new_report: bool,
+) -> Option<String> {
+    if !runner.track_figures_on() {
+        return None;
+    }
+    match figures::queue_due(new_report, es, now).await {
+        Ok(true) => {}
+        Ok(false) => return Some("track:figures queued within the hour; not queued".into()),
+        Err(e) => return Some(format!("track:figures: {e}")),
+    }
+    if let Err(e) = runner.queue_track_figures().await {
+        return Some(format!("track:figures queue failed: {e}"));
+    }
+    let at = crate::track::iso(now);
+    Some(match es.kv_set(figures::KV_QUEUED, &at, &at).await {
+        Ok(()) => "track:figures queued".into(),
+        Err(e) => format!("track:figures queued; mark failed: {e}"),
+    })
+}
+
 /// Alert text is at most this many characters.
 const MAX_ALERT_CHARS: usize = 300;
 
@@ -194,6 +227,11 @@ pub async fn run_job(
             }
             Err(e) => Err(config_error(now, job, &e, store).await),
         },
+        Some(JobKind::Earnings(EarningsStep::TrackFigures)) if !runner.track_figures_on() => {
+            Ok(format!(
+                "job {job}: disabled (TRACK_FIGURES_ENABLED or TRACK_ENABLED is not true); skipped"
+            ))
+        }
         Some(JobKind::Earnings(step)) => match runner.earnings(step).await {
             Ok((line, published)) => {
                 Ok(queue_card_if(runner, published, format!("job {job}: {line}")).await)
@@ -219,6 +257,10 @@ pub async fn run_job(
             // The watchlist too.
             Err(e) if step == EarningsStep::TrackCheck => {
                 Err(config_error(now, "track", &e, store).await)
+            }
+            // And its report figures.
+            Err(e) if step == EarningsStep::TrackFigures => {
+                Err(config_error(now, "track-figures", &e, store).await)
             }
             // One alert per day for every earnings step: they share the config.
             Err(e) => Err(config_error(now, "earnings", &e, store).await),
@@ -303,6 +345,11 @@ mod tests {
         static SUMMARY_MODE: RefCell<Option<String>> = const { RefCell::new(None) };
         static SUMMARY: RefCell<Option<Result<Tick, InsightError>>> = const { RefCell::new(None) };
         static QUEUED_SUMMARY: RefCell<usize> = const { RefCell::new(0) };
+        /// Whether report figures are on, what sending a `track:figures`
+        /// message returns, and the messages sent.
+        static FIGURES_ON: RefCell<bool> = const { RefCell::new(false) };
+        static FIGURES_SEND: RefCell<Result<(), String>> = const { RefCell::new(Ok(())) };
+        static QUEUED_FIGURES: RefCell<usize> = const { RefCell::new(0) };
     }
     #[async_trait(?Send)]
     impl JobRunner for FakeRunner {
@@ -355,6 +402,22 @@ mod tests {
             QUEUED_SUMMARY.with(|q| *q.borrow_mut() += 1);
             Ok(())
         }
+        fn track_figures_on(&self) -> bool {
+            FIGURES_ON.with(|f| *f.borrow())
+        }
+        async fn queue_track_figures(&self) -> Result<(), String> {
+            FIGURES_SEND.with(|f| f.borrow().clone())?;
+            QUEUED_FIGURES.with(|q| *q.borrow_mut() += 1);
+            Ok(())
+        }
+    }
+    fn set_figures(on: bool) {
+        FIGURES_ON.with(|f| *f.borrow_mut() = on);
+        FIGURES_SEND.with(|f| *f.borrow_mut() = Ok(()));
+        QUEUED_FIGURES.with(|q| *q.borrow_mut() = 0);
+    }
+    fn queued_figures() -> usize {
+        QUEUED_FIGURES.with(|q| *q.borrow())
     }
     fn set_summary(mode: Option<&str>, tick: Option<Result<Tick, InsightError>>) {
         SUMMARY_MODE.with(|x| *x.borrow_mut() = mode.map(String::from));
@@ -496,6 +559,97 @@ mod tests {
             Err("job track:summary: d1 down".to_string())
         );
     }
+
+    /// Off: a `track:figures` message never reaches the step, and a check
+    /// queues none and reads nothing for it, whether it stored a report or not.
+    #[tokio::test]
+    async fn with_figures_off_nothing_of_them_runs() {
+        let now = utc("2026-12-11T15:00:00Z");
+        set_figures(false);
+        let base = std::rc::Rc::new(MemStore::default());
+        let e = es(&base);
+        let r = ok_runner();
+        assert_eq!(
+            run_job(now, "track:figures", &*base, &r).await,
+            Ok(
+                "job track:figures: disabled (TRACK_FIGURES_ENABLED or TRACK_ENABLED is not true); skipped"
+                    .to_string()
+            )
+        );
+        assert!(r.earnings_calls.borrow().is_empty());
+        for new_report in [true, false] {
+            assert_eq!(
+                track_figures_after_check(now, &r, &e, new_report).await,
+                None
+            );
+        }
+        assert_eq!(queued_figures(), 0);
+        assert_eq!(e.calls.get(), 0);
+        assert!(e.kv.borrow().is_empty() && base.kv.borrow().is_empty());
+        assert!(base.alerts.borrow().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_check_queues_figures_after_a_new_report_or_hourly() {
+        set_figures(true);
+        let base = std::rc::Rc::new(MemStore::default());
+        let e = es(&base);
+        let r = ok_runner();
+        let after = |at: &'static str, new_report: bool| {
+            let (r, e) = (&r, &e);
+            async move {
+                track_figures_after_check(utc(at), r, e, new_report)
+                    .await
+                    .unwrap()
+            }
+        };
+        const QUEUED: &str = "track:figures queued";
+        const NOT: &str = "track:figures queued within the hour; not queued";
+        // Never queued: due. The mark is written where the next check reads it.
+        assert_eq!(after("2026-12-11T15:00:00Z", false).await, QUEUED);
+        assert_eq!(e.kv.borrow()[figures::KV_QUEUED], "2026-12-11T15:00:00Z");
+        assert_eq!(after("2026-12-11T15:59:59Z", false).await, NOT);
+        // A new report queues one whatever the mark, and moves it.
+        assert_eq!(after("2026-12-11T15:30:00Z", true).await, QUEUED);
+        assert_eq!(after("2026-12-11T16:29:00Z", false).await, NOT);
+        assert_eq!(after("2026-12-11T16:30:00Z", false).await, QUEUED);
+        assert_eq!(queued_figures(), 3);
+        // A send that fails leaves the mark, so the next check tries again.
+        FIGURES_SEND.with(|f| *f.borrow_mut() = Err("queue down".into()));
+        assert_eq!(
+            after("2026-12-11T18:00:00Z", false).await,
+            "track:figures queue failed: queue down"
+        );
+        assert_eq!(e.kv.borrow()[figures::KV_QUEUED], "2026-12-11T16:30:00Z");
+        // A store error is a note, never the check's failure.
+        *e.fail_kv.borrow_mut() = Some(figures::KV_QUEUED.into());
+        let note = after("2026-12-11T18:05:00Z", false).await;
+        assert!(note.starts_with("track:figures: d1: kv"), "{note}");
+        set_figures(false);
+    }
+
+    #[tokio::test]
+    async fn a_figures_error_alerts_under_its_own_key() {
+        set_figures(true);
+        let s = MemStore::default();
+        let r = FakeRunner {
+            content_err: Some("figure_candidates: D1 down".into()),
+            content_calls: RefCell::new(vec![]),
+            earnings_calls: RefCell::new(vec![]),
+        };
+        let now = utc("2026-12-11T15:00:00Z");
+        let line = run_job(now, "track:figures", &s, &r).await.unwrap_err();
+        assert!(line.contains("track-figures: config error"), "{line}");
+        assert_eq!(*r.earnings_calls.borrow(), [EarningsStep::TrackFigures]);
+        let keys: Vec<String> = s.alerts.borrow().iter().map(|a| a.0.clone()).collect();
+        assert_eq!(keys, ["config:track-figures:2026-12-11"]);
+        assert_eq!(
+            run_job(now, "track:figures", &s, &ok_runner()).await,
+            Ok("job track:figures: polled".to_string())
+        );
+        set_figures(false);
+    }
+
     fn set_mode(m: Option<&str>) {
         MODE.with(|x| *x.borrow_mut() = m.map(String::from));
     }

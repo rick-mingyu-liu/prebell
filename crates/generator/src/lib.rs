@@ -25,7 +25,9 @@ use prebell_core::events::watch::StoreWatch;
 use prebell_core::insight::step::{self as insight_step, Tick};
 use prebell_core::ipo;
 use prebell_core::ipo::store::IpoStore;
-use prebell_core::jobs::{redact, run_job, track_summary_after_check, InsightError, JobRunner};
+use prebell_core::jobs::{
+    redact, run_job, track_figures_after_check, track_summary_after_check, InsightError, JobRunner,
+};
 use prebell_core::llm::{api_key_var, llm_from_env, unknown_provider};
 use prebell_core::providers::CountingHttp;
 use prebell_core::providers::LlmProvider;
@@ -569,16 +571,20 @@ impl JobRunner for Runner<'_> {
                         }
                         // Watchlist summaries, only while TRACK_SUMMARY_MODE
                         // is shadow (off: nothing is read or queued).
-                        let line = format!("{o:?}");
-                        Ok((
-                            match track_summary_after_check(t, self, store, store, o.read_document)
-                                .await
-                            {
-                                Some(note) => format!("{line}; {note}"),
-                                None => line,
-                            },
-                            false,
-                        ))
+                        let mut line = format!("{o:?}");
+                        if let Some(note) =
+                            track_summary_after_check(t, self, store, store, o.read_document).await
+                        {
+                            line = format!("{line}; {note}");
+                        }
+                        // Report figures, only while TRACK_FIGURES_ENABLED is
+                        // "true" (off: nothing is read or queued).
+                        if let Some(note) =
+                            track_figures_after_check(t, self, store, o.new_report).await
+                        {
+                            line = format!("{line}; {note}");
+                        }
+                        Ok((line, false))
                     }
                     // Before migration 0010: no alert, marked for 15 minutes.
                     Err(e) if track::missing_table(&e) => {
@@ -590,6 +596,13 @@ impl JobRunner for Runner<'_> {
                     }
                     Err(e) => Err(e),
                 }
+            }
+            EarningsStep::TrackFigures => {
+                // The switch is checked in `run_job`. Written by code: no
+                // model, no provider config but EDGAR's.
+                let edgar = self.edgar()?;
+                let line = track::figures::figures_tick(t, store, store, store, &edgar).await?;
+                Ok((line, false))
             }
             EarningsStep::Week => {
                 if !week::enabled(text(env, "WEEK_POST_ENABLED").as_deref()) {
@@ -740,6 +753,26 @@ impl JobRunner for Runner<'_> {
             .map_err(|e| e.to_string())?
             .send(Job {
                 job: "track:summary".into(),
+                at: None,
+            })
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    fn track_figures_on(&self) -> bool {
+        track::figures::enabled(
+            text(self.env, "TRACK_FIGURES_ENABLED").as_deref(),
+            text(self.env, "TRACK_ENABLED").as_deref(),
+        )
+    }
+
+    async fn queue_track_figures(&self) -> std::result::Result<(), String> {
+        self.store.insight_op();
+        self.env
+            .queue(queue_for("track:figures"))
+            .map_err(|e| e.to_string())?
+            .send(Job {
+                job: "track:figures".into(),
                 at: None,
             })
             .await

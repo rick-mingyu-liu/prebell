@@ -169,6 +169,9 @@ pub struct CheckOutcome {
     /// The document tried was read and its text stored (`doc` is `read`):
     /// what queues a watchlist summary (`jobs::track_summary_after_check`).
     pub read_document: bool,
+    /// A new original 10-Q or 10-K was stored: what queues its figures
+    /// (`jobs::track_figures_after_check`).
+    pub new_report: bool,
     /// Deadline rows written and dropped.
     pub deadlines: usize,
     pub dropped: usize,
@@ -429,6 +432,7 @@ pub async fn check_tick(
             _ => "none",
         };
         out.new_filings.push(s.accession.clone());
+        out.new_report |= Report::of_form(&s.form).is_some();
         w.filings.push(FilingRow {
             accession: s.accession.clone(),
             ticker: t.ticker.clone(),
@@ -794,6 +798,7 @@ mod tests {
         assert_eq!(o.errors, Vec::<String>::new());
         assert_eq!(o.doc, Some(format!("{NT}: read")));
         assert!(o.read_document);
+        assert!(o.new_report);
         assert_eq!(sent(&e), [NVDA_URL, NT_URL]);
         // The state read, the attempt and the final write.
         assert_eq!(w.ts.calls.get(), 3);
@@ -920,6 +925,7 @@ mod tests {
                 .unwrap();
             assert_eq!(o.doc, Some(format!("{acc}: read")));
             assert!(o.read_document);
+            assert!(!o.new_report);
             assert_eq!(sent(&e), [NVDA_URL, url.as_str()]);
             at += Duration::minutes(15);
         }

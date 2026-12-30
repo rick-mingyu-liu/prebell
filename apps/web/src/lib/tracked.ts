@@ -1,11 +1,11 @@
 /**
- * Read-only queries over Rick's watchlist tables (migrations/0010_tracked.sql; contract
+ * Read-only queries over Rick's watchlist tables (migrations/0010_tracked.sql, 0012_tracked_figures.sql; contract
  * docs/superpowers/specs/2026-12-11-watchlist-contract.md). The generator is the only writer.
  *
  * Every text column came from EDGAR and is rendered as plain text. Parsing is lenient: a malformed optional field
  * reads as absent; only a row without its key fields is dropped. A link is kept only on https://www.sec.gov/.
  * Before migration 0010 is applied the tables are missing: the page then shows the companies with their earnings
- * dates and no filings. Any other error surfaces.
+ * dates and no filings; before 0012, the filings without their figures. Any other error surfaces.
  */
 
 import { addDays, companyName, isDate } from "./earnings";
@@ -127,6 +127,32 @@ export interface TrackedNotice {
   reasonCut: boolean;
 }
 
+/** The metrics of a report's table, in the order it shows them. */
+const METRICS = ["revenue", "gross_profit", "operating_income", "net_income", "eps_diluted"] as const;
+
+export interface ReportFigure {
+  start: string;
+  end: string;
+  /** In the row's unit, as tagged: dollars, not thousands. May be negative. */
+  value: number;
+  /** A fourth quarter PreBell computed: the fiscal year less its first nine months. */
+  derived: boolean;
+}
+
+export interface FigureSpan {
+  current: ReportFigure;
+  previous: ReportFigure | null;
+  yearAgo: ReportFigure | null;
+}
+
+export interface FigureRow {
+  metric: (typeof METRICS)[number];
+  unit: "USD" | "USD/shares";
+  quarter: FigureSpan | null;
+  /** The fiscal year: a 10-K only. */
+  year: FigureSpan | null;
+}
+
 export interface TrackedFiling {
   accession: string;
   ticker: string;
@@ -147,6 +173,8 @@ export interface TrackedFiling {
   deadline: TrackedDeadline | null;
   /** PreBell's earnings check for this accession, when one is published in the page's language. */
   postSlug: string | null;
+  /** A 10-Q's or 10-K's figures beside earlier ones (never an amendment's). Null when not stored; never empty. */
+  figures: FigureRow[] | null;
 }
 
 export interface EarningsDate {
@@ -214,11 +242,11 @@ const instant = (v: unknown): string | null => {
   return s && /^\d{4}-\d{2}-\d{2}T/.test(s) && !Number.isNaN(Date.parse(s)) ? s : null;
 };
 
-/** True for the error D1 (and SQLite) gives for a tracked_* table before migration 0010. */
+/** True for the error D1 (and SQLite) gives for a tracked_* table before its migration. */
 const isMissingTable = (e: unknown): boolean =>
   /no such table: tracked_/.test(String(e instanceof Error ? e.message : (e as { message?: unknown } | null)?.message ?? e));
 
-/** `read()`, or `empty` when the watchlist tables do not exist yet; any other error is thrown. */
+/** `read()`, or `empty` when its watchlist table does not exist yet; any other error is thrown. */
 async function unlessMissing<T>(read: () => Promise<T>, empty: T): Promise<T> {
   try {
     return await read();
@@ -257,6 +285,48 @@ export function toDeadline(r: DeadlineRow): TrackedDeadline | null {
   };
 }
 
+const obj = (v: unknown): Record<string, unknown> | null =>
+  v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+
+function toFigure(v: unknown): ReportFigure | null {
+  const o = obj(v);
+  const start = date(o?.start);
+  const end = date(o?.end);
+  if (!o || !start || !end || typeof o.value !== "number" || !Number.isFinite(o.value)) return null;
+  return { start, end, value: o.value, derived: o.derived === true };
+}
+
+function toSpan(v: unknown): FigureSpan | null {
+  const o = obj(v);
+  const current = toFigure(o?.current);
+  return o && current ? { current, previous: toFigure(o.previous), yearAgo: toFigure(o.year_ago) } : null;
+}
+
+/** A stored table's rows in the page's order, or null when none is left (contract section 8). */
+export function toFigures(raw: unknown, form: "10-Q" | "10-K"): FigureRow[] | null {
+  let table: Record<string, unknown> | null = null;
+  try {
+    table = typeof raw === "string" ? obj(JSON.parse(raw)) : null;
+  } catch {
+    return null;
+  }
+  if (table?.v !== 1 || !Array.isArray(table.rows)) return null;
+  const stored: unknown[] = table.rows;
+  const rows = METRICS.flatMap((metric): FigureRow[] => {
+    const unit = metric === "eps_diluted" ? "USD/shares" : "USD";
+    for (const row of stored) {
+      const r = obj(row);
+      if (!r || r.metric !== metric || r.unit !== unit) continue;
+      const quarter = toSpan(r.quarter);
+      // A 10-Q's table is its quarter alone; a year stands beside the previous year only.
+      const year = form === "10-K" ? toSpan(r.year) : null;
+      if (quarter || year) return [{ metric, unit, quarter, year: year && { ...year, yearAgo: null } }];
+    }
+    return [];
+  });
+  return rows.length > 0 ? rows : null;
+}
+
 interface FilingRow {
   accession: unknown;
   ticker: unknown;
@@ -278,7 +348,12 @@ interface FilingRow {
   body_cut: unknown;
 }
 
-export function toFiling(r: FilingRow, deadlines: TrackedDeadline[]): TrackedFiling | null {
+/** `figures` is each report's stored table (JSON) by accession. */
+export function toFiling(
+  r: FilingRow,
+  deadlines: TrackedDeadline[],
+  figures: ReadonlyMap<string, unknown> = new Map(),
+): TrackedFiling | null {
   const accession = str(r.accession);
   const ticker = str(r.ticker);
   const form = str(r.form);
@@ -311,6 +386,7 @@ export function toFiling(r: FilingRow, deadlines: TrackedDeadline[]): TrackedFil
       deadlines.find((d) => d.filedAccession === accession) ??
       (NOTICE_FORMS.includes(form) ? (deadlines.find((d) => d.noticeAccession === accession) ?? null) : null),
     postSlug: slug && SLUG.test(slug) ? slug : null,
+    figures: form === "10-Q" || form === "10-K" ? toFigures(figures.get(accession), form) : null,
   };
 }
 
@@ -346,6 +422,18 @@ async function readDeadlines(db: D1Like): Promise<TrackedDeadline[]> {
     .bind(...TRACKED_TICKERS)
     .all<DeadlineRow>();
   return results.flatMap((r) => toDeadline(r) ?? []);
+}
+
+/** The tracked companies' finished figures tables (JSON), one per 10-Q or 10-K, by accession. */
+async function readFigures(db: D1Like): Promise<Map<string, unknown>> {
+  const { results } = await db
+    .prepare(
+      `SELECT accession, figures FROM tracked_figures
+       WHERE state = 'done' AND ticker IN (${placeholders(TRACKED_TICKERS.length)})`,
+    )
+    .bind(...TRACKED_TICKERS)
+    .all<{ accession: string; figures: unknown }>();
+  return new Map(results.map((r) => [r.accession, r.figures]));
 }
 
 // The page's earnings check for a filing: its run's post, shown when its English text is published and the page's
@@ -461,23 +549,24 @@ export function companySummaries(
 }
 
 /**
- * Everything the watchlist page shows, in three D1 reads run together: the earnings dates, the deadline rows, and
- * the latest filings with their notices and earnings checks. `today` is the ET day.
+ * Everything the watchlist page shows, in four D1 reads run together: the earnings dates, the deadline rows, the
+ * latest filings with their notices and earnings checks, and the reports' figures. `today` is the ET day.
  */
 export async function loadWatchlist(db: D1Like, lang: Lang, today: string): Promise<Watchlist> {
   const last = addDays(today, AHEAD_DAYS);
   // A day's margin: the notice flag is by filing date (an ET day), the read by acceptance instant (UTC).
   const noticesSince = `${addDays(today, -NOTICE_FLAG_DAYS - 1)}T00:00:00Z`;
-  const [earnings, deadlines, rows] = await Promise.all([
+  const [earnings, deadlines, rows, figures] = await Promise.all([
     readEarnings(db, today, last),
     unlessMissing(() => readDeadlines(db), []),
     unlessMissing(() => readFilings(db, lang, noticesSince), []),
+    unlessMissing(() => readFigures(db), new Map<string, unknown>()),
   ]);
   // A recent notice among the latest 40 comes back twice (UNION ALL keeps each part on the acceptance index).
   const seen = new Set<unknown>();
   const all = rows
     .filter((r) => !seen.has(r.accession) && seen.add(r.accession))
-    .flatMap((r) => toFiling(r, deadlines) ?? []);
+    .flatMap((r) => toFiling(r, deadlines, figures) ?? []);
   return {
     companies: companySummaries(earnings, deadlines, all, today),
     ahead: datesAhead(earnings, deadlines, today, last),
