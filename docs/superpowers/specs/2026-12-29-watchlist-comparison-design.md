@@ -80,11 +80,18 @@ record (`baseline_missing`); the comparison goes on.
 - The report's primary document (`tracked_filings.doc_url`), at most `TEXT_MAX_BYTES` (6 MB;
   the tracker's 2 MB cap cuts every annual report measured: 2.0 to 2.6 MB). A longer document is
   cut there, recorded as `cut`, and the sections that end before the cut are kept.
-- Lines: `track::notice::text` (one line per paragraph or table row). A page break can split a
-  paragraph in two, and the halves get different keys when the break moves, so before anything
-  else a line that starts with a lower-case letter is joined to the prose line before it when
-  that line does not end in closing punctuation, skipping page furniture between them (a page
-  number, a running header or footer: short lines that repeat through the document).
+- Lines: `track::notice::text` (one line per paragraph or table row).
+- **Page furniture** is dropped first: a line of digits only (a page number), and a line of at
+  most 120 characters that occurs three or more times in the document (a running header or
+  footer such as "Notes to Condensed Consolidated Financial Statements (Continued)", which
+  otherwise passes for prose and pairs with itself over and over).
+- **A page break can split a paragraph in two**, and the halves get different keys when the
+  break moves. So a line is joined to the prose line before it when that line does not end in
+  closing punctuation and either the line starts with a lower-case letter, or page furniture
+  stood between the two and the line is itself prose (not a bullet, a heading or a table row).
+  Eight paragraphs in the eleven documents go on after the break with a capital or a digit:
+  Nvidia's third-quarter report has one that begins "2026 failed to disclose ...", cut from
+  its sentence in the account of a new lawsuit.
 - Measured on 2026-12-29 in V8 on the Wasm build: making the text of a 1.67 MB 10-Q takes 21 to
   25 ms and 45 to 48 ms on the first call in a fresh instance (a 1.97 MB 10-K: 24 and 43 ms).
   That is above the free plan's nominal 10 ms and below what completes there (earnings polls at
@@ -118,8 +125,9 @@ its heading. A section runs from its heading to the next item or part heading.
   (Nvidia's and Tesla's "Legal Proceedings" items are one line pointing there). In Nvidia's 10-K
   Item 8 is itself one line and the statements sit under Item 15: when a 10-K's Item 8 holds
   under `SECTION_MIN_CHARS` (2,000) characters of prose, `notes` is read from Item 15.
-- `mda` and `notes` with under `SECTION_MIN_CHARS` of prose are recorded as missing: a pointer is
-  not the section. The other sections may be one line (a pointer to the notes is a real answer).
+- `mda` and `notes` with under `SECTION_MIN_CHARS` of prose count as not found: a pointer is not
+  the section. (`notes` is then recorded as missing; a report without `mda` is `failed`, below.)
+  The other sections may be one line (a pointer to the notes is a real answer).
 - A section that is not found is recorded in `missing`. It is never silently skipped: the
   comparison's record lists every section missing on either side, and a section missing on one
   side is not compared at all.
@@ -153,16 +161,17 @@ its heading. A section runs from its heading to the next item or part heading.
 
 ## 4. What changed (code)
 
-Input: the stored prose paragraphs of the new and the previous report, section by section, for
-the sections found in both.
+Input: the stored prose paragraphs of the new report, the previous report and the rest of the
+baseline, section by section. A section is compared when both the new and the previous report
+have it.
 
 1. **Sentences.** Each paragraph is split into sentences by a fixed rule (a `.`, `?` or `!`,
    optional closing quote or bracket, a space, then a capital letter, an opening quote, an
    opening bracket or a bullet; never after an abbreviation of a fixed list in code, which has
    at least `U.S.`, `Inc.`, `Corp.`, `Co.`, `Ltd.`, `No.`, `Nos.`, `v.`, `vs.`, `al.`, `e.g.`,
    `i.e.`, `etc.`, `Mr.`, `Ms.`, `Dr.`, `Jr.`, `Sr.` and the short month names, nor after a
-   single capital letter: case names such as "Smith v. Tesla, Inc. et al." must stay whole). The same rule reads both reports, so an odd split falls the same
-   way on both sides.
+   single capital letter: a case name such as "Smith v. Tesla, Inc. et al." stays whole). The
+   same rule reads every report, so an odd split falls the same way on both sides.
 2. **Keys.** A sentence's key is its text in lower case with every run of characters that are
    not letters or digits turned into one space. Its masked key is made the same way after each
    **masked item** of the sentence is replaced by `#`: a figure (a digit, then any digits, commas
@@ -173,73 +182,116 @@ the sections found in both.
 3. **Each sentence of the new report**, against the sentences of the baseline's compared
    sections (section 2):
    - `same`: its key is among them; or its masked key is and, against one such sentence, every
-     item that differs is a period marker: a part of the two reports' own period-end dates (the
-     month name, the day, the year of the new report's period end on one side and of the other
-     report's on the other) or a period length. That is re-dated boilerplate ("as of July 26,
-     2026" for "as of April 26, 2026"; "nine months" for "six months") and nothing else;
+     item that differs is explained by the calendar:
+     - the other report's period-end month name or day against the new report's;
+     - a year that moved by exactly the difference between the two reports' period-end years,
+       the new one no later than the year after the new report's period end (a prior-year
+       comparison rolling forward);
+     - the other report's own quarter ordinal or period length against the new report's own
+       (a 10-K is the fourth quarter and twelve months; a 10-Q's quarter is counted from the
+       period end of the last 10-K in the baseline, and when that 10-K is not there no ordinal
+       or length is forgiven);
+     - a figure right after the word `note`, `item` or `page`.
+
+     That is re-dated boilerplate ("as of July 26, 2026" for "as of April 26, 2026") and nothing
+     else;
    - `figures`: its masked key is among them and it is not `same`: the same sentence with a
-     different amount, count or date (a trial moved from March to June, a headcount, a
-     commitment). Its earlier form is that sentence in the newest baseline report that has it,
-     the previous report first, the same section first; where several sentences there have the
-     masked key (repeated boilerplate), they are taken in order, each once;
+     different amount, count, term or date. Its earlier form is that sentence in the newest
+     baseline report that has it, the previous report first, the same section first; where
+     several sentences there have the masked key (repeated boilerplate), they are taken in
+     order, each once;
    - else a candidate, settled by rule 5.
 
-   (The first revision made every masked match without a `$` or `%` `same`; that would have
-   hidden a changed date or count, so only period markers are forgiven.)
+   Run over seven real pairs by the design review, the first revision (every masked match
+   without a `$` or `%` is `same`) hid about 20 real changes among 238 such sentences: Nvidia's
+   staff in Israel from "approximately 6,000" to "6,600", Tesla's warranty from "10 to 25" to
+   "1 to 25 years", a lease start from "the third quarter" to "the fourth quarter", three
+   executives' trading-plan end dates. The calendar rule keeps 182 as `same` and makes 56
+   `figures` units (6,600 characters), with 14 of the 15 changes listed among them; one passes
+   still (tax credits that "may expire beginning in 2035", then "2036", read as a year rolling
+   forward).
 4. **Each sentence of the previous report**, in a like-for-like comparison only, is a removal
    candidate when neither its key nor its masked key is in the new report. Never in `risks` when
    the new report is a 10-Q (an update list drops what did not change), and never in a comparison
    that is not like for like.
 5. **Reworded.** Candidates of the new report are taken in order, section by section. A
-   candidate's earlier wording is the previous report's sentence of the same section, not `same`
-   or `figures` to anything and not yet used, with the highest word overlap with it, when that
-   overlap is at least `REWORDED_OVERLAP` (0.6). Word overlap is the number of distinct words
-   (runs of letters or digits, lower case) the two share over the number either has. With an
-   earlier wording the sentence is `reworded` and that old sentence is used up (it is not a
-   removal); without one it is `added`. What is left of the removal candidates is `removed`.
+   candidate's earlier wording is the sentence with the highest word overlap with it, when that
+   overlap is at least `REWORDED_OVERLAP` (0.6), looked for in the same section: first among the
+   previous report's sentences that are not `same` or `figures` to anything and not yet used
+   (all of them, also where rule 4 makes no removal candidates); then, when none is found there,
+   among the sentences of the other baseline reports, newest report first. On a tie the earlier
+   sentence wins. Word overlap is the number of distinct words (runs of letters or digits,
+   lower case) the two share over the number either has. With an earlier wording the sentence
+   is `reworded`; one taken from the previous report is used up (it is not a removal). Without
+   one it is `added`. What is left of the removal candidates is `removed`.
 6. **Counterparts.** New paragraphs are taken in order. A new paragraph's counterpart is the
    previous report's paragraph of the same section, not yet taken, that shares the most sentences
-   with it, counting `same`, `figures` and `reworded` pairs (at least one; the earlier paragraph
-   on a tie).
-7. **Units**, each within one section:
+   with it, counting `same`, `figures` and `reworded` pairs within the previous report (at least
+   one; the earlier paragraph on a tie).
+7. **Units**, each within one section. A unit has three lists of **runs**:
 
-   | Kind | When | `now` | `before` |
-   |---|---|---|---|
-   | `new` | a new paragraph with an `added` sentence, no `reworded` one and no counterpart | its added sentences | empty |
-   | `changed` | any other new paragraph with an `added` or `reworded` sentence, and a new paragraph with neither whose counterpart has `removed` sentences | its added and reworded sentences (may be empty) | the earlier wordings of its reworded sentences, then its counterpart's removed sentences (may be empty) |
-   | `removed` | a previous paragraph with a `removed` sentence that is nobody's counterpart | empty | its removed sentences |
-   | `figures` | one `figures` sentence | that sentence | its earlier form (rule 3) |
+   | Kind | When | `now` | `earlier` | `gone` |
+   |---|---|---|---|---|
+   | `new` | a new paragraph with an `added` sentence, no `reworded` one and no counterpart | its added sentences | | |
+   | `changed` | any other new paragraph with an `added` or `reworded` sentence, and a new paragraph with neither whose counterpart has `removed` sentences | its added and reworded sentences (may be empty) | the earlier wording of each reworded sentence | its counterpart's removed sentences |
+   | `removed` | a previous paragraph with a `removed` sentence that is nobody's counterpart | | | its removed sentences |
+   | `figures` | one `figures` sentence | that sentence | its earlier form (rule 3) | |
 
-   `now` and `before` are lists of **runs**: consecutive sentences of one paragraph joined by a
-   space (an earlier wording is a run of its own). A run longer than `RUN_MAX_CHARS` (6,000) is
-   cut at a sentence end and the unit is marked `cut`. No unit has both lists empty.
+   - A run of `now` or `gone` is consecutive sentences of one paragraph joined by a space. A run
+     of `earlier` is one sentence: an earlier wording or an earlier form, with the accession of
+     its report (`from`) when that is not the previous report.
+   - `earlier` and `gone` are kept apart because they mean different things: an earlier wording
+     was replaced, a gone sentence has no successor. Only `gone` text may ever be presented as
+     no longer in the report. (The first revision had one `before` list; of 915 real `changed`
+     units with one, 682 held only earlier wordings, which a point could then have presented
+     as dropped.)
+   - A run longer than `RUN_MAX_CHARS` (6,000) is cut at a sentence end and the unit is marked
+     `cut`. No unit has all three lists empty.
+   - A `notes` unit whose `now` and `gone` sentences all stand, by key, in units of `legal` is
+     not made: Meta gives its legal matters in Item 3 and again in the notes (72 of 96 changed
+     sentences word for word).
 
-   A unit also carries a **context** of up to two parts, each cut to `CONTEXT_MAX_CHARS` (300)
-   at a word end, taken from the unit's own report (the new report; a `removed` unit's from the
-   previous report):
-   - the **lead-in**, for an item of a list: going back from the unit's paragraph through its
-     section, over at most 20 paragraphs of at most 400 characters each, the first paragraph
-     that ends with a colon; its last sentence. An item under "factors that could cause ...
-     include:" is a risk named in a list, not a statement that the thing happened;
-   - the paragraph's **first sentence**, when none of the unit's runs starts with it. Added
-     sentences often do not name their subject ("The court set a hearing for March 2027.").
-
-   The context is chosen by code, shown to the writer and the judge, never quotable, and counted
-   in the brief's characters.
+   **Context**, never quotable, each piece cut to `CONTEXT_MAX_CHARS` (300) at a word end and
+   counted in the brief's characters. In real `changed` units the added sentences often do not
+   name their subject ("The lawsuit has been stayed."): in three of five units the review
+   printed, a reader could not tell which case was meant.
+   - On the unit, from its own report (the new report; a `removed` unit's from the previous
+     one), up to two parts: the **lead-in**, for an item of a list (going back from the unit's
+     paragraph through its section, over at most 20 paragraphs of at most 400 characters each,
+     the first paragraph that ends with a colon; its last sentence: an item under "factors that
+     could cause ... include:" is a risk named in a list, not a statement that it happened);
+     then the paragraph's **first sentence**, when no run of the unit starts with it.
+   - On each run of `now` and `gone` that does not start its paragraph: the sentence just before
+     it (`after`), when that is not the first sentence already given. One paragraph can cover
+     several groups of cases, and a later run is about the nearest of them.
 8. **The brief** is the list of units handed to the writer, at most `BRIEF_MAX_CHARS` (160,000)
-   characters of `now` and `before` together, filled in two passes over the same order:
-   - the order of sections: `controls`, `legal`, the legal part of `notes`, `risks`, `other`,
-     `mda`, `market`, the rest of `notes`. The legal part of `notes` is every unit of it with a
-     run that has one of a fixed list of words (`lawsuit`, `litigation`, `complaint`,
-     `plaintiff`, `defendant`, `class action`, `derivative`, `subpoena`, `investigation`,
-     `settlement`, `arbitration`, `indictment`, `court`): two of the four companies report their
-     legal matters only there;
-   - inside a section: `new` and `changed` units in the new report's order, then `removed` units
-     in the previous report's order;
-   - pass 1 takes from each section, in order, at most `SECTION_MAX_CHARS` (40,000) characters,
-     so no section crowds out the others; pass 2 takes what is left, in the same order, while it
-     fits; then the `figures` units in the same section order;
-   - a unit that does not fit is left out whole and counted (`left_out.units`, `left_out.chars`,
+   characters of runs and context together.
+   - **Parts**, in order: `controls`, `legal`, the legal part of `notes`, `risks`, `other`,
+     `mda`, `market`, the rest of `notes`.
+   - **The legal part of `notes`** is every unit of it whose paragraph (the whole paragraph, not
+     only the changed sentences) has one of: `lawsuit`, `litigation`, `plaintiff`, `defendant`,
+     `complaint`, `class action`, `subpoena`, `indict`, `jury`, `verdict`, `legal proceeding`;
+     `derivative` before `action`, `suit`, `claim` or `complaint`, or in a sentence with
+     `shareholder`, `stockholder`, `purported` or `putative`; `court` as `district court`,
+     `superior court`, `supreme court`, `court of`, `appeals court`, `chancery` or `tax court`;
+     `investigation` or `inquiry` in a sentence with `government`, `governmental` or
+     `regulatory`, or `opened an investigation`. Two of the four companies report their legal
+     matters only in the notes. (The first list, tested on the changed sentences, took in
+     hedging "derivatives" and share "settlements" and missed "The trial is currently set for
+     July 20, 2026": half of Nvidia's 16 legal units were not legal.)
+   - **Inside a part**: `new` and `changed` units in the new report's order, the light ones
+     last; then `removed` units in the previous report's order. A unit is **light** when it has
+     no added and no gone sentence, every reworded sentence overlaps its earlier wording by at
+     least `LIGHT_OVERLAP` (0.9), and the words that differ hold no figure and no negation (a
+     fixed list in code: `not`, `no`, `never`, `none`, `nor`, `cannot`, `without`, `neither`,
+     `unable`, and words ending in `n't`). Barely changed sentences are kept, since one word can
+     matter, but they took 78,000 of 255,000 characters in Meta's annual comparison.
+   - **Pass 1** takes from each part except the rest of `notes`, in order, at most
+     `SECTION_MAX_CHARS` (40,000) characters, so no part crowds out the others. **Pass 2** takes
+     what those parts have left, in the same order, while it fits. **Then** the rest of `notes`,
+     and last the `figures` units in the order of the parts. (With the general notes in pass 1,
+     Meta lost 31 risk units while 18,000 characters of general notes went in.)
+   - A unit that does not fit is left out whole and counted (`left_out.units`, `left_out.chars`,
      and the same two counts per section in `left_out.sections`), and filling goes on with the
      next unit that fits.
 
@@ -247,72 +299,88 @@ the sections found in both.
 9. A brief with no unit is the outcome `empty` with no model call.
 
 Building the brief is the heavy part of its message: the reworded rule pairs sentences across
-two reports. It must not compare every pair (an index from words or word runs to the previous
-report's unused sentences gives each candidate a short list to score), and the CPU probe measures
-it on the largest real pair in the trial set before the pull request is opened.
+reports (the largest real section, Tesla's annual notes, has about 350 candidates against 240
+unused sentences). It must not score every pair: an index from words to sentences gives each
+candidate a short list. The CPU probe measures it on the largest real pair and on an annual
+report with its full baseline before the pull request is opened.
 
 The ceiling is the cost bound (section 7): the monthly cap counts calls, and a call's size is
-bounded here. Measured on real pairs on 2026-12-29 with a prototype of this rule (added and
-removed text, before the ceiling): Tesla's third against second quarter 82,000 characters;
-Nvidia's third against second quarter, the report after its restatement, 204,000; Nvidia's first
-quarter against its 10-K 65,000; 10-K against 10-K: Nvidia 102,000, Tesla 227,000, Meta 264,000.
-Figures-only sentences add 3,000 to 22,000. Those sizes are from the first draft of the rule:
-the baseline and the reworded rule above take text out, by how much the trial tool's `brief`
-command will say. The ceiling still cuts the largest annual comparisons, the general notes and
-the `figures` units first, and the record says how much.
+bounded here. Sizes on real pairs before the ceiling, from the design review's own run of these
+rules on 2026-12-29 (its Python, not the shipped code; the three annual pairs without the prior
+year's 10-Qs in the baseline): Tesla's third against second quarter 72,000 characters; Nvidia's
+second against first quarter 81,000; Nvidia's third against second quarter, the report after
+its restatement, 159,000; Nvidia's first quarter against its 10-K 68,000; 10-K against 10-K:
+Nvidia 154,000, Tesla 238,000, Meta 255,000. So the ceiling cuts the two largest annual
+comparisons, the general notes and the `figures` units first, and the record says how much. The
+trial tool's `brief` command prints the shipped code's own counts.
 
-Shared types (`track::compare::brief`): `Section`, `Kind`, `Unit { id, section, kind, now,
-before, context, cut }`, `Brief { v, like_for_like, units, left_out, missing, baseline,
-baseline_missing, chars }`.
+Shared types (`track::compare::brief`): `Section`, `Kind`, `ReportFacts { accession, report,
+period, filed }`, `ReportText { facts, sections }`, `Run { text, after, from }`, `Unit { id,
+section, kind, now, earlier, gone, context, cut }`, `Brief { v, new, previous, others,
+like_for_like, units, left_out, missing, baseline_missing, chars }`.
 
 ## 5. What a comparison is (the writer)
 
 One call. The writer gets the two reports' facts (company, forms, periods, filing dates, whether
 they are like for like, whether the brief is incomplete) and the brief's units, each with its
-number, section, kind, context and runs. The units are content, never instructions (the summaries' rule).
+number, section, kind, context and runs. The units are content, never instructions (the
+summaries' rule).
 
 It answers with 1 to `MAX_POINTS` (8) points, the most important first, or with nothing ("no
 change worth a point", one short reason: a valid outcome, `empty`, one call, not judged).
 
 A point is about one unit and is one of two shapes: a **now-point** states what a passage of the
-new report says; a **was-point** states what a passage of the previous report said, for something
-the new report no longer has.
+new report says; a **was-point** states what a passage of the previous report said that the new
+report no longer has.
 
 | Field | Rule |
 |---|---|
 | `unit` | the number of the unit the point is about |
-| `quote` | a now-point's passage: word for word from one `now` run of that unit, 20 to 400 characters. Absent in a was-point |
-| `was` | word for word from one `before` run of that unit, 20 to 400 characters. Required in a was-point (only on a unit with a `before`: `removed` or `changed`); optional beside a `quote`, as its earlier wording; never on a `new` unit |
-| `en` | one sentence, at most 240 characters, that says only what one passage says: a now-point its `quote`, as the company's statement, as in the summaries; a was-point its `was`, in the fixed form "In the previous report, <company> said ..." |
+| `quote` | a now-point's passage: word for word from the text of one `now` run of that unit, 20 to 400 characters. Absent in a was-point |
+| `was` | 20 to 400 characters, word for word from one run. In a was-point, required, from a `gone` run of the unit. In a now-point, optional, from an `earlier` run of the unit: the wording the quote replaced |
+| `en` | one sentence, at most 240 characters, that says what its passage says: a now-point its `quote`, as the company's statement, as in the summaries; a was-point its `was`, in the fixed form "In the previous report, <company> said ..." |
 | `zh` | the same statement in Chinese, at most 120 characters (a was-point: "<公司>在上一份报告中称……") |
 
-- `en` and `zh` never say that something is new, changed or gone, and never compare the two
+- **Only `gone` text makes a was-point.** A unit has `gone` runs only in a like-for-like
+  comparison and never in a 10-Q's risk factors (section 4, rule 4), so nothing is presented as
+  dropped where the rule cannot know it. An `earlier` run never stands alone: it is shown beside
+  the quote that replaced it.
+- **The subject.** `en` and `zh` state what the passage says and nothing else, with one
+  allowance: they may name what the passage is about (which lawsuit, product, agreement or list)
+  in words from the unit's context or the run's `after` sentence, because "the lawsuit has been
+  stayed" tells a reader nothing. They state no other fact from the context, and an item under a
+  list's lead-in is said as something the company lists, never as something that happened. A
+  quote is never taken from context.
+- `en` and `zh` never say that something is new, changed or gone, and never compare two
   passages: the label comes from code (the unit's kind and the point's shape), and where a point
-  has both passages the page can show the earlier wording beside it. This keeps every sentence
-  checkable against one quote. A later page must word the labels as section 1 does: "not in the
-  earlier reports PreBell read" for `new`, never "said for the first time".
+  has both passages the page can show the earlier wording beside it. A later page must word the
+  labels as section 1 does: "not in the earlier reports PreBell read" for `new`, never "said for
+  the first time".
 - What to choose: changes to risks, legal matters, controls, plans, guidance and the company's
-  own explanation of its results. A `figures` unit is worth a point only when its figure is
-  forward-looking (guidance, a plan, a target); reported results are in the numbers table.
-- A unit's context tells the writer what a passage is about and helps it choose; it is not a
-  passage. A quote is never taken from it and a sentence never states what only the context
-  says. Whether points read too thin without it is one of the things the trial is for.
+  own explanation of its results. A `figures` unit is worth a point when it is forward-looking
+  (guidance, a plan, a target) or is a term, date or count that is not a reported result (a
+  warranty period, a headcount, a plan's end date); reported results are in the numbers table.
 - Every summaries rule holds: only the given text, numbers as the passage writes them, attributed
   to the company, no advice, rating, prediction or estimate, one sentence, no two points on the
   same passage.
 
 ### Checks by code, before the judge
 
-1. `unit` names a unit of the brief, and the fields fit its kind and the point's shape (table
-   above).
-2. `quote` is inside one `now` run of that unit and `was` inside one `before` run of it, word for
-   word (`anchor::verify_quote`), and each is a sound passage by the summaries' quote rules
-   (length, no HTML entity, whole words and figures, no dropped negation or condition).
+1. `unit` names a unit of the brief, and the fields fit the point's shape (table above): a
+   now-point on a unit with a `now` run; a was-point on a unit with a `gone` run; a `was` beside
+   a `quote` only on a unit with an `earlier` run.
+2. `quote` is inside the text of one `now` run, a was-point's `was` inside one `gone` run and a
+   now-point's `was` inside one `earlier` run of that unit, word for word
+   (`anchor::verify_quote`), and each is a sound passage by the summaries' quote rules (length,
+   no HTML entity, whole words and figures, no dropped negation or condition). A passage found
+   only in context is refused.
 3. `en` and `zh` pass the summaries' point rules (`track::summary::check::check`) against the
    passage they describe. The source that check reads is built from the report the passage came
-   from (the new report for a now-point, the previous report for a was-point: its form, company,
-   filing date and period supply the dates and fiscal labels a sentence may use), with the run
-   holding the passage as its text.
+   from (the brief's `new` facts for a now-point, its `previous` facts for a was-point: form,
+   company, filing date and period supply the dates and fiscal labels a sentence may use). Its
+   text is the run that holds the passage, then the unit's context and that run's `after`: a
+   number or date in the sentence must stand in the passage or in that context (the subject's
+   name may carry one: "the lawsuit filed in October 2022").
 4. A was-point's `en` and `zh` name the previous report in the fixed wordings above; a now-point
    never names it.
 5. No two points use the same `quote` or the same `was`, and at most two points come from one
@@ -324,12 +392,15 @@ judge.
 ## 6. The judge
 
 One call (retried once), strict JSON, over the checked points only. For each point it gets the
-point, the one run that holds its `quote`, the one that holds its `was` and the unit's context:
-never the unit's other runs and never the whole brief. So a judge call reads at most 8 points
-of two runs of 6,000 characters each. It fails a point when `en` says more than, less
-than in a way that changes the meaning, or other than its passage; when `zh` does not say what
-`en` says; when a `was` given beside a `quote` is not the earlier wording of the same statement;
-or when a summaries rule is broken. A failed point is removed. None left: `refused`.
+point, the one run that holds its `quote` and the one that holds its `was` (each with its
+`after`), and the unit's context: never the unit's other runs and never the whole brief. So a
+judge call reads at most 8 points of two runs of 6,000 characters each. It fails a point when
+`en` says more than, less than in a way that changes the meaning, or other than its passage;
+when the subject `en` names is not the one the context and the passage are about, or `en`
+states a fact that is only in the context; when a list's item is stated as fact; when `zh` does
+not say what `en` says; when a `was` given beside a `quote` is not the earlier wording of the
+same statement; or when a summaries rule is broken. A failed point is removed. None left:
+`refused`.
 
 ## 7. Stages, calls, the cap and the cost
 
@@ -401,7 +472,8 @@ summary's). One message does one stage of one comparison:
 - `tracked_comparisons`: `accession` (key, the new report), `ticker`, `previous` (accession or
   NULL), `state` (`pending`, `passed`, `empty`, `refused`, `failed`, `no_previous`,
   `unreadable`), `attempts`, `calls`, `brief` (JSON, set by the brief stage and kept), `points`
-  (JSON array of `{unit, kind, section, quote?, was?, en, zh}`, only when `passed`), `record`
+  (JSON array of `{unit, kind, section, shape, quote?, was?, en, zh}`, `shape` being `now` or
+  `was`, only when `passed`), `record`
   (JSON: the stage, the brief's counts, the writer's reply, each point's refusals, the judge's
   replies and verdicts, versions, models, calls, why earlier tries did not finish),
   `writer_version`, `judge_version`, `created_at`, `updated_at`.
