@@ -497,9 +497,13 @@ report no longer has.
    now-point's `was` inside one `earlier` run of that unit, word for word
    (`anchor::verify_quote`), and each is a sound passage by the summaries' quote rules (length,
    no HTML entity, whole words and figures, no dropped negation or condition). A passage found
-   only in context is refused. So is a `quote` that also stands in an `earlier` or `gone` run of
-   its unit, and a `was` that also stands in a `now` run: a point must rest on words that
-   differ, not on the unchanged part of a reworded sentence.
+   only in context is refused. **A point must rest on words that differ:** a now-point's
+   `quote` is refused when it stands in an `earlier` or `gone` passage of any unit of the
+   brief, and any `was` when it stands in a `now` passage of any unit; the refusal names that
+   unit. "Stands" is by section 4's keys on word boundaries (so capitals, a hyphen or
+   punctuation make no difference) and counts words that differ only by the calendar as the
+   same. This is what keeps a point off the unchanged part of a reworded sentence, and off the
+   old account of a matter the report describes anew in another passage.
 3. `en` and `zh` pass the summaries' point rules (`track::summary::check::check`) against the
    passage they describe. The source that check reads is built from the report the passage came
    from (the brief's `new` facts for a now-point, its `previous` facts for a was-point: form,
