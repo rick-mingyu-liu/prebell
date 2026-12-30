@@ -289,8 +289,7 @@ have it.
    used (all of them, also where rule 4 makes no removal candidates); then, when none is found
    there, among the sentences of the other baseline reports, newest report first, that do not
    stand in the new report by key or masked key (a sentence still there was not replaced). An
-   earlier wording is the sentence with the highest word overlap with the candidate among those
-   that qualify, on a tie the earlier one. A sentence qualifies when:
+   earlier wording is found among the sentences that qualify. A sentence qualifies when:
    - its key contains the candidate's key, or is contained in it, on word boundaries, the
      shorter of them at least `CONTAIN_MIN_WORDS` (6) words, whatever the overlap: a sentence
      that was only extended or cut short ("... filed their notice of appeal." becoming "...
@@ -299,9 +298,14 @@ have it.
      is the number of distinct words (runs of letters or digits, lower case) the two share over
      the number either has.
 
-   (A contained sentence does not go before a closer one: the build that took it first showed a
+   The earlier wording is the contained (or containing) sentence with the highest overlap,
+   unless another sentence has a higher one of at least `LIGHT_OVERLAP` (0.9); without a
+   contained one, the sentence with the highest overlap; on a tie the earlier sentence. Both
+   halves are measured on the 21 real comparisons. Taking the contained one always showed a
    sentence of Tesla's about a new accounting standard beside another standard's one line, at
-   an overlap of 0.33, while its own earlier form, at 0.96, was there.)
+   0.33, while its own earlier form, at 0.96, was there. Taking the highest overlap always
+   took from a sentence of Meta's the one it had extended (0.57) and gave it its neighbour
+   (0.63).
 
    With an earlier wording the sentence is `reworded`; one taken from the previous report is
    used up (it is not a removal). Then **the words still stand**: a candidate of at least

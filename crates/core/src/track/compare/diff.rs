@@ -685,10 +685,12 @@ enum Label {
 
 /// Rule 5 for one section: gives each candidate its earlier wording from
 /// `pool`, sentences of the baseline's report `r`, each to one candidate at
-/// most when `once`: one that contains it or that it contains, else the one
-/// with the highest overlap. Two sentences that share 60% of all their
-/// words share at least 60% of each one's own, so, with the words of both in
-/// one order, they share a word among the first 40% (and one more) of each.
+/// most when `once`: the one with the highest overlap of those that contain
+/// it or that it contains, unless one that is barely different has a higher;
+/// without any, the one with the highest overlap. Two sentences that share
+/// 60% of all their words share at least 60% of each one's own, so, with the
+/// words of both in one order, they share a word among the first 40% (and
+/// one more) of each.
 /// Only those are indexed and looked up, rarest first, and only the
 /// sentences they lead to are scored: the result is that of scoring all.
 fn reword(
@@ -767,12 +769,12 @@ fn reword(
         let look_up = (all + 1 - needed(all).max(1)).saturating_sub(unknown.len());
         // (shared, either, place in the pool)
         let mut best: Option<(usize, usize, usize)> = None;
-        let mut score = |i: usize, is_contained: bool| {
+        let mut score = |i: usize, least: f64| {
             #[cfg(test)]
             crate::work::tick();
             let shared = shared(&known, &pool_words[i]);
             let either = all + pool_words[i].len() - shared;
-            if !is_contained && shared < needed(either) {
+            if (shared as f64) < either as f64 * least - 1e-9 {
                 return;
             }
             // The higher overlap; the earlier sentence on a tie.
@@ -784,21 +786,21 @@ fn reword(
                 best = Some((shared, either, i));
             }
         };
-        let whole: Vec<usize> = contained
-            .get(&c)
-            .into_iter()
-            .flatten()
-            .copied()
-            .filter(|i| !used[*i])
-            .collect();
-        whole.iter().for_each(|i| score(*i, true));
-        if whole.is_empty() {
-            for w in &known[..look_up.min(known.len())] {
-                for &i in &index[*w] {
-                    if !used[i] && scored_for[i] != c {
-                        scored_for[i] = c;
-                        score(i, false);
-                    }
+        // Meta made one sentence of two, and only the first is the one it
+        // extended: another must be nearly the same to go before it.
+        let mut least = REWORDED_OVERLAP;
+        for &i in contained.get(&c).into_iter().flatten() {
+            if !used[i] && scored_for[i] != c {
+                scored_for[i] = c;
+                score(i, 0.0);
+                least = LIGHT_OVERLAP;
+            }
+        }
+        for w in &known[..look_up.min(known.len())] {
+            for &i in &index[*w] {
+                if !used[i] && scored_for[i] != c {
+                    scored_for[i] = c;
+                    score(i, least);
                 }
             }
         }

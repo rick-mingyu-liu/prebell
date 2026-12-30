@@ -1264,6 +1264,50 @@ fn an_earlier_form_is_the_one_whose_paragraph_is_most_alike() {
     }
 }
 
+/// Tesla's one line about another standard is contained in the sentence, and
+/// its own earlier form is one word away.
+#[test]
+fn a_nearly_equal_sentence_goes_before_a_contained_one() {
+    let short = "Adoption of this ASU can be applied prospectively for reporting periods after \
+                 its effective date";
+    let long = |follow: &str| {
+        format!(
+            "{short}; or {follow} a modified transition approach that is based on the status of \
+             the respective projects and whether software costs were capitalized before the date \
+             of adoption; or retrospectively to any or all prior periods presented in the \
+             consolidated financial statements."
+        )
+    };
+    let (now, was) = (long("following"), long("follow"));
+    let b = pair(
+        (Report::Quarterly, "2026-03-31", &now),
+        (Report::Annual, "2025-12-31", &format!("{short}. {was}")),
+        &[],
+    );
+    assert_eq!(texts(&unit(&b, &now).earlier), [was]);
+}
+
+/// Meta made one sentence of two. The second old one shares more words with
+/// it (63%) than the one it extended (57%).
+#[test]
+fn an_extended_sentence_keeps_its_own_beginning_as_its_earlier_wording() {
+    let was = "Further, we face significant competition from other companies that are developing \
+               their own AI features and technologies.";
+    let other = "Other companies may develop AI features and technologies that are similar or \
+                 superior to our technologies or are more cost-effective to develop and deploy.";
+    let now = format!(
+        "{}, including competition from AI features and technologies that may be similar or \
+         superior to our technologies or more cost-effective to develop and deploy.",
+        was.trim_end_matches('.')
+    );
+    let b = pair(
+        (Report::Quarterly, "2025-03-31", &now),
+        (Report::Annual, "2024-12-31", &format!("{was} {other}")),
+        &[],
+    );
+    assert_eq!(texts(&unit(&b, &now).earlier), [was]);
+}
+
 /// Nvidia added Japan in its 10-Q of April 2025: its next 10-K has that
 /// 10-Q's sentence, and the one before is not gone. The other one is.
 #[test]
