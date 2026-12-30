@@ -106,6 +106,19 @@ fn names_previous_en(en: &str) -> bool {
         .any(|a| REPORT_EN.iter().any(|b| has_word(en, &format!("{a} {b}"))))
 }
 
+/// Why a passage the point rests on does not differ: it stands in one of
+/// `runs`, the other report's side of its unit, too.
+fn unchanged<'a>(
+    mut runs: impl Iterator<Item = &'a Run>,
+    passage: &str,
+    field: &str,
+    lists: &str,
+    unit: u32,
+) -> Option<String> {
+    runs.any(|r| verify_quote(&r.text, passage))
+        .then(|| format!("{field}: also in {lists} passage of unit {unit}; copy words that differ"))
+}
+
 /// The refusals of point `p` over `brief`, whose company is called `name`,
 /// given the points before it that were kept; empty when it passes.
 pub fn check(p: &Point, brief: &Brief, ticker: &str, name: &str, kept: &[Point]) -> Vec<String> {
@@ -134,6 +147,12 @@ pub fn check(p: &Point, brief: &Brief, ticker: &str, name: &str, kept: &[Point])
     match place(runs, passage, field, list, unit.id) {
         Err(why) => out.push(why),
         Ok(run) => {
+            out.extend(if p.quote.is_some() {
+                let other = unit.earlier.iter().chain(&unit.gone);
+                unchanged(other, passage, field, "an \"earlier\" or \"gone\"", unit.id)
+            } else {
+                unchanged(unit.now.iter(), passage, field, "a \"now\"", unit.id)
+            });
             // What names the passage's subject: a figure in the sentence may
             // be that name's.
             let about: Vec<&str> = [&unit.context, &run.after]
@@ -155,7 +174,10 @@ pub fn check(p: &Point, brief: &Brief, ticker: &str, name: &str, kept: &[Point])
     }
     if p.quote.is_some() {
         if let Some(w) = &p.was {
-            out.extend(place(&unit.earlier, w, "was", "earlier", unit.id).err());
+            out.extend(match place(&unit.earlier, w, "was", "earlier", unit.id) {
+                Err(why) => Some(why),
+                Ok(_) => unchanged(unit.now.iter(), w, "was", "a \"now\"", unit.id),
+            });
             if wases.iter().any(|k| normalize(k) == normalize(w)) {
                 out.push("was: the same as an earlier point's".into());
             }
@@ -485,6 +507,37 @@ mod tests {
                 ["quote: not in one \"now\" passage of unit 1 word for word"]
             );
         }
+    }
+
+    /// Words that stand on both sides of a unit are no change: a reworded
+    /// sentence's unchanged opening is refused, its changed part passes.
+    #[test]
+    fn a_point_rests_on_words_that_differ() {
+        const OPENING: &str = "On December 22, 2022, the parties entered into a settlement agreement to resolve the lawsuit";
+        let now = format!("{OPENING}, which the court approved in October 2023.");
+        let before = format!("{OPENING}, subject to the approval of the court.");
+        let en = "Halvorsen Mills says the parties entered into a settlement agreement on December 22, 2022 to resolve the lawsuit.";
+        let zh = "Halvorsen Mills称，双方于2022年12月22日就该诉讼达成和解协议。";
+        let en_was = "In the previous report, Halvorsen Mills said the parties entered into a settlement agreement on December 22, 2022 to resolve the lawsuit.";
+        let zh_was = "Halvorsen Mills在上一份报告中称，双方于2022年12月22日就该诉讼达成和解协议。";
+        let of = |earlier: &[&str], gone: &[&str], p: Point| {
+            let b = brief(vec![unit(1, Kind::Changed, &[&now], earlier, gone)]);
+            check(&p, &b, "HALV", CO, &[])
+        };
+        let quote =
+            "quote: also in an \"earlier\" or \"gone\" passage of unit 1; copy words that differ";
+        let was = "was: also in a \"now\" passage of unit 1; copy words that differ";
+        let p = point(1, Some(OPENING), None, en, zh);
+        assert_eq!(of(&[&before], &[], p.clone()), [quote]);
+        assert_eq!(of(&[], &[&before], p), [quote]);
+        let p = point(1, None, Some(OPENING), en_was, zh_was);
+        assert_eq!(of(&[], &[&before], p), [was]);
+        // The whole sentence differs, and so must an earlier wording.
+        let whole = now.trim_end_matches('.');
+        let mut p = point(1, Some(whole), Some(OPENING), en, zh);
+        assert_eq!(of(&[&before], &[], p.clone()), [was]);
+        p.was = Some(before.trim_end_matches('.').into());
+        assert_eq!(of(&[&before], &[], p), Vec::<String>::new());
     }
 
     /// The subject's name may carry the context's date, count or figure; a

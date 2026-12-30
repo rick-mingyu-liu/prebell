@@ -1,6 +1,9 @@
 use super::*;
 use crate::providers::ProviderError;
 use crate::store::MemStore;
+use crate::track::compare::brief::{Run, Unit};
+use crate::track::compare::read::{MemTextStore, ReadRow, SectionText};
+use crate::track::compare::text::TEXT_VERSION;
 use crate::track::compare::write::tests::{brief as brief_of, facts, unit};
 use crate::track::fiscal::Report;
 use futures::FutureExt;
@@ -186,7 +189,8 @@ async fn run_with(
         writer: w,
         judge: j,
     };
-    compare_tick(at, Mode::Shadow, s, alerts, Ok(models), cfg)
+    let texts = MemTextStore::default();
+    compare_tick(at, Mode::Shadow, s, &texts, alerts, Ok(models), cfg)
         .await
         .unwrap()
 }
@@ -259,8 +263,9 @@ async fn off_or_without_its_key_nothing_happens() {
         writer: &w,
         judge: &j,
     };
+    let texts = MemTextStore::default();
     let before = s.row(Q3);
-    let t = compare_tick(now(), Mode::Off, &s, &alerts, Ok(models), &cfg())
+    let t = compare_tick(now(), Mode::Off, &s, &texts, &alerts, Ok(models), &cfg())
         .await
         .unwrap();
     assert_eq!(t, tick("track:compare: off; skipped".into()));
@@ -268,6 +273,7 @@ async fn off_or_without_its_key_nothing_happens() {
         now(),
         Mode::Shadow,
         &s,
+        &texts,
         &alerts,
         Err("ANTHROPIC_API_KEY"),
         &cfg(),
@@ -278,7 +284,8 @@ async fn off_or_without_its_key_nothing_happens() {
         t,
         tick("track:compare: secret ANTHROPIC_API_KEY is not set; skipped".into())
     );
-    assert_eq!((s.calls.get(), w.calls.get(), j.calls.get()), (0, 0, 0));
+    assert_eq!((s.calls.get(), texts.calls.get()), (0, 0));
+    assert_eq!((w.calls.get(), j.calls.get()), (0, 0));
     assert_eq!(s.row(Q3), before);
     assert!(alerts.alerts.borrow().is_empty() && s.kv.borrow().is_empty());
 }
@@ -779,11 +786,11 @@ async fn a_cap_of_zero_starts_nothing() {
     assert!(s.kv.borrow().is_empty());
 }
 
-/// Only a comparison whose brief is stored is taken up, the one under way
-/// first, then the newest; one with no row, at the brief stage, final, or
-/// too old with no row is not.
+/// A stored reply comes before a first writer call, then the newest report.
+/// One at the brief stage that the report rows do not list, one that is
+/// final and one too old with no row are not taken up.
 #[tokio::test]
-async fn the_comparison_under_way_first_then_the_newest() {
+async fn a_stored_reply_first_then_the_newest() {
     let s = world().await;
     with_brief(&s, "newer", "2026-11-05").await;
     file(&s, "old", "2026-09-25");
@@ -824,7 +831,7 @@ async fn a_comparison_not_final_after_45_days_is_failed() {
     s.compare_write(&rec.row(now()).unwrap()).await.unwrap();
     let alerts = MemStore::default();
     let (w, j) = (Llm::writer(vec![]), Llm::judge(vec![]));
-    for (acc, stage) in [("no-brief", "brief"), ("day-46", "write")] {
+    for (acc, stage) in [("day-46", "write"), ("no-brief", "brief")] {
         s.calls.set(0);
         let t = run(&s, &alerts, &w, &j).await;
         assert!(
@@ -870,6 +877,9 @@ async fn a_comparison_that_cannot_be_read_is_failed() {
         let mut rows = s.comparisons.borrow_mut();
         let r = rows.iter_mut().find(|r| r.accession == "newer").unwrap();
         r.brief = Some("{}".into());
+        r.record = r
+            .record
+            .replace(r#""stage":"write""#, r#""stage":"replied""#);
         (r.attempts, r.calls) = (1, 2);
     }
     let alerts = MemStore::default();
@@ -905,7 +915,9 @@ async fn before_migration_0013_nothing_runs() {
                 judge: &j,
             };
             let alerts = MemStore::default();
-            let t = compare_tick(now(), Mode::Shadow, &s, &alerts, Ok(models), &cfg()).await;
+            let texts = MemTextStore::default();
+            let t =
+                compare_tick(now(), Mode::Shadow, &s, &texts, &alerts, Ok(models), &cfg()).await;
             assert_eq!(s.calls.get(), 1);
             assert!(alerts.alerts.borrow().is_empty());
             t
@@ -921,6 +933,649 @@ async fn before_migration_0013_nothing_runs() {
         go("D1_ERROR: network").await,
         Err("D1_ERROR: network".into())
     );
+}
+
+/// One filing's row in `texts`, as `tracked_filings` and the reads have it.
+fn tracked(form: &str, period: &str, filed: &str) -> ReportRow {
+    ReportRow {
+        accession: format!("NVDA {form} {period}"),
+        ticker: "NVDA".into(),
+        form: form.into(),
+        filing_date: filed.into(),
+        accepted_at: format!("{filed}T21:00:00Z"),
+        period: Some(period.into()),
+        doc_url: Some("https://sec.test/x.htm".into()),
+        ..Default::default()
+    }
+}
+const NEW: &str = "NVDA 10-Q 2026-10-25";
+const PREVIOUS: &str = "NVDA 10-Q 2026-07-26";
+const FIRST: &str = "NVDA 10-Q 2026-04-26";
+const ANNUAL: &str = "NVDA 10-K 2026-01-25";
+/// 2026-12-29, 10:00 ET: 20 days after Nvidia's third quarter was filed.
+fn later() -> DateTime<Utc> {
+    "2026-12-29T15:00:00Z".parse().unwrap()
+}
+
+/// The two stores as the text step leaves them, over the same filings.
+struct Desk {
+    s: MemCompareStore,
+    texts: MemTextStore,
+    alerts: MemStore,
+}
+
+impl Desk {
+    fn new(reports: Vec<ReportRow>) -> Desk {
+        let s = MemCompareStore::default();
+        for r in &reports {
+            s.filings.borrow_mut().push(FilingRow {
+                accession: r.accession.clone(),
+                ticker: r.ticker.clone(),
+                form: r.form.clone(),
+                filing_date: r.filing_date.clone(),
+                accepted_at: r.accepted_at.clone(),
+                period: r.period.clone(),
+                ..Default::default()
+            });
+        }
+        let texts = MemTextStore::default();
+        *texts.reports.borrow_mut() = reports;
+        Desk {
+            s,
+            texts,
+            alerts: MemStore::default(),
+        }
+    }
+    fn state(&self, accession: &str, state: &str) {
+        let mut reads = self.texts.reads.borrow_mut();
+        reads.retain(|r| r.accession != accession);
+        reads.push(ReadRow {
+            accession: accession.into(),
+            ticker: "NVDA".into(),
+            state: state.into(),
+            attempts: 1,
+            rule_version: TEXT_VERSION.into(),
+            ..Default::default()
+        });
+    }
+    /// Stores `body` as the read text of `accession`: sections under
+    /// `## key` lines, a paragraph a line.
+    fn read(&self, accession: &str, body: &str) {
+        self.state(accession, "read");
+        let mut texts = self.texts.texts.borrow_mut();
+        for l in body.lines() {
+            if let Some(key) = l.strip_prefix("## ") {
+                texts.push(SectionText {
+                    accession: accession.into(),
+                    section: Section::of_key(key).unwrap(),
+                    ticker: "NVDA".into(),
+                    body: String::new(),
+                });
+            } else {
+                let body = &mut texts.last_mut().unwrap().body;
+                if !body.is_empty() {
+                    body.push('\n');
+                }
+                body.push_str(l);
+            }
+        }
+    }
+    async fn run_at(&self, w: &Llm, j: &Llm, at: DateTime<Utc>) -> Tick {
+        let models = Models {
+            writer: w,
+            judge: j,
+        };
+        compare_tick(
+            at,
+            Mode::Shadow,
+            &self.s,
+            &self.texts,
+            &self.alerts,
+            Ok(models),
+            &cfg(),
+        )
+        .await
+        .unwrap()
+    }
+    /// One message that makes no model call.
+    async fn run(&self) -> Tick {
+        let (w, j) = (Llm::writer(vec![]), Llm::judge(vec![]));
+        self.run_at(&w, &j, later()).await
+    }
+    fn killed(&self) -> bool {
+        Box::pin(self.run()).now_or_never().is_none()
+    }
+    fn calls(&self) -> usize {
+        self.s.calls.take() + self.texts.calls.take()
+    }
+}
+
+/// Nvidia's reports, the newest filed on 2026-12-09.
+fn nvidia() -> Vec<ReportRow> {
+    vec![
+        tracked("10-Q", "2026-10-25", "2026-12-09"),
+        tracked("10-Q", "2026-07-26", "2026-08-27"),
+        tracked("10-Q", "2026-04-26", "2026-05-28"),
+        tracked("10-K", "2026-01-25", "2026-02-26"),
+    ]
+}
+const OLD_TEXT: &str =
+    "## legal\nWe are party to no material lawsuit at this time.\n## risks\nOur supply is limited.";
+const NEW_TEXT: &str = "## legal\nWe are party to no material lawsuit at this time.\nOn December 4, 2026, a shareholder filed a complaint against us in Delaware seeking damages.\n## risks\nOur supply is limited.";
+
+/// Every text read: the brief is stored with its try, and the writer's
+/// message follows.
+#[tokio::test]
+async fn the_brief_stage_builds_and_stores_the_brief() {
+    let d = Desk::new(nvidia());
+    d.read(NEW, NEW_TEXT);
+    for a in [PREVIOUS, FIRST] {
+        d.read(a, OLD_TEXT);
+    }
+    // A baseline report that was given up is left out and named.
+    d.state(ANNUAL, "failed");
+    let t = d.run().await;
+    assert!(
+        t.line.starts_with(&format!(
+            "track:compare {NEW} (NVDA 10-Q of 2026-12-09): brief stored against {PREVIOUS}, "
+        )),
+        "{}",
+        t.line
+    );
+    assert!(t.follow_up);
+    // The candidates, the report rows, the try's write, the texts, the
+    // brief's write.
+    assert_eq!(d.calls(), 5);
+    let row = d.s.row(NEW).unwrap();
+    assert_eq!((row.state.as_str(), row.calls), ("pending", 0));
+    assert_eq!(row.previous.as_deref(), Some(PREVIOUS));
+    let b: Brief = serde_json::from_str(row.brief.as_deref().unwrap()).unwrap();
+    assert!(b.units[0].now[0].text.contains("filed a complaint"));
+    let rec = record(&d.s, NEW);
+    assert_eq!((rec.stage, rec.brief_tries), (Stage::Write, 1));
+    assert_eq!(rec.brief.baseline, [PREVIOUS, FIRST]);
+    assert_eq!(rec.brief.baseline_missing, [ANNUAL]);
+    assert!(rec.brief.like_for_like);
+    assert!(d.alerts.alerts.borrow().is_empty());
+}
+
+/// Nothing changed: `empty` with no call. A baseline report the table never
+/// held is named in words.
+#[tokio::test]
+async fn a_report_that_changed_nothing_is_empty() {
+    let mut reports = nvidia();
+    reports.truncate(3);
+    let d = Desk::new(reports);
+    for a in [NEW, PREVIOUS, FIRST] {
+        d.read(a, OLD_TEXT);
+    }
+    let t = d.run().await;
+    assert!(
+        t.line.contains(": empty: nothing changed against "),
+        "{}",
+        t.line
+    );
+    assert!(!t.follow_up);
+    assert_eq!(d.s.row(NEW).unwrap().state, "empty");
+    assert_eq!(
+        record(&d.s, NEW).brief.baseline_missing,
+        ["10-K for the fiscal year before 2026-04-26"]
+    );
+    assert_eq!(
+        d.run().await,
+        tick("track:compare: nothing to compare".into())
+    );
+}
+
+#[tokio::test]
+async fn a_report_with_none_before_it_is_no_previous() {
+    let d = Desk::new(vec![tracked("10-Q", "2026-10-25", "2026-12-09")]);
+    let t = d.run().await;
+    let note = "no report to compare it with; looked for: 10-Q or 10-K for a period ended 80 to 100 days before 2026-10-25";
+    assert!(
+        t.line.ends_with(&format!(": no_previous: {note}")),
+        "{}",
+        t.line
+    );
+    assert!(!t.follow_up);
+    let rec = record(&d.s, NEW);
+    assert_eq!((rec.state, rec.stage), (State::NoPrevious, Stage::Done));
+    assert_eq!((rec.note.as_deref(), rec.brief_tries), (Some(note), 0));
+    assert_eq!(d.s.row(NEW).unwrap().state, "no_previous");
+    assert!(d.alerts.alerts.borrow().is_empty());
+}
+
+/// The new or the previous report given up ends it at once, whatever the
+/// other texts are, and the text step has already alerted.
+#[tokio::test]
+async fn a_report_that_cannot_be_read_is_unreadable() {
+    for (failed, which) in [(NEW, "new"), (PREVIOUS, "previous")] {
+        let d = Desk::new(nvidia());
+        d.state(failed, "failed");
+        let t = d.run().await;
+        let note = format!("the text of the {which} report {failed} could not be read");
+        assert!(
+            t.line.ends_with(&format!(": unreadable: {note}")),
+            "{}",
+            t.line
+        );
+        let row = d.s.row(NEW).unwrap();
+        assert_eq!(row.state, "unreadable");
+        assert_eq!(row.previous.as_deref(), Some(PREVIOUS));
+        assert_eq!(record(&d.s, NEW).note.unwrap(), note);
+        assert!(d.alerts.alerts.borrow().is_empty());
+    }
+}
+
+/// A text not read yet: the message ends and no try is counted; after 45
+/// days the comparison is `failed`.
+#[tokio::test]
+async fn a_comparison_waits_for_its_texts_until_its_deadline() {
+    let d = Desk::new(nvidia());
+    d.read(NEW, NEW_TEXT);
+    d.read(PREVIOUS, OLD_TEXT);
+    d.state(FIRST, "pending");
+    d.state(ANNUAL, "failed");
+    let waits = tick(format!(
+        "track:compare {NEW} (NVDA 10-Q of 2026-12-09): waits for a report's text"
+    ));
+    d.run().await;
+    d.calls();
+    assert_eq!(d.run().await, waits);
+    assert_eq!(d.calls(), 2);
+    let rec = record(&d.s, NEW);
+    assert_eq!((rec.state, rec.stage), (State::Pending, Stage::Brief));
+    assert_eq!(rec.brief_tries, 0);
+    // 45 days after 2026-12-09 it may still move; the day after it may not.
+    let (w, j) = (Llm::writer(vec![]), Llm::judge(vec![]));
+    let day_45 = "2027-01-23T15:00:00Z".parse().unwrap();
+    assert_eq!(d.run_at(&w, &j, day_45).await, waits);
+    let day_46 = "2027-01-24T15:00:00Z".parse().unwrap();
+    let t = d.run_at(&w, &j, day_46).await;
+    assert!(
+        t.line
+            .ends_with(&format!("alerted track-compare-failed:{NEW}")),
+        "{}",
+        t.line
+    );
+    assert_eq!(
+        record(&d.s, NEW).note.unwrap(),
+        "it was not finished 45 days after the report was filed (it stood at the stage \"brief\")"
+    );
+    // Read in time, it goes on from its row.
+    let d = Desk::new(nvidia());
+    d.run().await;
+    d.read(NEW, NEW_TEXT);
+    for a in [PREVIOUS, FIRST, ANNUAL] {
+        d.read(a, OLD_TEXT);
+    }
+    d.calls();
+    assert!(d.run().await.follow_up);
+    // The candidates, the report rows, the comparison, the try's write, the
+    // texts, the brief's write.
+    assert_eq!(d.calls(), 6);
+    assert_eq!(record(&d.s, NEW).brief_tries, 1);
+}
+
+/// A report whose text is never read: its row is written at first sight,
+/// whether the message goes on with another comparison or not, and the
+/// compare step alone ends it as `failed` with its alert after 45 days.
+#[tokio::test]
+async fn a_report_never_read_has_its_row_and_ends_with_its_alert() {
+    let mut reports = nvidia();
+    let of = |ticker: &str, name: &str, period: Option<&str>, filed: &str| ReportRow {
+        accession: name.into(),
+        ticker: ticker.into(),
+        period: period.map(String::from),
+        ..tracked("10-Q", "", filed)
+    };
+    // Two of other companies, never read; one names no period.
+    for (ticker, name, filed) in [
+        ("TSLA", "tsla", "2026-12-10"),
+        ("META", "meta", "2026-12-11"),
+    ] {
+        reports.push(of(ticker, name, Some("2026-09-30"), filed));
+        let before = format!("{name}-before");
+        reports.push(of(ticker, &before, Some("2026-06-30"), "2026-08-01"));
+    }
+    reports.push(of("TSLA", "no-period", None, "2026-12-21"));
+    let d = Desk::new(reports);
+    d.read(NEW, NEW_TEXT);
+    for a in [PREVIOUS, FIRST, ANNUAL] {
+        d.read(a, OLD_TEXT);
+    }
+    assert!(d
+        .run()
+        .await
+        .line
+        .starts_with(&format!("track:compare {NEW} ")));
+    // The candidates, the report rows, two rows seen first, the try's write,
+    // the texts, the brief's write.
+    assert_eq!(d.calls(), 7);
+    let at_sight = [d.s.row("tsla"), d.s.row("meta")];
+    for name in ["tsla", "meta"] {
+        let rec = record(&d.s, name);
+        assert_eq!((rec.state, rec.stage), (State::Pending, Stage::Brief));
+        assert_eq!(rec.brief_tries, 0);
+    }
+    assert!(d.s.row("no-period").is_none());
+
+    // Nvidia's done; hour after hour the two wait, and are written no more.
+    d.s.comparisons.borrow_mut().retain(|r| r.accession != NEW);
+    d.s.filings.borrow_mut().retain(|f| f.accession != NEW);
+    d.calls();
+    let t = d.run().await;
+    assert!(t.line.contains("waits for a report's text") && !t.follow_up);
+    assert_eq!(d.calls(), 2);
+    assert_eq!([d.s.row("tsla"), d.s.row("meta")], at_sight);
+    let (w, j) = (Llm::writer(vec![]), Llm::judge(vec![]));
+    // 45 days after 2026-12-10 and 2026-12-11 both still wait.
+    let t = d
+        .run_at(&w, &j, "2027-01-24T15:00:00Z".parse().unwrap())
+        .await;
+    assert!(t.line.contains("waits for a report's text"), "{}", t.line);
+    assert!(d.alerts.alerts.borrow().is_empty());
+    for (day, name) in [("2027-01-25", "tsla"), ("2027-01-26", "meta")] {
+        let at = format!("{day}T15:00:00Z").parse().unwrap();
+        d.run_at(&w, &j, at).await;
+        assert_eq!(d.s.row(name).unwrap().state, "failed");
+        assert_eq!(
+            d.alerts.alerts.borrow().last().unwrap().0,
+            format!("track-compare-failed:{name}")
+        );
+    }
+    assert_eq!(d.alerts.alerts.borrow().len(), 2);
+}
+
+/// A pending row whose record names no stage the code knows, or is no JSON,
+/// ends at once with its alert, whether its texts are read or not.
+#[tokio::test]
+async fn a_row_at_an_unknown_stage_is_failed() {
+    for record_json in [r#"{"stage":"drafted"}"#, "{}", "not json"] {
+        let d = Desk::new(nvidia());
+        d.run().await;
+        d.s.comparisons.borrow_mut()[0].record = record_json.into();
+        let t = d.run().await;
+        assert!(
+            t.line
+                .ends_with(&format!("alerted track-compare-failed:{NEW}")),
+            "{record_json}: {}",
+            t.line
+        );
+        assert_eq!(d.s.row(NEW).unwrap().state, "failed");
+    }
+}
+
+/// Killed right after the final row is stored, a failed comparison has its
+/// alert already.
+#[tokio::test]
+async fn a_failed_row_never_stands_without_its_alert() {
+    let s = world().await;
+    let alerts = MemStore::default();
+    let (w, j) = (Llm::writer(vec![]), Llm::judge(vec![]));
+    *s.kill_after.borrow_mut() = Some(r#""state":"failed""#.into());
+    let models = Models {
+        writer: &w,
+        judge: &j,
+    };
+    let texts = MemTextStore::default();
+    let day_46 = "2026-12-07T15:00:00Z".parse().unwrap();
+    let config = cfg();
+    let run = compare_tick(
+        day_46,
+        Mode::Shadow,
+        &s,
+        &texts,
+        &alerts,
+        Ok(models),
+        &config,
+    );
+    assert!(run.now_or_never().is_none());
+    assert_eq!(s.row(Q3).unwrap().state, "failed");
+    let keys: Vec<String> = alerts.alerts.borrow().iter().map(|a| a.0.clone()).collect();
+    assert_eq!(keys, [format!("track-compare-failed:{Q3}")]);
+}
+
+/// The try's reason is its last judge call's, whichever of the two was
+/// killed and whichever answered with an error.
+#[tokio::test]
+async fn the_judges_second_failure_has_its_own_reason() {
+    let never = "the judge call never returned";
+    let bad = || Answer::Value(json!({"ok": true}));
+    let unread = "the reply has no \"verdicts\" list";
+    for (answers, want) in [
+        (vec![bad(), Answer::Hang], [unread, never]),
+        (vec![Answer::Hang, bad()], [never, unread]),
+    ] {
+        let s = world().await;
+        let alerts = MemStore::default();
+        let w = Llm::writer(vec![points(&[now_point()]), Answer::Hang]);
+        let j = Llm::judge(answers);
+        // The writer, its checks with the judge, the judge's retry.
+        for _ in 0..3 {
+            let _ = killed(&s, &alerts, &w, &j);
+        }
+        if want[1] == never {
+            run(&s, &alerts, &w, &j).await;
+        }
+        let rec = record(&s, Q3);
+        assert_eq!(rec.judge_errors, want);
+        assert_eq!((rec.stage, rec.judge_tries), (Stage::Write, 2));
+        // The next writer try keeps that reason.
+        assert!(killed(&s, &alerts, &w, &j));
+        assert_eq!(record(&s, Q3).earlier, [format!("try 1: {}", want[1])]);
+    }
+}
+
+/// A brief that cannot be built is tried three times, killed or not, then
+/// `failed` with one alert.
+#[tokio::test]
+async fn a_brief_gets_three_tries() {
+    let ready = || {
+        let d = Desk::new(nvidia());
+        d.read(NEW, NEW_TEXT);
+        for a in [PREVIOUS, FIRST, ANNUAL] {
+            d.read(a, OLD_TEXT);
+        }
+        d
+    };
+    let d = ready();
+    for n in 1..=3 {
+        *d.s.kill_after.borrow_mut() = Some(format!("\"brief_tries\":{n}"));
+        assert!(d.killed(), "{n}");
+        assert_eq!(record(&d.s, NEW).brief_tries, n);
+    }
+    let t = d.run().await;
+    assert!(
+        t.line
+            .ends_with(&format!("alerted track-compare-failed:{NEW}")),
+        "{}",
+        t.line
+    );
+    assert_eq!(d.s.row(NEW).unwrap().state, "failed");
+    let rec = record(&d.s, NEW);
+    let why = Some("building the brief never finished");
+    assert_eq!(
+        (rec.brief_error.as_deref(), rec.note.as_deref()),
+        (why, why)
+    );
+
+    // Marked read with no text stored.
+    let d = ready();
+    d.texts
+        .texts
+        .borrow_mut()
+        .retain(|t| t.accession != PREVIOUS);
+    let why = format!("the brief could not be built: no text is stored for {PREVIOUS}");
+    for n in 1..=2 {
+        let t = d.run().await;
+        assert!(
+            t.line.ends_with(&format!(
+                ": {why}; try {n} of 3; a new try waits for a later message"
+            )),
+            "{}",
+            t.line
+        );
+        assert!(!t.follow_up);
+        assert_eq!(record(&d.s, NEW).brief_error.as_ref(), Some(&why));
+    }
+    d.calls();
+    d.run().await;
+    // The candidates, the report rows, the comparison, the try's write, the
+    // texts, the final write.
+    assert_eq!(d.calls(), 6);
+    assert_eq!(d.s.row(NEW).unwrap().state, "failed");
+    assert_eq!(d.alerts.alerts.borrow().len(), 1);
+
+    // A baseline report's missing text is left out and named instead.
+    let d = ready();
+    d.texts.texts.borrow_mut().retain(|t| t.accession != FIRST);
+    assert!(d.run().await.follow_up);
+    assert_eq!(record(&d.s, NEW).brief.baseline_missing, [FIRST]);
+}
+
+/// A comparison that waits, or a report with no period, holds up no other;
+/// a new writer try is not queued behind one that moves, but waits for the
+/// hour.
+#[tokio::test]
+async fn a_chain_ends_and_skips_what_must_wait() {
+    let mut reports = nvidia();
+    let mut other = |form: &str, period: Option<&str>, filed: &str, name: &str| {
+        reports.push(ReportRow {
+            accession: name.into(),
+            ticker: "TSLA".into(),
+            period: period.map(String::from),
+            ..tracked(form, "", filed)
+        });
+    };
+    // Newer than Nvidia's: one waits for its texts, one has no period.
+    other("10-Q", Some("2026-11-30"), "2026-12-20", "waits");
+    other("10-Q", Some("2026-08-31"), "2026-09-20", "waits-previous");
+    other("10-Q", None, "2026-12-21", "no-period");
+    let d = Desk::new(reports);
+    d.read(NEW, NEW_TEXT);
+    for a in [PREVIOUS, FIRST, ANNUAL] {
+        d.read(a, OLD_TEXT);
+    }
+    // One whose first writer try failed.
+    with_brief(&d.s, "retry", "2026-12-22").await;
+    {
+        let mut rows = d.s.comparisons.borrow_mut();
+        rows[0].attempts = 1;
+        rows[0].calls = 1;
+        let mut rec: Record = serde_json::from_str(&rows[0].record).unwrap();
+        (rec.attempts, rec.calls) = (1, 1);
+        rows[0].record = serde_json::to_string(&rec).unwrap();
+    }
+    let nothing = || Answer::Value(json!({"nothing": "x"}));
+    let w = Llm::writer(vec![nothing(), nothing()]);
+    let j = Llm::judge(vec![]);
+    let chain = |lines: &mut Vec<String>, t: Tick| {
+        let name = t.line.split(" (").next().unwrap().to_string();
+        lines.push(name);
+        t.follow_up
+    };
+    let mut lines = vec![];
+    while {
+        let t = d.run_at(&w, &j, later()).await;
+        chain(&mut lines, t)
+    } {
+        assert!(lines.len() < 10, "the chain never ends: {lines:?}");
+    }
+    assert_eq!(lines, vec![format!("track:compare {NEW}"); 3]);
+    assert_eq!(d.s.row(NEW).unwrap().state, "empty");
+    assert_eq!(d.s.row("retry").unwrap().attempts, 1);
+    // The next hourly message makes the new try, and its checks follow.
+    let mut lines = vec![];
+    while {
+        let t = d.run_at(&w, &j, later()).await;
+        chain(&mut lines, t)
+    } {
+        assert!(lines.len() < 10, "the chain never ends: {lines:?}");
+    }
+    assert_eq!(lines, vec!["track:compare retry"; 2]);
+    let r = d.s.row("retry").unwrap();
+    assert_eq!((r.state.as_str(), r.attempts), ("empty", 2));
+    assert!(d.s.row("no-period").is_none());
+}
+
+/// Both halves on Nvidia's real third quarter, from its stored texts to
+/// `passed`: the brief the diff makes goes through the prompts and the
+/// checks.
+#[tokio::test]
+async fn stored_report_texts_become_passed_points() {
+    let d = Desk::new(nvidia());
+    d.read(
+        NEW,
+        include_str!("../../../../tests/fixtures/compare_nvda_10q_20261025.txt"),
+    );
+    d.read(
+        PREVIOUS,
+        include_str!("../../../../tests/fixtures/compare_nvda_10q_20260726.txt"),
+    );
+    d.read(
+        FIRST,
+        include_str!("../../../../tests/fixtures/compare_nvda_10q_20260426.txt"),
+    );
+    d.read(
+        ANNUAL,
+        include_str!("../../../../tests/fixtures/compare_nvda_10k_20260125.txt"),
+    );
+    assert!(d.run().await.follow_up);
+    let b: Brief = serde_json::from_str(d.s.row(NEW).unwrap().brief.as_deref().unwrap()).unwrap();
+    // Found by their text: the diff's rules decide the units' numbers.
+    type Side = fn(&Unit) -> &Vec<Run>;
+    let id = |of: Side, part: &str| {
+        let has = |u: &&Unit| of(u).iter().any(|r| r.text.contains(part));
+        let u = b.units.iter().find(has);
+        u.unwrap_or_else(|| panic!("no unit with: {part}")).id
+    };
+    let (now, gone): (Side, Side) = (|u| &u.now, |u| &u.gone);
+    let suit = "a purported shareholder derivative lawsuit, captioned Jennis v. Huang, et al. (Case No. 2026-1621-KSJM), was filed in the Court of Chancery of the State of Delaware";
+    let controls = "our disclosure controls and procedures (as defined in Rule 13a-15(e) under the Exchange Act) were not effective to provide reasonable assurance";
+    let accrued = "there are no accrued contingent liabilities associated with the legal proceedings described above";
+    let written = [
+        json!({"unit": id(now, suit), "quote": suit,
+            "en": "Nvidia says a purported shareholder derivative lawsuit was filed in the Court of Chancery of the State of Delaware on December 4, 2026.",
+            "zh": "英伟达称，2026年12月4日，有股东在特拉华州衡平法院提起一宗股东派生诉讼。"}),
+        json!({"unit": id(now, controls), "quote": controls,
+            "was": controls.replace("were not effective", "were effective"),
+            "en": "Nvidia says its disclosure controls and procedures were not effective as of October 25, 2026.",
+            "zh": "英伟达称，截至2026年10月25日，其披露控制和程序无效。"}),
+        json!({"unit": id(gone, accrued), "was": accrued,
+            "en": "In the previous report, Nvidia said it had no accrued contingent liabilities for its legal proceedings as of July 26, 2026.",
+            "zh": "英伟达在上一份报告中称，截至2026年7月26日，没有与法律诉讼相关的应计或有负债。"}),
+    ];
+    let w = Llm::writer(vec![points(&written)]);
+    let j = Llm::judge(vec![verdicts(&[1, 2, 3])]);
+    assert!(d.run_at(&w, &j, later()).await.follow_up);
+    let t = d.run_at(&w, &j, later()).await;
+    let rec = record(&d.s, NEW);
+    for p in &rec.points {
+        assert_eq!((&p.error, &p.refusals), (&None, &vec![]));
+    }
+    assert_eq!(
+        t.line,
+        format!("track:compare {NEW} (NVDA 10-Q of 2026-12-09): passed, 3 of 3 points passed, 2 model calls; try 1 of 2")
+    );
+    assert!(!t.follow_up);
+    assert_eq!(d.s.row(NEW).unwrap().state, "passed");
+    let sections: Vec<_> = rec.passed().iter().map(|p| p.section).collect();
+    assert_eq!(
+        sections,
+        [Section::Notes, Section::Controls, Section::Notes]
+    );
+    // Every unit reached the writer, and only the points' three the judge.
+    let asked = w.user.borrow();
+    assert!(b
+        .units
+        .iter()
+        .flat_map(|u| &u.now)
+        .all(|r| { asked.contains(serde_json::to_string(&r.text).unwrap().trim_matches('"')) }));
+    assert!(j.user.borrow().contains("Jennis v. Huang"));
+    assert!(!j.user.borrow().contains("Lynn v. NVIDIA"));
+    assert_eq!(rec.brief.baseline, [PREVIOUS, FIRST, ANNUAL]);
+    assert!(d.alerts.alerts.borrow().is_empty());
 }
 
 /// Runs in a child process (`each_stage_compiles_only_what_it_warmed`),

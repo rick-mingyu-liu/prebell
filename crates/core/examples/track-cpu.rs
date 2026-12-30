@@ -1,18 +1,22 @@
 //! The watchlist check's Wasm CPU probe (not shipped): exports that parse
 //! Nvidia's submissions JSON (160 KB, 1,005 filings), read its late-filing
 //! notice, read an 8-K's item text, build a report's figures table, split a
-//! report into its sections and build a comparison's brief, for timing under
-//! node. Build: `cargo build -p prebell-core
+//! report into its sections, build a comparison's brief and check its points,
+//! for timing under node. Build: `cargo build -p prebell-core
 //! --release --example track-cpu --target wasm32-unknown-unknown`.
 
 use std::sync::OnceLock;
 
 use prebell_core::edgar::Concept;
-use prebell_core::track::compare::brief::{ReportFacts, ReportText, Section};
-use prebell_core::track::compare::{diff, text};
+use prebell_core::track::compare::brief::{
+    Brief, Kind, ReportFacts, ReportText, Run, Section, Unit,
+};
+use prebell_core::track::compare::{check, diff, text, write};
 use prebell_core::track::figures::{table, Filed, Metric, Tagged};
 use prebell_core::track::fiscal::Report;
+use prebell_core::track::summary::{company_name, warm_check};
 use prebell_core::track::{body, check::parse_submissions, notice};
+use serde_json::{json, Value};
 
 static SUBMISSIONS: &str = include_str!("../tests/fixtures/edgar_track_submissions_nvda.json");
 static NOTICE: &str = include_str!("../tests/fixtures/edgar_track_nt10q_nvda.htm");
@@ -145,4 +149,101 @@ pub extern "C" fn track_brief() -> u32 {
     static TEXTS: OnceLock<Vec<ReportText>> = OnceLock::new();
     let r = TEXTS.get_or_init(|| REPORTS.iter().map(report_text).collect());
     diff::brief(&r[0], &r[1], &r[2..]).chars
+}
+
+/// A stored brief at its ceiling and a writer's reply of 8 points on it, as
+/// JSON: 8 units of one run at the run cap, joined from the real brief's
+/// passages, then that brief's own units, again and again to the ceiling.
+/// Each point quotes the last 400 characters or less of its run.
+fn check_input() -> &'static (String, Value) {
+    static INPUT: OnceLock<(String, Value)> = OnceLock::new();
+    INPUT.get_or_init(|| {
+        let r: Vec<ReportText> = REPORTS.iter().map(report_text).collect();
+        let mut b = diff::brief(&r[0], &r[1], &r[2..]);
+        let real = std::mem::take(&mut b.units);
+        let words: Vec<&str> = real
+            .iter()
+            .flat_map(|u| &u.now)
+            .flat_map(|r| r.text.split(' '))
+            .collect();
+        let mut words = words.into_iter().peekable();
+        let mut points = Vec::new();
+        for id in 1..=write::MAX_POINTS as u32 {
+            let mut text = String::new();
+            while let Some(w) =
+                words.next_if(|w| text.chars().count() + w.chars().count() < diff::RUN_MAX_CHARS)
+            {
+                text = format!("{text} {w}").trim_start().to_string();
+            }
+            let mut quote = "";
+            for (at, _) in text.rmatch_indices(' ') {
+                if text[at + 1..].chars().count() > 400 {
+                    break;
+                }
+                quote = &text[at + 1..];
+            }
+            points.push(json!({"unit": id, "quote": quote,
+                "en": "Nvidia says that as of October 25, 2026 it had accrued $107 million for the estimated settlement of a securities class action lawsuit filed on December 21, 2018, which the parties agreed in principle to settle in September 2026.",
+                "zh": "英伟达称，截至2026年10月25日，公司已就2018年12月21日提起的证券集体诉讼的预计和解金额计提1.07亿美元，各方已于2026年9月原则上达成和解。"}));
+            b.units.push(Unit {
+                id,
+                section: Section::Risks,
+                kind: Kind::New,
+                now: vec![Run {
+                    text,
+                    ..Default::default()
+                }],
+                earlier: vec![],
+                gone: vec![],
+                context: None,
+                cut: false,
+            });
+        }
+        let mut chars: usize = b.units.iter().map(Unit::sent_chars).sum();
+        for u in real.iter().cycle() {
+            if chars + u.sent_chars() > diff::BRIEF_MAX_CHARS {
+                break;
+            }
+            chars += u.sent_chars();
+            b.units.push(Unit {
+                id: b.units.len() as u32 + 1,
+                ..u.clone()
+            });
+        }
+        b.chars = chars as u32;
+        (
+            serde_json::to_string(&b).expect("json"),
+            json!({ "points": points }),
+        )
+    })
+}
+
+/// Makes the check stage's input, so the next export's first call times the
+/// stage alone; returns the brief's characters.
+#[no_mangle]
+pub extern "C" fn track_compare_input() -> u32 {
+    let b: Brief = serde_json::from_str(&check_input().0).expect("brief");
+    b.chars
+}
+
+/// The code half of a `track:compare` check stage: reads the stored brief,
+/// compiles the patterns, reads the reply and checks its 8 points; returns
+/// the points found in their passages (all 8, so every check ran).
+#[no_mangle]
+pub extern "C" fn track_compare_check() -> u32 {
+    let (brief, reply) = check_input();
+    let b: Brief = serde_json::from_str(brief).expect("brief");
+    warm_check();
+    let Ok(write::Written::Points(items)) = write::parse(reply) else {
+        panic!("points");
+    };
+    let name = company_name("NVDA");
+    let mut kept = Vec::new();
+    for p in items.into_iter().flatten() {
+        let refusals = check::check(&p, &b, "NVDA", &name, &kept);
+        if !refusals.iter().any(|r| r.contains("word for word")) {
+            kept.push(p);
+        }
+    }
+    kept.len() as u32
 }

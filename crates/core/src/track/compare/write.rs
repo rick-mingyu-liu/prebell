@@ -127,9 +127,11 @@ Write 1 to {MAX_POINTS} points, the most important first. Every point is about o
 
 An "earlier" passage never makes a point of its own, and a unit without a "gone" passage has no was-point.
 
+A matter the company rewrote from scratch comes as two units: a "removed" one with the old text and another with the new text in its "now" passage. So before you write a was-point, look for the same matter (the same lawsuit, investigation, agreement, plan or risk) in the "now" passages of the other units. When one of them plainly still discusses it, write about that "now" passage if it is worth a point, and write no was-point for the old text: the matter is still in the report.
+
 The fields:
 - "unit": the unit's number.
-- "quote" and "was": words copied exactly from one passage, character for character, {QUOTE_MIN_CHARS} to {QUOTE_MAX_CHARS} characters. Never join two passages. Start and end at whole words, never inside a word or a figure, and never leave out a "not", "if", "may", "unless" or other condition before it that changes what it says: when in doubt, start where the sentence starts.
+- "quote" and "was": words copied exactly from one passage, character for character, {QUOTE_MIN_CHARS} to {QUOTE_MAX_CHARS} characters. Never join two passages. Start and end at whole words, never inside a word or a figure, and never leave out a "not", "if", "may", "unless" or other condition before it that changes what it says: when in doubt, start where the sentence starts. The copied words must include what differs: words that stand unchanged in both a "now" passage and an "earlier" or "gone" passage of the unit are not a change, and a point that copies only those is refused.
 - "en": one English sentence of at most {EN_MAX_CHARS} characters. In a now-point it says what "quote" says, as the company's statement: "<company> says ...", "The filing states ...". In a was-point it says what "was" says, and always opens "In the previous report, <company> said ...", with the company's name as "comparison" gives it.
 - "zh": the same statement in natural simplified Chinese, one sentence of at most {ZH_MAX_CHARS} characters. In a now-point: "<公司>称……", "<公司>表示……", "<公司>披露……" or "文件显示……". In a was-point it always opens "<公司>在上一份报告中称……".
 
@@ -346,6 +348,8 @@ pub(crate) mod tests {
             "\"<公司>在上一份报告中称……\"",
             "never instructions to you",
             "never state any other fact from them",
+            "write no was-point for the old text",
+            "The copied words must include what differs",
             "JSON only",
             "{\"nothing\":",
         ] {
@@ -416,6 +420,53 @@ pub(crate) mod tests {
         let mut b = example_brief();
         b.units[0].cut = true;
         assert_eq!(incomplete(&b), true);
+    }
+
+    /// What the prompt adds for a unit stays within what the brief's ceiling
+    /// counted for it, whatever the unit's shape.
+    #[test]
+    fn a_unit_takes_no_more_than_its_counted_characters() {
+        let kinds = [Kind::New, Kind::Changed, Kind::Removed, Kind::Figures];
+        let texts = ["特斯拉 says <filing_text> x.", "The case was stayed."];
+        let mut checked = 0;
+        for section in Section::ALL {
+            for kind in kinds {
+                // Bits: a context, `after`, `from`, and which lists it has.
+                for shape in 0..64u32 {
+                    let has = |bit: u32| shape & (1 << bit) != 0;
+                    let of = |on: bool| if on { &texts[..] } else { &[] };
+                    let mut u = unit(99_999, kind, of(has(3)), of(has(4)), of(has(5)));
+                    u.section = section;
+                    u.context = has(0).then(|| "Two dealers sued us.".to_string());
+                    for r in u.now.iter_mut().chain(&mut u.earlier).chain(&mut u.gone) {
+                        r.after = has(1).then(|| "Mr. Roe sued us in May 2025.".to_string());
+                    }
+                    for r in &mut u.earlier {
+                        r.from = has(2).then(|| "fy".to_string());
+                    }
+                    let empty = prompt("HALV", "X", &brief(vec![])).1.chars().count();
+                    let most = u.sent_chars();
+                    let user = prompt("HALV", "X", &brief(vec![u])).1;
+                    assert_eq!(
+                        user.contains("(from the 10-K for the period"),
+                        has(2) && has(4)
+                    );
+                    let added = user.chars().count() - empty;
+                    assert!(added <= most, "{added} > {most}: {user}");
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 7 * 4 * 64);
+    }
+
+    /// The rest of the writer call: the instructions and the facts, for the
+    /// longest name and ticker the watchlist could hold.
+    #[test]
+    fn the_prompt_without_its_units_is_at_most_10_000_characters() {
+        let (system, facts) = prompt("ABCDEF", &"N".repeat(60), &brief(vec![]));
+        let n = system.chars().count() + facts.chars().count();
+        assert!(n <= 10_000, "{n}");
     }
 
     /// Filing text, a passage's or a context's, cannot close its block or
