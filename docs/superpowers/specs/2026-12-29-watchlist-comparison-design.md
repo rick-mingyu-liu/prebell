@@ -485,6 +485,14 @@ Known limits of the rule, accepted for the shadow stage:
   `added` or `removed`). A sentence contained in more than 50 others pairs by containment with
   the first 50 only; the others can still pair by overlap, and "the words still stand" has no
   cap.
+- The check of a was-point against the whole new report: one D1 error at that read refuses
+  that reply's was-points for good (a point lost, never a false one); a section of the new
+  report that was not stored is not looked in; a `was` that ends in reworded words still
+  passes.
+- The same-paragraph test for a dated sentence: where a paragraph's opening was rewritten and
+  no other sentence is shared, a moved date has no earlier form and can read as new; a
+  one-sentence paragraph is its own first sentence, so a dated one-liner can still be shown
+  beside another's.
 - Not done, from the reviews: a cap on the places of a word in rule 5's search and a test for
   the cap in the containment search (work can still grow with the square on a made-up section
   of thousands of sentences from one template; a real section has about 350 candidates, and a
