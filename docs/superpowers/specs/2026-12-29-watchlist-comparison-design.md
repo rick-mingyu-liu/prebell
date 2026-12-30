@@ -541,9 +541,16 @@ summary's). One message does one stage of one comparison:
 - `TRACK_COMPARE_MONTHLY_CALLS` (default 20) model calls per ET month, each claimed in kv
   `track_compare_calls:<YYYY-MM>` before it is made. A writer try starts only with 2 calls left.
   At the cap nothing starts until next month, with one alert `track-compare-cap:<YYYY-MM>`. This
-  cap is separate from the summaries' cap. Known limit: with exactly one call left in a month,
+  cap is separate from the summaries' cap. Known limits: with exactly one call left in a month,
   a comparison waiting for its first writer call is taken first and stops at the cap, so one
-  that waits only for its judge call waits for next month too.
+  that waits only for its judge call waits for next month too. And a message killed, or a D1
+  error, between a claim and the row's write uses up one call of the month's count with no try
+  counted and no call made: the safe order, but repeated it could use up a month.
+- A message the platform kills is redelivered by the queue, not by this code: `prebell-insight`
+  sets no `max_retries` (the platform's default applies, three redeliveries, straight away), so
+  after a kill the next try does not wait for the hour and both writer tries can go within
+  minutes. Every bound above still holds, since each try is counted before its work. The queue
+  is shared with insights and summaries, so its setting is not changed here.
 - **A message's cost on the Free plan** (its limits an invocation: 50 fetches, 50 D1 queries, 10
   ms of CPU; `docs/runbook.md`, "Free plan"). Counted from the code, the D1 counts asserted by
   tests: `track:text` at most 5 D1 queries, the one EDGAR request, the queue send and its mark;
