@@ -220,6 +220,46 @@ pub trait SummaryStore {
     async fn kv_claim(&self, key: &str, cap: u32, now: &str) -> Result<Option<u32>, String>;
 }
 
+/// A report the figures step may read (`track::figures`): a 10-Q or 10-K
+/// filed in the window, with its stored figures row's state when it has one.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FigureCandidate {
+    pub accession: String,
+    pub ticker: String,
+    pub cik: i64,
+    pub form: String,
+    pub filing_date: String,
+    pub accepted_at: String,
+    pub period: Option<String>,
+    /// `tracked_figures` columns; `None` / 0 when the report has no row.
+    pub state: Option<String>,
+    pub attempts: i64,
+}
+
+/// `tracked_figures` row (`migrations/0012_tracked_figures.sql`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FiguresRow {
+    pub accession: String,
+    pub ticker: String,
+    /// pending | done | failed
+    pub state: String,
+    pub attempts: i64,
+    /// JSON (`figures::Table`); set exactly when done.
+    pub figures: Option<String>,
+    pub updated_at: String,
+}
+
+/// What the figures step reads and writes; each call is one D1 query.
+#[async_trait(?Send)]
+pub trait FiguresStore {
+    /// Every 10-Q and 10-K (no amendment, no transition report) filed on
+    /// `since` (YYYY-MM-DD) or later, with its figures row's columns, in any
+    /// order.
+    async fn figure_candidates(&self, since: &str) -> Result<Vec<FigureCandidate>, String>;
+    /// Insert or replace the row by accession.
+    async fn figures_write(&self, row: &FiguresRow) -> Result<(), String>;
+}
+
 /// In-memory `TrackStore` for tests.
 #[derive(Default)]
 pub struct MemTrackStore {
@@ -241,6 +281,11 @@ pub struct MemTrackStore {
     /// stores the row and never returns: the message is killed right after
     /// it (once; tests only).
     pub summary_kill_after: RefCell<Option<String>>,
+    /// `tracked_figures`.
+    pub figures: RefCell<Vec<FiguresRow>>,
+    /// When set, every `FiguresStore` call fails with this message
+    /// (migration 0012 not applied).
+    pub figures_fail: Option<String>,
 }
 
 impl MemTrackStore {
@@ -366,6 +411,57 @@ impl SummaryStore for MemTrackStore {
         }
         self.kv.borrow_mut().insert(key.into(), (n + 1).to_string());
         Ok(Some(n + 1))
+    }
+}
+
+impl MemTrackStore {
+    fn figures_call(&self) -> Result<(), String> {
+        self.calls.set(self.calls.get() + 1);
+        match self.figures_fail.as_ref().or(self.fail.as_ref()) {
+            Some(e) => Err(e.clone()),
+            None => Ok(()),
+        }
+    }
+}
+
+#[async_trait(?Send)]
+impl FiguresStore for MemTrackStore {
+    async fn figure_candidates(&self, since: &str) -> Result<Vec<FigureCandidate>, String> {
+        self.figures_call()?;
+        let rows = self.figures.borrow();
+        Ok(self
+            .state
+            .borrow()
+            .filings
+            .iter()
+            .filter(|f| matches!(f.form.as_str(), "10-Q" | "10-K"))
+            .filter(|f| f.filing_date.as_str() >= since)
+            .map(|f| {
+                let g = rows.iter().find(|r| r.accession == f.accession);
+                FigureCandidate {
+                    accession: f.accession.clone(),
+                    ticker: f.ticker.clone(),
+                    cik: f.cik,
+                    form: f.form.clone(),
+                    filing_date: f.filing_date.clone(),
+                    accepted_at: f.accepted_at.clone(),
+                    period: f.period.clone(),
+                    state: g.map(|r| r.state.clone()),
+                    attempts: g.map_or(0, |r| r.attempts),
+                }
+            })
+            .collect())
+    }
+    async fn figures_write(&self, row: &FiguresRow) -> Result<(), String> {
+        self.figures_call()?;
+        // The table's own check.
+        if (row.state == "done") != row.figures.is_some() {
+            return Err("CHECK constraint failed: tracked_figures".into());
+        }
+        upsert(&mut self.figures.borrow_mut(), row, |r| {
+            r.accession == row.accession
+        });
+        Ok(())
     }
 }
 

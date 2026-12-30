@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { Locale } from "../i18n/routing";
 import { todayEt } from "../lib/earnings";
 import { companyLogoInfo } from "../lib/logos";
+import { figureChange, fmtUsd, fmtUsdPerShare } from "../lib/format";
 import { formatDate, formatEtTime, formatMonthDay } from "../lib/time";
 import {
   AHEAD_DAYS,
@@ -9,8 +10,10 @@ import {
   type CompanySummary,
   type DateAhead,
   deadlineState,
+  type FigureRow,
   formLabel,
   itemLabels,
+  type ReportFigure,
   type TrackedFiling,
   type Watchlist,
 } from "../lib/tracked";
@@ -31,10 +34,14 @@ const SEC_REL = "noopener noreferrer";
 /**
  * Rick's watchlist (unlisted): the tracked companies with their next earnings date and SEC deadline, the dates
  * ahead, and the recent filings. Every EDGAR text is plain text; a notice's stated reason and an 8-K's item text
- * each sit behind a native disclosure, labelled as the company's own words, beside the link to the filing.
+ * each sit behind a native disclosure, labelled as the company's own words, beside the link to the filing. A 10-Q's
+ * or 10-K's figures sit behind one too, open for each company's newest.
  */
 export default function WatchlistView({ data, locale, today }: { data: Watchlist; locale: Locale; today: string }) {
   const t = translator(locale);
+  // Each company's newest report with a table (the filings are newest first) shows its numbers open.
+  const newest = new Map<string, string>();
+  for (const f of data.filings) if (f.figures && !newest.has(f.ticker)) newest.set(f.ticker, f.accession);
   return (
     <div className="list-page">
       <h1>{t("watchlist.title")}</h1>
@@ -75,7 +82,7 @@ export default function WatchlistView({ data, locale, today }: { data: Watchlist
         ) : (
           <ul className="date-list">
             {data.filings.map((f) => (
-              <Filing key={f.accession} f={f} locale={locale} t={t} today={today} />
+              <Filing key={f.accession} f={f} locale={locale} t={t} today={today} open={newest.get(f.ticker) === f.accession} />
             ))}
           </ul>
         )}
@@ -196,7 +203,77 @@ function Ahead({ a, locale, t }: { a: DateAhead; locale: Locale; t: T }) {
 const isReport = (form: string) => /^10-[QK]/.test(form);
 const isNotice = (form: string) => form === "NT 10-Q" || form === "NT 10-K";
 
-function Filing({ f, locale, t, today }: { f: TrackedFiling; locale: Locale; t: T; today: string }) {
+/** One span of a report's figures: the metric, the period, and one or two earlier periods with the change from each. */
+function FiguresTable({ rows, span, form, locale, t }: { rows: FigureRow[]; span: "quarter" | "year"; form: string; locale: Locale; t: T }) {
+  const shown = rows.flatMap((r) => {
+    const s = r[span];
+    return s ? [{ metric: r.metric, unit: r.unit, ...s }] : [];
+  });
+  if (shown.length === 0) return null;
+  const quarter = span === "quarter";
+  // A column's date is its first figure's; a column no row has a figure for is left out.
+  const earlier = (["previous", "yearAgo"] as const).flatMap((key) => {
+    const end = shown.find((r) => r[key])?.[key]?.end;
+    const label = key === "yearAgo" ? "watchlist.yearEarlier" : quarter ? "watchlist.previousQuarter" : "watchlist.previousYear";
+    return end ? [{ key, end, label: t(label) }] : [];
+  });
+  const figure = (f: ReportFigure, unit: FigureRow["unit"]) => (
+    <>
+      {unit === "USD" ? fmtUsd(f.value, locale) : fmtUsdPerShare(f.value, locale)}
+      {f.derived && "*"}
+    </>
+  );
+  const end = shown[0].current.end;
+  return (
+    <div className="table-wrap">
+      <table className="table watch-figures" aria-label={form === "10-Q" ? t("watchlist.numbers") : undefined}>
+        {form === "10-K" && <caption>{t(quarter ? "watchlist.fourthQuarter" : "watchlist.fiscalYear")}</caption>}
+        <thead>
+          <tr>
+            <th scope="col">{t("watchlist.metric")}</th>
+            <th scope="col" className="r">
+              {t(quarter ? "watchlist.quarterEnded" : "watchlist.yearEnded", { date: formatDate(end, locale) })}
+            </th>
+            {earlier.map((c) => (
+              <th key={c.key} scope="col" className="r">
+                {c.label} <span className="watch-figures-sub">{formatDate(c.end, locale)}</span>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((r) => (
+            <tr key={r.metric}>
+              <th scope="row">{t(`watchlist.metrics.${r.metric}`)}</th>
+              <td className="r">{figure(r.current, r.unit)}</td>
+              {earlier.map(({ key }) => {
+                const f = r[key];
+                const change = f && figureChange(f.value, r.current.value);
+                return (
+                  <td key={key} className="r">
+                    {f ? figure(f, r.unit) : "—"}
+                    {change && (
+                      <>
+                        {" "}
+                        <span className={`watch-figures-sub num ${change.dir}`}>{change.text}</span>
+                      </>
+                    )}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Whether any figure the tables show is one PreBell computed. */
+const hasDerived = (rows: FigureRow[]) =>
+  rows.some((r) => [r.quarter, r.year].some((s) => s && [s.current, s.previous, s.yearAgo].some((f) => f?.derived)));
+
+function Filing({ f, locale, t, today, open }: { f: TrackedFiling; locale: Locale; t: T; today: string; open: boolean }) {
   const items = /^8-K/.test(f.form) ? itemLabels(f.items, locale) : [];
   const state = f.deadline ? deadlineState(f.deadline, today) : null;
   const notice = isNotice(f.form) ? f.notice : null;
@@ -238,6 +315,16 @@ function Filing({ f, locale, t, today }: { f: TrackedFiling; locale: Locale; t: 
         {items.length > 0 && `${locale === "zh" ? "：" : ": "}${items.join(locale === "zh" ? "；" : "; ")}`}
       </p>
       {lines.length > 0 && <p className="watch-detail">{lines.join(locale === "zh" ? "" : " ")}</p>}
+      {f.figures && (
+        <details className="ipo-src-quote" open={open}>
+          <summary>{t("watchlist.numbers")}</summary>
+          <FiguresTable rows={f.figures} span="year" form={f.form} locale={locale} t={t} />
+          <FiguresTable rows={f.figures} span="quarter" form={f.form} locale={locale} t={t} />
+          {hasDerived(f.figures) && <p className="meta">{t("watchlist.figuresDerived")}</p>}
+          {locale === "zh" && <p className="meta">{t("watchlist.figuresCurrency")}</p>}
+          <p className="meta">{t("watchlist.figuresSource")}</p>
+        </details>
+      )}
       {notice?.reason && (
         <details className="ipo-src-quote">
           <summary>{t("watchlist.reasonSummary")}</summary>

@@ -369,6 +369,18 @@ html:lang(zh-Hans) .filters { font-variant-caps: normal; }
 .watch-detail { font-size: 14px; }
 .watch-links { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; }
 .watch-reason { white-space: pre-line; }
+/* A report's figures: each change sits under its figure. On a phone the table scrolls inside .table-wrap. */
+.watch-filing .table-wrap { margin: 0.4rem 0 0.5rem; }
+.watch-figures { font-size: 14px; }
+.watch-figures caption { padding: 0.2rem 0; text-align: left; font-weight: 600; }
+.watch-figures th, .watch-figures td { padding: 0.35rem 0 0.35rem 0.6rem; }
+.watch-figures th:first-child { min-width: 4.5rem; padding-left: 0; } /* Chinese labels would wrap at every character */
+.watch-figures td { white-space: nowrap; }
+.watch-figures thead th { vertical-align: bottom; }
+.watch-figures tbody th { font-size: 14px; font-weight: 400; color: var(--ink); border-bottom-color: var(--rule); }
+.watch-figures-sub { display: block; font-size: 12.5px; white-space: nowrap; }
+/* A Chinese column date may break after the year, so three columns fit a 360px phone. */
+html:lang(zh-Hans) .watch-figures thead .watch-figures-sub { white-space: normal; text-wrap: balance; }
 
 /* Calendar: the week as a board of day columns on stone ground, each company a small white card. The page
    keeps to the site's content column, the width of the masthead rule. Colour

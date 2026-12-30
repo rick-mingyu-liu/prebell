@@ -3,12 +3,14 @@
 //! read here) and a write is one batch (one transaction). Read failures are returned as `Err`, never as no rows.
 //! `SummaryStore` (`migrations/0011_tracked_summaries.sql`): each call is
 //! one query; the kv calls are the insight step's own statements.
+//! `FiguresStore` (`migrations/0012_tracked_figures.sql`): each call is one
+//! query. `track_state` never reads its table, so the check runs without it.
 
 use async_trait::async_trait;
 use prebell_core::insight::step::InsightStore;
 use prebell_core::track::store::{
-    DeadlineRow, FilingRow, NoticeRow, SummaryCandidate, SummaryRow, SummarySource, SummaryStore,
-    TrackState, TrackStore, TrackWrite,
+    DeadlineRow, FigureCandidate, FiguresRow, FiguresStore, FilingRow, NoticeRow, SummaryCandidate,
+    SummaryRow, SummarySource, SummaryStore, TrackState, TrackStore, TrackWrite,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -407,6 +409,65 @@ impl SummaryStore for D1Store {
     }
 }
 
+const FIGURES_COLS: &str = "accession, ticker, state, attempts, figures, updated_at";
+
+/// Every 10-Q and 10-K (the original forms only) filed on `?1` or later and
+/// its figures row's state.
+pub(crate) const FIGURE_CANDIDATES: &str = "SELECT f.accession, f.ticker, f.cik, f.form, \
+     f.filing_date, f.accepted_at, f.period, g.state, g.attempts \
+     FROM tracked_filings f \
+     LEFT JOIN tracked_figures g ON g.accession = f.accession \
+     WHERE f.form IN ('10-Q', '10-K') AND f.filing_date >= ?1";
+
+#[derive(Deserialize)]
+struct FigureCandidateRec {
+    accession: String,
+    ticker: String,
+    cik: i64,
+    form: String,
+    filing_date: String,
+    accepted_at: String,
+    period: Option<String>,
+    state: Option<String>,
+    attempts: Option<i64>,
+}
+
+#[async_trait(?Send)]
+impl FiguresStore for D1Store {
+    async fn figure_candidates(&self, since: &str) -> Result<Vec<FigureCandidate>, String> {
+        let rows: Vec<FigureCandidateRec> = self.all(FIGURE_CANDIDATES, &[s(since)]).await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| FigureCandidate {
+                accession: r.accession,
+                ticker: r.ticker,
+                cik: r.cik,
+                form: r.form,
+                filing_date: r.filing_date,
+                accepted_at: r.accepted_at,
+                period: r.period,
+                state: r.state,
+                attempts: r.attempts.unwrap_or(0),
+            })
+            .collect())
+    }
+
+    async fn figures_write(&self, r: &FiguresRow) -> Result<(), String> {
+        self.run(
+            &upsert("tracked_figures", FIGURES_COLS, &["accession"]),
+            &[
+                s(&r.accession),
+                s(&r.ticker),
+                s(&r.state),
+                int(r.attempts),
+                opt(r.figures.as_deref()),
+                s(&r.updated_at),
+            ],
+        )
+        .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -439,6 +500,16 @@ mod tests {
     }
 
     #[test]
+    fn the_figures_read_takes_only_original_reports() {
+        assert!(
+            FIGURE_CANDIDATES.ends_with("WHERE f.form IN ('10-Q', '10-K') AND f.filing_date >= ?1")
+        );
+        assert!(
+            FIGURE_CANDIDATES.contains("LEFT JOIN tracked_figures g ON g.accession = f.accession")
+        );
+    }
+
+    #[test]
     fn upserts_set_every_column_but_the_key() {
         assert_eq!(
             upsert("tracked_notices", NOTICE_COLS, &["accession"]),
@@ -456,12 +527,14 @@ mod tests {
     fn the_columns_are_the_migrations() {
         const SQL_0010: &str = include_str!("../../../migrations/0010_tracked.sql");
         const SQL_0011: &str = include_str!("../../../migrations/0011_tracked_summaries.sql");
+        const SQL_0012: &str = include_str!("../../../migrations/0012_tracked_figures.sql");
         for (table, cols, sql) in [
             ("tracked_filings", FILING_COLS, SQL_0010),
             ("tracked_notices", NOTICE_COLS, SQL_0010),
             ("tracked_texts", TEXT_COLS, SQL_0010),
             ("tracked_deadlines", DEADLINE_COLS, SQL_0010),
             ("tracked_summaries", SUMMARY_COLS, SQL_0011),
+            ("tracked_figures", FIGURES_COLS, SQL_0012),
         ] {
             let body = sql
                 .split(&format!("CREATE TABLE {table} ("))

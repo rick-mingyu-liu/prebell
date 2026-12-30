@@ -9,6 +9,7 @@
 
 pub mod body;
 pub mod check;
+pub mod figures;
 pub mod fiscal;
 pub mod notice;
 pub mod store;

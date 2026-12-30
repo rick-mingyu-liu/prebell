@@ -91,6 +91,9 @@ pub struct FactEntry {
     pub form: String,
     #[serde(default)]
     pub filed: String,
+    /// The accession of the filing that states the fact.
+    #[serde(default)]
+    pub accn: String,
 }
 
 #[async_trait(?Send)]

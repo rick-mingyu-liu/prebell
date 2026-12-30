@@ -85,6 +85,11 @@ pub enum EarningsStep {
     /// EDGAR filings (`track::check`), on this queue so EDGAR is never read
     /// by it and a poll at once.
     TrackCheck,
+    /// `track:figures`, queued by a `track:check` while
+    /// `TRACK_FIGURES_ENABLED` and `TRACK_ENABLED` are on: one stored 10-Q's
+    /// or 10-K's figures from EDGAR's structured data (`track::figures`), on
+    /// this queue for the same reason.
+    TrackFigures,
 }
 
 impl EarningsStep {
@@ -102,6 +107,7 @@ impl EarningsStep {
             EarningsStep::IpoArticle => "ipo:article",
             EarningsStep::Week => "week",
             EarningsStep::TrackCheck => "track:check",
+            EarningsStep::TrackFigures => "track:figures",
         }
     }
 }
@@ -143,6 +149,7 @@ impl JobKind {
             "ipo:article" => Some(JobKind::Earnings(EarningsStep::IpoArticle)),
             "week" => Some(JobKind::Earnings(EarningsStep::Week)),
             "track:check" => Some(JobKind::Earnings(EarningsStep::TrackCheck)),
+            "track:figures" => Some(JobKind::Earnings(EarningsStep::TrackFigures)),
             "cards" => Some(JobKind::Cards),
             "insight" => Some(JobKind::Insight),
             "track:summary" => Some(JobKind::TrackSummary),
@@ -419,6 +426,7 @@ mod tests {
             EarningsStep::IpoSweep,
             EarningsStep::IpoArticle,
             EarningsStep::TrackCheck,
+            EarningsStep::TrackFigures,
         ] {
             assert_eq!(JobKind::parse(step.job()), Some(JobKind::Earnings(step)));
             let queue = match step {
@@ -439,6 +447,10 @@ mod tests {
         assert!(CRONS
             .iter()
             .all(|(_, jobs)| !jobs.contains(&"track:summary")));
+        // Queued by a check, never by a cron.
+        assert_eq!(EarningsStep::TrackFigures.job(), "track:figures");
+        assert_eq!(queue_for("track:figures"), queue_for("track:check"));
+        assert!(!JOBS.contains(&"track:figures"));
         // Never queued blindly: an unknown cron queues all of `JOBS`.
         assert!(!JOBS.contains(&"insight"));
         assert!(CRONS.iter().all(|(_, jobs)| !jobs.contains(&"insight")));
