@@ -792,3 +792,20 @@ differs from sections 5 and 6, this section holds.
   lease guarantees, investment commitments). The sentences are true; the label reads as if the
   matter were new. This is the known limit where a rewritten passage arrives as new; the page
   that later shows a comparison must word the label of the passage, not of the matter.
+
+**The second trial (2026-12-31), the same four reports with v2:** 28 points written, none
+refused by code or by the judge, 28 passed, $0.57. Read against the reports: 24 true, 4
+misleading, none false. Three mislead only by the label (Nvidia's 10-K again). The fourth,
+Meta's agreement with 52 attorneys general, repeats the filing's own clause but leaves out the
+exception the filing states next (Florida, New Mexico and the U.S. Virgin Islands); the judge's
+note saw the exception and let the point pass. Now covered: the $25 billion penalty, Tesla's
+capital expenditure, the chief executive's resignation and reinstatement, Hugging Face. Not
+covered this time, under the cap of 8 points: the settlement's $18.59 billion amount, Nvidia's
+new export controls, its supply obligations going from $30.8 billion to $95.2 billion, the
+investigations by the SEC and the Departments of Justice and Commerce (a point in the first
+run), Tesla's Cybercab.
+
+**What the two trials do and do not show.** No false point in 48 passed. They do not show
+that the judge works: v1 refused points its own note called right, and v2 raised no flag at
+all, on the reports v2 was written against. Before the judge is relied on it is given points
+spoiled on purpose and counted, and v2 is run on reports it was not written against.
