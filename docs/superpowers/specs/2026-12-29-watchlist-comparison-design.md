@@ -761,3 +761,34 @@ a quarter with the same quarter a year earlier; amendments; a rewrite call.
 2. Turning `TRACK_COMPARE_MODE` to `shadow`.
 3. After the shadow stage: whether comparisons are shown, and that they then publish with no
    human reading each one.
+
+## 13. After the first real trial (2026-12-31): `compare-writer/v2`, `compare-judge/v2`
+
+The first paid trial ran on four real reports (Meta, Nvidia and Tesla's 10-Qs for the third
+quarter of 2026 and Nvidia's 10-K), with `compare-writer/v1` and `compare-judge/v1`: 29 points
+written, 3 refused by code, 6 by the judge, 20 passed, $0.56. A reviewer read every point
+against the reports: of the 20 passed, 17 true, 3 misleading (the label, below), none false;
+of the 9 refused, 8 were true and useful. The writer never wrote the most important change of
+one report (Nvidia's chief executive resigning and being reinstated). Where this section
+differs from sections 5 and 6, this section holds.
+
+- **The judge gives its reason before its flags, and for every flag the exact words of the
+  point that are at fault.** A flag whose words are not in the point's own sentence is not
+  counted; it is kept in the record (`not_counted`). A reply with a flag and no list of faults
+  at all is unreadable and is asked again once, as before. In three of the judge's five wrong
+  refusals its own note said the point was right. *This holds while the comparison is in
+  shadow.* A judge that finds a real fault but copies the filing's words, not the point's,
+  lets that point through; so before a comparison is shown to a reader, the not-counted flags
+  of the trials are read, and if one of them was a real fault such a point is held back
+  instead.
+- **Numbers.** The paragraph around a passage may lend the point a count or a year that names
+  its subject ("52 attorneys general", "the 2018 class action"), never an amount, a share or a
+  length of time. The live summaries' check is unchanged: it passes no paragraph.
+- **A `was` that a now-point copied from a `gone` passage is dropped and the point kept.**
+- **What the writer chooses first** now names changes of leadership, deals (acquisitions,
+  investments) and financing.
+- **The label.** In Nvidia's 10-K three points marked as not in the earlier reports state
+  matters the October 2025 10-Q already had with other figures (an OpenAI letter of intent,
+  lease guarantees, investment commitments). The sentences are true; the label reads as if the
+  matter were new. This is the known limit where a rewritten passage arrives as new; the page
+  that later shows a comparison must word the label of the passage, not of the matter.

@@ -129,6 +129,11 @@ fn point(out: &mut String, n: usize, p: &PointRecord, brief: Option<&Brief>) {
     field(out, "zh", Some(&pt.zh));
     field(out, "quote", pt.quote.as_deref());
     field(out, "was", pt.was.as_deref());
+    field(
+        out,
+        "was left out (words of \"gone\")",
+        p.was_left_out.as_deref(),
+    );
     let unit = brief.and_then(|b| b.units.iter().find(|u| u.id == pt.unit));
     field(out, "context", unit.and_then(|u| u.context.as_deref()));
     if code_refusals(p).next().is_some() {
@@ -150,6 +155,16 @@ fn point(out: &mut String, n: usize, p: &PointRecord, brief: Option<&Brief>) {
             yes(v.person_attributed),
             plain(&v.note)
         );
+        for f in &v.faults {
+            let _ = writeln!(out, "  - words at fault: {}", plain(f));
+        }
+        if !v.not_counted.is_empty() {
+            let _ = writeln!(
+                out,
+                "  - false without words of the point, not counted: {}",
+                v.not_counted.join(", ")
+            );
+        }
     } else if fate(p) != Fate::RefusedByCode {
         let _ = writeln!(out, "- judge: no verdict");
     }

@@ -73,6 +73,8 @@ fn ran() -> Ran {
             no_prediction: true,
             person_attributed: true,
             note: "The passage says it.".into(),
+            faults: vec!["supported: words of nowhere".into()],
+            not_counted: vec!["supported".into()],
         }),
         passed: true,
         ..Default::default()
@@ -106,7 +108,9 @@ fn every_point_is_shown_with_its_label_and_what_became_of_it() {
         - was: The lawsuit goes on\n\
         - context: Calder &lt;b>sued&lt;/b> us.\n\
         - judge: supported yes, faithful yes, was fits yes, no change claim yes, no advice yes, \
-        no prediction yes, person attributed yes. The passage says it.\n";
+        no prediction yes, person attributed yes. The passage says it.\n  \
+        - words at fault: supported: words of nowhere\n  \
+        - false without words of the point, not counted: supported\n";
     assert!(md.contains(now), "{md}");
     let was = "### Point 2: not passed\n\n\
         - label: this passage is not in the new report\n\
@@ -117,6 +121,13 @@ fn every_point_is_shown_with_its_label_and_what_became_of_it() {
         - refused by code:\n  - en: a number the was does not have: two\n  - zh: no Chinese\n";
     assert!(md.contains(was), "{md}");
     assert!(md.contains("### Point 3: not passed\n\n- unusable: an item without \"zh\"\n"));
+
+    let mut left = ran();
+    let p = &mut left.record.points[0];
+    p.was_left_out = p.point.as_mut().unwrap().was.take();
+    let md = report(&[left], &[], 0.5, 2.0);
+    let was = "\n- was left out (words of \"gone\"): The lawsuit goes on\n";
+    assert!(md.contains(was), "{md}");
 }
 
 #[test]

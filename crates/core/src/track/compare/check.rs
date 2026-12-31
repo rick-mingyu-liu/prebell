@@ -227,6 +227,64 @@ fn unchanged(brief: &Brief, passage: &str, field: &str, of: &ReportFacts) -> Opt
     ))
 }
 
+/// The runs of `unit` that a point states: its `now` for a `quote`, its
+/// `gone` for a `was` alone. All are from one paragraph.
+fn stated_runs<'a>(p: &Point, unit: &'a Unit) -> &'a [Run] {
+    if p.quote.is_some() {
+        &unit.now
+    } else {
+        &unit.gone
+    }
+}
+
+/// Whether the `was` beside `p`'s quote is no earlier wording but words of
+/// the unit's `gone`: the point then goes on without it. A `was` that stands
+/// in neither is refused by `check`.
+pub(crate) fn is_was_from_gone(p: &Point, brief: &Brief) -> bool {
+    let unit = brief.units.iter().find(|u| u.id == p.unit);
+    let (Some(unit), Some(_), Some(w)) = (unit, &p.quote, &p.was) else {
+        return false;
+    };
+    place(&unit.earlier, w, "was", "earlier", unit.id).is_err()
+        && place(&unit.gone, w, "was", "gone", unit.id).is_ok()
+}
+
+/// Where the paragraph names a year of `p`'s sentences that the judge would
+/// not see in the run that holds the point's words, `run`, or around it: for
+/// each such year at most 300 characters of the paragraph's other runs.
+pub(crate) fn year_sources(p: &Point, unit: &Unit, run: &Run) -> Vec<String> {
+    let seen: Vec<&str> = [Some(&run.text), run.after.as_ref(), unit.context.as_ref()]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut years: Vec<&str> = [&p.en, &p.zh]
+        .into_iter()
+        .flat_map(|s| s.split(|c: char| !c.is_ascii_digit()))
+        .filter(|y| {
+            summary_check::year_in(y, y) && !seen.iter().any(|t| summary_check::year_in(t, y))
+        })
+        .collect();
+    years.sort_unstable();
+    years.dedup();
+    for y in years {
+        let runs = stated_runs(p, unit).iter().map(|r| r.text.as_str());
+        let found = runs.flat_map(|t| t.match_indices(y).map(move |(at, _)| (t, at)));
+        let mut found = found.filter(|(t, _)| summary_check::year_in(t, y));
+        if let Some((t, at)) = found.next() {
+            let from = t[..at].char_indices().rev().nth(199).map_or(0, |(i, _)| i);
+            let to = t[at..]
+                .char_indices()
+                .nth(100)
+                .map_or(t.len(), |(i, _)| at + i);
+            out.push(t[from..to].to_string());
+        }
+    }
+    out.dedup();
+    out
+}
+
 /// The refusals of point `p` over `brief`, whose company is called `name`,
 /// given the points before it that were kept; empty when it passes.
 pub fn check(p: &Point, brief: &Brief, ticker: &str, name: &str, kept: &[Point]) -> Vec<String> {
@@ -268,8 +326,10 @@ pub fn check(p: &Point, brief: &Brief, ticker: &str, name: &str, kept: &[Point])
                 zh: p.zh.clone(),
             };
             let src = source(report, ticker, run, &about);
+            let paragraph: Vec<&str> = runs.iter().map(|r| r.text.as_str()).collect();
+            let paragraph = paragraph.join("\n");
             out.extend(
-                summary_check::check_about(&stated, &src, name, used, &about)
+                summary_check::check_about(&stated, &src, name, used, &about, Some(&paragraph))
                     .into_iter()
                     .map(|r| named(r, field)),
             );
@@ -310,7 +370,7 @@ pub fn check(p: &Point, brief: &Brief, ticker: &str, name: &str, kept: &[Point])
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::brief::Kind;
     use super::super::write::tests::{brief, unit};
     use super::*;
@@ -324,6 +384,188 @@ mod tests {
     const FIG_NOW: &str = "We plan capital expenditures of about $45 million for the next year.";
     const FIG_BEFORE: &str = "We plan capital expenditures of about $30 million for the next year.";
     const GONE: &str = "A former supplier filed a complaint against us seeking $12 million.";
+
+    /// A point of the first paid trial (2026-12-30) that was refused.
+    #[derive(serde::Deserialize)]
+    pub(crate) struct Tried {
+        /// Its number in the trial's report.
+        pub n: u32,
+        pub point: Point,
+        /// The judge's, when the judge refused it.
+        pub verdict: Option<serde_json::Value>,
+        /// By code.
+        pub refused: Option<Vec<String>>,
+    }
+    #[derive(serde::Deserialize)]
+    pub(crate) struct Trial {
+        pub ticker: String,
+        /// With the refused points' units only.
+        pub brief: Brief,
+        pub points: Vec<Tried>,
+    }
+    pub(crate) fn trial() -> Vec<Trial> {
+        serde_json::from_str(include_str!(
+            "../../../tests/fixtures/compare_trial_20261230.json"
+        ))
+        .unwrap()
+    }
+
+    /// Every point the first trial refused was true. The code checks pass
+    /// all nine, the one with a `was` from "gone" without that `was`.
+    #[test]
+    fn the_first_trials_true_points_pass() {
+        let mut by_code = vec![];
+        for r in trial() {
+            let name = summary::company_name(&r.ticker);
+            for t in r.points {
+                let mut p = t.point.clone();
+                let is_from_gone = is_was_from_gone(&p, &r.brief);
+                assert_eq!(is_from_gone, r.ticker == "TSLA" && t.n == 5);
+                if is_from_gone {
+                    assert_eq!(
+                        check(&p, &r.brief, &r.ticker, &name, &[]),
+                        t.refused.clone().unwrap()
+                    );
+                    p.was = None;
+                }
+                let got = check(&p, &r.brief, &r.ticker, &name, &[]);
+                assert_eq!(got, Vec::<String>::new(), "{} {}", r.ticker, t.n);
+                if t.refused.is_some() {
+                    by_code.push((r.ticker.clone(), t.n));
+                }
+            }
+        }
+        let want = [("META", 1), ("NVDA", 4), ("TSLA", 5)];
+        assert_eq!(by_code, want.map(|(t, n)| (t.to_string(), n)));
+    }
+
+    /// What the paragraph lends a sentence is its subject's name: a year, or
+    /// a count in the same words. An amount, a term, another count of the
+    /// same number, or a number of another unit is still refused.
+    #[test]
+    fn a_number_from_the_paragraph_names_the_subject_only() {
+        let r = trial().into_iter().find(|r| r.ticker == "META").unwrap();
+        let of = |en: &str, zh: &str| {
+            let mut p = r.points[0].point.clone();
+            (p.en, p.zh) = (en.into(), zh.into());
+            check(&p, &r.brief, "META", "Meta Platforms", &[])
+        };
+        let zh = "Meta Platforms称，该协议规定的付款最高约为185.9亿美元。";
+        for (en, bad) in [
+            (
+                "its agreement with 52 attorneys general provides for payments",
+                None,
+            ),
+            (
+                "its agreement with 52 states provides for payments",
+                Some("52"),
+            ),
+            (
+                "its agreement with 52 attorneys and others provides for payments",
+                Some("52"),
+            ),
+            (
+                "its agreement over 28 attorneys general provides for payments",
+                Some("28"),
+            ),
+            (
+                "its agreement, beside $567 million in abatement costs, provides for payments",
+                Some("567"),
+            ),
+            (
+                "its agreement on users under 18 years old provides for payments",
+                Some("18"),
+            ),
+        ] {
+            let en = format!("Meta Platforms says {en} of up to approximately $18.59 billion.");
+            let got = of(&en, zh);
+            match bad {
+                None => assert_eq!(got, Vec::<String>::new(), "{en}"),
+                Some(n) => assert!(
+                    got[0].starts_with("en: numbers not in the quote: ") && got[0].contains(n),
+                    "{en}: {got:?}"
+                ),
+            }
+        }
+        // In Chinese only the count the English sentence has, as a count.
+        let en = "Meta Platforms says its agreement with 52 attorneys general provides for payments of up to approximately $18.59 billion.";
+        let zh = |s: &str| format!("Meta Platforms称，{s}付款最高约为185.9亿美元。");
+        assert_eq!(
+            of(en, &zh("与52名总检察长达成的协议规定，")),
+            Vec::<String>::new()
+        );
+        for bad in [
+            "协议规定52亿美元费用，",
+            "协议规定52%的",
+            "与29名总检察长达成的协议规定，",
+        ] {
+            assert!(!of(en, &zh(bad)).is_empty(), "{bad}");
+        }
+        assert!(!of("Meta Platforms says the agreement provides for payments of up to approximately $18.59 billion.", &zh("与52名总检察长达成的协议规定，")).is_empty());
+        // A year as a name, of a matter the paragraph has with that year.
+        let r = trial().into_iter().find(|r| r.ticker == "NVDA").unwrap();
+        let p = &r.points.iter().find(|t| t.n == 4).unwrap().point;
+        for (year, is_fine) in [
+            (
+                "the 2018 securities class action reached an agreement in principle to settle it",
+                true,
+            ),
+            (
+                "the class action saw in 2018 the United States court",
+                false,
+            ),
+            (
+                "the 2018 agreement in principle settled the class action",
+                false,
+            ),
+            (
+                "the class action reached an agreement in principle to settle it in 2018",
+                false,
+            ),
+            (
+                "the 2019 securities class action reached an agreement in principle to settle it",
+                false,
+            ),
+        ] {
+            let mut p = p.clone();
+            p.en = format!("Nvidia says the parties to {year}.");
+            p.zh = "英伟达称，集体诉讼各方已达成原则性和解协议。".into();
+            assert_eq!(
+                check(&p, &r.brief, "NVDA", "Nvidia", &[]).is_empty(),
+                is_fine,
+                "{year}"
+            );
+            p.zh = "英伟达称，2018年证券集体诉讼各方已达成原则性和解协议。".into();
+            assert_eq!(
+                check(&p, &r.brief, "NVDA", "Nvidia", &[]).is_empty(),
+                is_fine,
+                "{year}"
+            );
+        }
+        // A year that no passage of the paragraph has.
+        let en = "Meta Platforms says the 2019 agreement provides for payments of up to approximately $18.59 billion.";
+        assert!(!of(en, &zh("")).is_empty());
+    }
+
+    /// Only a `was` of the unit's own "gone" is left out; words of nowhere
+    /// are refused as before, and a was-point keeps its `was`.
+    #[test]
+    fn a_was_from_gone_is_left_out_beside_a_quote_only() {
+        let with = |quote: Option<&str>, was: &str| point(2, quote, Some(was), "x", "x");
+        assert!(is_was_from_gone(
+            &with(Some(NOW), GONE),
+            &brief(vec![unit(2, Kind::Changed, &[NOW], &[BEFORE], &[GONE])])
+        ));
+        assert!(is_was_from_gone(
+            &with(Some(NOW), GONE),
+            &brief(vec![unit(2, Kind::Changed, &[NOW], &[], &[GONE])])
+        ));
+        let b = b();
+        assert!(!is_was_from_gone(&with(Some(NOW), BEFORE), &b));
+        assert!(!is_was_from_gone(&with(Some(NOW), BEFORE2), &b));
+        assert!(!is_was_from_gone(&with(Some(NOW), GONE), &b));
+        assert!(!is_was_from_gone(&with(None, BEFORE2), &b));
+    }
 
     /// 1 new, 2 changed with all three lists, 3 removed, 4 figures, 5
     /// changed with a `now` alone, 6 changed with a `gone` alone.

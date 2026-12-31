@@ -252,6 +252,10 @@ pub struct PointRecord {
     /// Its unit's, from the brief; `None` when it names no unit.
     pub kind: Option<Kind>,
     pub section: Option<Section>,
+    /// The `was` the writer gave beside the quote and code left out of
+    /// `point`: words with no successor, not the quote's earlier wording.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was_left_out: Option<String>,
     /// The code checks' refusals; empty when it went to the judge.
     pub refusals: Vec<String>,
     pub verdict: Option<Verdict>,
@@ -555,7 +559,10 @@ fn check_points(rec: &mut Record, items: Vec<Result<Point, String>>, brief: &Bri
         let mut pr = PointRecord::default();
         match item {
             Err(e) => pr.error = Some(e),
-            Ok(p) => {
+            Ok(mut p) => {
+                if check::is_was_from_gone(&p, brief) {
+                    pr.was_left_out = p.was.take();
+                }
                 if let Some(u) = brief.units.iter().find(|u| u.id == p.unit) {
                     (pr.kind, pr.section) = (Some(u.kind), Some(u.section));
                 }
@@ -1226,7 +1233,8 @@ impl Step<'_> {
     async fn verdicts(&self, mut rec: Record) -> Result<Tick, String> {
         let sent = sent(&rec);
         let reply = rec.judge_replies.last().cloned().unwrap_or(Value::Null);
-        match judge::parse(&reply, sent.len()) {
+        let points: Vec<Point> = sent.iter().map(|(_, p)| p.clone()).collect();
+        match judge::parse(&reply, &points) {
             Ok(v) => {
                 apply_verdicts(&mut rec, &sent, v);
                 self.done(&rec).await

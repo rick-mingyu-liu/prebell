@@ -166,9 +166,9 @@ fn points(p: &[Value]) -> Answer {
     Answer::Value(json!({ "points": p }))
 }
 fn ok_verdict(id: u64) -> Value {
-    json!({"id": id, "supported": true, "faithful": true, "was_fits": true,
-        "no_change_claim": true, "no_advice": true, "no_prediction": true,
-        "person_attributed": true, "note": "ok"})
+    json!({"id": id, "reason": "ok", "faults": [], "supported": true, "faithful": true,
+        "was_fits": true, "no_change_claim": true, "no_advice": true, "no_prediction": true,
+        "person_attributed": true})
 }
 fn verdicts(ids: &[u64]) -> Answer {
     Answer::Value(json!({"verdicts": ids.iter().map(|i| ok_verdict(*i)).collect::<Vec<_>>()}))
@@ -355,7 +355,7 @@ async fn a_point_of_each_shape_passes() {
     assert_eq!((rec.check_tries, rec.judge_tries), (1, 1));
     assert_eq!(
         (rec.writer_version.as_str(), rec.judge_version.as_str()),
-        ("compare-writer/v1", "compare-judge/v1")
+        ("compare-writer/v2", "compare-judge/v2")
     );
     assert_eq!(rec.brief.units, 3);
     assert_eq!(rec.brief.baseline, [Q2, "fy"]);
@@ -375,7 +375,8 @@ async fn the_record_says_why_a_point_was_refused() {
     let w = Llm::writer(vec![points(&[wrong_unit, unusable, was_point()])]);
     let mut no = ok_verdict(1);
     no["supported"] = json!(false);
-    no["note"] = json!("The amount is not the company's.");
+    no["faults"] = json!([{"flag": "supported", "words": "$12 million"}]);
+    no["reason"] = json!("The amount is not the company's.");
     let j = Llm::judge(vec![Answer::Value(json!({ "verdicts": [no] }))]);
     let alerts = MemStore::default();
     run(&s, &alerts, &w, &j).await;
@@ -415,6 +416,7 @@ async fn the_judge_removes_one_point_and_a_point_without_a_verdict() {
     let w = Llm::writer(vec![points(&[now_point(), reworded_point(), was_point()])]);
     let mut no = ok_verdict(2);
     no["was_fits"] = json!(false);
+    no["faults"] = json!([{"flag": "was_fits", "words": "in 2026"}]);
     let j = Llm::judge(vec![Answer::Value(
         json!({ "verdicts": [ok_verdict(1), no] }),
     )]);
@@ -1680,6 +1682,30 @@ async fn stored_report_texts_become_passed_points() {
     assert!(d.alerts.alerts.borrow().is_empty());
 }
 
+/// A `was` from the unit's "gone" beside a quote is left out of the point,
+/// which goes on to the judge without it; the record keeps the words.
+#[tokio::test]
+async fn a_was_with_no_successor_is_left_out_of_a_point() {
+    let r = crate::track::compare::check::tests::trial();
+    let r = r.into_iter().find(|r| r.ticker == "TSLA").unwrap();
+    let s = world().await;
+    s.comparisons.borrow_mut()[0].brief = Some(serde_json::to_string(&r.brief).unwrap());
+    let given = r.points.iter().find(|p| p.n == 5).unwrap().point.clone();
+    let w = Llm::writer(vec![points(&[json!(given)])]);
+    let j = Llm::judge(vec![verdicts(&[1])]);
+    let alerts = MemStore::default();
+    run(&s, &alerts, &w, &j).await;
+    run(&s, &alerts, &w, &j).await;
+    let rec = record(&s, Q3);
+    assert_eq!((rec.state, rec.points[0].passed), (State::Passed, true));
+    assert_eq!(rec.points[0].was_left_out, given.was);
+    assert_eq!(rec.passed()[0].point.was, None);
+    assert!(!j
+        .user
+        .borrow()
+        .contains("will not recognize any receivable"));
+}
+
 /// Nvidia's 10-K for the year to 2025-01-26, in its discussion of results.
 const EXPORTS_WAS: &str = "In the event of such change, we may be unable to sell our inventory of such products and may be unable to develop replacement products not subject to the licensing requirements, effectively excluding us from all or part of the China market, as well as other impacted markets, including the Middle East and countries designated “Tier 2” by the AI Diffusion IFR.";
 /// The 10-K for the year to 2026-01-25, in its risk factors.
@@ -1826,7 +1852,7 @@ fn warm_probe() {
     write::prompt("TSLA", "Tesla", &brief());
     let sent: Vec<Point> = items().into_iter().flatten().collect();
     judge::prompt("TSLA", "Tesla", &brief(), &sent);
-    let v = judge::parse(&json!({"verdicts": [ok_verdict(1)]}), 1).unwrap();
+    let v = judge::parse(&json!({"verdicts": [ok_verdict(1)]}), &sent).unwrap();
     assert!(v[0].as_ref().unwrap().passed(&sent[0]));
     assert_eq!(compiled(), 0, "the models' stages compiled a pattern");
 }

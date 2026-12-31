@@ -112,7 +112,7 @@ fn fact_dates(src: &SummarySource) -> Vec<NaiveDate> {
 }
 
 /// A bare four-digit year standing alone in `text` ("2026", not "12026").
-fn year_in(text: &str, raw: &str) -> bool {
+pub(crate) fn year_in(text: &str, raw: &str) -> bool {
     raw.len() == 4
         && (raw.starts_with("19") || raw.starts_with("20"))
         && raw.chars().all(|c| c.is_ascii_digit())
@@ -120,6 +120,83 @@ fn year_in(text: &str, raw: &str) -> bool {
             !text[..at].ends_with(|c: char| c.is_ascii_alphanumeric())
                 && !text[at + m.len()..].starts_with(|c: char| c.is_ascii_alphanumeric())
         })
+}
+
+/// Words after a count that make it an amount, a share or a term, not a
+/// count of who or what the text is about.
+const NO_COUNT: &[&str] = &[
+    "hundred",
+    "thousand",
+    "million",
+    "billion",
+    "trillion",
+    "percent",
+    "percentage",
+    "basis",
+    "bps",
+    "shares",
+    "dollars",
+    "years",
+    "year",
+    "quarters",
+    "months",
+    "month",
+    "weeks",
+    "days",
+    "day",
+    "hours",
+];
+
+/// A whole number of `line` (its digits read as ASCII) that is no amount of
+/// money, percentage or scaled figure.
+fn is_bare(n: &numbers::Num, line: &str) -> bool {
+    let is_figure = n.raw.bytes().all(|b| b.is_ascii_digit() || b == b',');
+    let before = line[..n.at].trim_end();
+    let after = line[n.at..].trim_start_matches(|c: char| c.is_ascii_digit() || c == ',');
+    is_figure
+        && n.multiplier == 1.0
+        && !n.is_percent
+        && !before.ends_with(['$', '€', '£', '¥', '-', '.'])
+        && !after.starts_with([
+            '.', '%', '-', '亿', '万', '元', '美', '股', '年', '月', '日', '天',
+        ])
+}
+
+/// The numbers of `en` (as written) that name who or what `passage`, a
+/// paragraph with a run a line, is about:
+/// - a count it has before the same two words ("52 attorneys general"),
+///   never an amount, a share or a term;
+/// - a year standing as a name does ("the 2018 securities class action"),
+///   when one run has it and the two words after it.
+fn names_of(en: &str, passage: &str) -> Vec<String> {
+    let line = ascii_digits(en);
+    let runs: Vec<String> = passage.lines().map(normalize).collect();
+    let is_name = |n: &numbers::Num| {
+        let after = &line[n.at + n.raw.len()..];
+        let mut words = after.split(' ').skip(1);
+        let (Some(a), Some(b)) = (words.next(), words.next()) else {
+            return false;
+        };
+        let b = b.trim_end_matches(|c: char| !c.is_alphanumeric());
+        let is_word = |w: &str| {
+            !w.is_empty()
+                && w.chars().all(char::is_alphabetic)
+                && !NO_COUNT.iter().any(|x| x.eq_ignore_ascii_case(w))
+        };
+        if !(is_word(a) && is_word(b)) {
+            return false;
+        }
+        let is_named = line[..n.at].to_ascii_lowercase().ends_with("the ");
+        runs.iter().any(|r| {
+            has_word(r, &format!("{} {a} {b}", n.raw))
+                || is_named && year_in(r, &n.raw) && has_word(r, &format!("{a} {b}"))
+        })
+    };
+    numbers::extract(&line, Lang::En)
+        .into_iter()
+        .filter(|n| is_bare(n, &line) && is_name(n))
+        .map(|n| n.raw)
+        .collect()
 }
 
 /// Whether `en` says who states it: it opens with "According to the
@@ -445,7 +522,8 @@ pub(crate) fn passage_refusal(text: &str, quote: &str) -> Option<String> {
 }
 
 /// The checks of one sentence (`en` or `zh`) of a point. A figure or a
-/// number word comes from `quote` or from one of `about`.
+/// number word comes from `quote` or from one of `about`; one of `names`
+/// (`names_of`) may stand as a count or a year.
 #[allow(clippy::too_many_arguments)]
 fn check_line(
     out: &mut Vec<String>,
@@ -454,9 +532,22 @@ fn check_line(
     lang: Lang,
     quote: &str,
     about: &[&str],
+    names: &[String],
     src: &SummarySource,
     name: &str,
 ) {
+    let is_year =
+        |raw: &str| year_in(&src.text, raw) || year_in(raw, raw) && names.iter().any(|n| n == raw);
+    let ascii = ascii_digits(line);
+    let numbers = numbers::extract(&ascii, lang);
+    // Every use of the number is a count that names the subject.
+    let is_count = |raw: &str| {
+        names.iter().any(|n| n == raw)
+            && numbers
+                .iter()
+                .filter(|n| n.raw == raw)
+                .all(|n| is_bare(n, &ascii))
+    };
     let texts: Vec<&str> = std::iter::once(quote)
         .chain(about.iter().copied())
         .collect();
@@ -492,7 +583,7 @@ fn check_line(
     if let Err(bad) = numbers_from(line, lang, &texts) {
         let bad: Vec<String> = bad
             .into_iter()
-            .filter(|raw| !(year_in(&src.text, raw) || year_in(&facts, raw)))
+            .filter(|raw| !(is_year(raw) || year_in(&facts, raw) || is_count(raw)))
             .collect();
         if !bad.is_empty() {
             out.push(format!(
@@ -524,7 +615,7 @@ fn check_line(
     }
     let rounded: Vec<String> = numbers::extract(&unnamed, lang)
         .into_iter()
-        .filter(|n| !(year_in(&src.text, &n.raw) || year_in(&facts, &n.raw)))
+        .filter(|n| !(is_year(&n.raw) || year_in(&facts, &n.raw) || is_count(&n.raw)))
         .filter(|n| {
             let v = n.value.abs();
             let alt = (v / n.multiplier).abs();
@@ -548,7 +639,7 @@ fn check_line(
         .replace('-', " ");
     for y in zh_years(line) {
         let y = y.to_string();
-        if !(year_in(&src.text, &y) || year_in(&facts, &y)) {
+        if !(is_year(&y) || year_in(&facts, &y)) {
             out.push(format!("{field}: a year not in the filing: {y}年"));
         }
     }
@@ -657,19 +748,23 @@ fn own_wording(word: &str, line: &str, quote: &str) -> bool {
 /// `name`), given the quotes of the points before it that were kept; empty
 /// when it passes.
 pub fn check(p: &Point, src: &SummarySource, name: &str, earlier: &[&str]) -> Vec<String> {
-    check_about(p, src, name, earlier, &[])
+    check_about(p, src, name, earlier, &[], None)
 }
 
 /// `check`, where the sentences may also use the figures and number words of
 /// `about`: text that says what the quote is about (a report comparison's
-/// context). With no `about` it is `check`.
+/// context). `passage` is the whole paragraph the quote is from, when the
+/// sentences may name their subject by a year or a count of it
+/// (`names_of`). With neither it is `check`.
 pub(crate) fn check_about(
     p: &Point,
     src: &SummarySource,
     name: &str,
     earlier: &[&str],
     about: &[&str],
+    passage: Option<&str>,
 ) -> Vec<String> {
+    let names = names_of(&p.en, passage.unwrap_or_default());
     let mut out = Vec::new();
     let quote = p.quote.trim();
     out.extend(passage_refusal(&src.text, quote));
@@ -683,6 +778,7 @@ pub(crate) fn check_about(
         Lang::En,
         quote,
         about,
+        &names,
         src,
         name,
     );
@@ -693,6 +789,7 @@ pub(crate) fn check_about(
         Lang::Zh,
         quote,
         about,
+        &names,
         src,
         name,
     );
