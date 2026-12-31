@@ -26,6 +26,7 @@ const USAGE: &str = "usage:
   compare-trial fetch --docs DIR --ticker T [--ticker T ...] --since YYYY-MM-DD [--submissions DIR]
   compare-trial brief --docs DIR [--only ACCESSION ...] [--json DIR]
   compare-trial run --docs DIR --out DIR --budget USD [--only ACCESSION ...] [--dev-vars FILE]
+                    [--writer-from DIR]
   compare-trial run --docs DIR [--only ACCESSION ...] --dry-run";
 
 #[derive(Default)]
@@ -39,6 +40,7 @@ struct Args {
     out: Option<PathBuf>,
     budget: Option<f64>,
     dev_vars: Option<PathBuf>,
+    writer_from: Option<PathBuf>,
     dry_run: bool,
 }
 
@@ -86,6 +88,7 @@ fn options(allowed: &[&str], mut it: impl Iterator<Item = String>) -> Result<Arg
             "--out" => a.out = Some(v.into()),
             "--budget" => a.budget = Some(usd(&v)?),
             "--dev-vars" => a.dev_vars = Some(v.into()),
+            "--writer-from" => a.writer_from = Some(v.into()),
             "--submissions" => a.submissions = Some(v.into()),
             _ => a.json = Some(v.into()),
         }
@@ -153,6 +156,9 @@ fn listed(docs: &Path) -> Result<Vec<Entry>, String> {
 /// for the key.
 async fn run_trial(a: Args) -> Result<bool, String> {
     let docs = a.docs.ok_or("run needs --docs DIR")?;
+    if a.dry_run && a.writer_from.is_some() {
+        return Err("--writer-from is not for --dry-run, which shows the writer's prompts".into());
+    }
     if a.dry_run {
         let all = compare_all(&docs, &listed(&docs)?, &a.only).await?;
         print!("{}", prompts(&all));
@@ -166,7 +172,10 @@ async fn run_trial(a: Args) -> Result<bool, String> {
     fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let budget = Rc::new(Budget::new(cap, out.join("spend.jsonl"))?);
     let keys = load_keys(a.dev_vars.as_deref())?;
-    let trial = Trial::new(Rc::new(ReqwestHttp::new()?), &keys, budget.clone())?;
+    let mut trial = Trial::new(Rc::new(ReqwestHttp::new()?), &keys, budget.clone())?;
+    if let Some(dir) = &a.writer_from {
+        trial = trial.with_writer_from(dir)?;
+    }
     let records = out.join("records.jsonl");
     // Kept as each comparison ends: its calls are paid.
     let keep = |r: &Ran| {
@@ -237,6 +246,7 @@ async fn main() -> ExitCode {
                 "--budget",
                 "--only",
                 "--dev-vars",
+                "--writer-from",
                 "--dry-run",
             ];
             match options(&allowed, it) {

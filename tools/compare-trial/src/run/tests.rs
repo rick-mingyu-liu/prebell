@@ -292,6 +292,75 @@ async fn a_report_with_nothing_before_it_ends_without_a_call() {
     fs::remove_dir_all(d).unwrap();
 }
 
+/// The writer's reply comes from a file, with a fence as a model may put
+/// round it; the checks and the judge are the Worker's.
+#[tokio::test]
+async fn a_canned_writer_s_reply_reaches_the_checks_and_the_judge() {
+    let (d, entries) = world("run-canned");
+    let from = d.join("replies");
+    fs::create_dir_all(&from).unwrap();
+    let mut two = written();
+    let mut refused = two["points"][0].clone();
+    refused["quote"] = json!("words that stand in no report of this company");
+    two["points"].as_array_mut().unwrap().push(refused);
+    fs::write(
+        from.join(format!("{Q2}.json")),
+        format!("```json\n{two}\n```"),
+    )
+    .unwrap();
+    let at = Endpoint::new(vec![Ok(verdict(true))]);
+    let t = trial(&at, &d, 1.0).with_writer_from(&from).unwrap();
+    let (all, _) = t.run(&d, &entries, &[Q2.into()], |_| Ok(())).await.unwrap();
+    let r = &all[0];
+    assert_eq!(r.record.state, State::Passed, "{:?}", r.record);
+    assert!(r.record.points[0].passed);
+    assert!(!r.record.points[1].refusals.is_empty());
+    assert_eq!((r.writer_calls.len(), r.judge_calls.len()), (0, 1));
+    // The one call is the judge's, in the ledger too.
+    let sent = at.sent.borrow();
+    assert_eq!(sent.len(), 1);
+    let asked = sent[0]["messages"][0]["content"].as_str().unwrap();
+    assert!(asked.contains("a strike at the port of Tarrow could delay its shipments"));
+    let ledger = fs::read_to_string(d.join("spend.jsonl")).unwrap();
+    assert_eq!(ledger.lines().count(), 1);
+    let line: Value = serde_json::from_str(ledger.trim()).unwrap();
+    assert_eq!(line["role"], "judge");
+    assert!((t.budget.spent.get() - CALL_USD).abs() < 1e-9);
+    let md = report(&all, &[], t.budget.spent.get(), t.budget.cap);
+    let top = format!(
+        "**The writer was canned**: its replies were read from `{}`",
+        from.display()
+    );
+    assert!(md.lines().nth(2).unwrap().starts_with(&top), "{md}");
+    fs::remove_dir_all(d).unwrap();
+}
+
+#[tokio::test]
+async fn a_canned_writer_is_never_replaced_by_a_paid_one() {
+    let (d, entries) = world("run-canned-bad");
+    let at = Endpoint::new(vec![]);
+    let t = trial(&at, &d, 1.0).with_writer_from(&d).unwrap();
+    // A reply for one of the two: nothing is asked, not even about the key.
+    fs::write(d.join(format!("{Q2}.json")), "I have no points.").unwrap();
+    let both = [Q2.to_string(), "acc-2026-10-25".to_string()];
+    let err = t.run(&d, &entries, &both, |_| Ok(())).await.err().unwrap();
+    assert!(err.starts_with("no canned writer reply: "), "{err}");
+    assert!(err.contains("acc-2026-10-25.json"), "{err}");
+    assert_eq!(at.lists.get(), 0);
+
+    // One that cannot be read: the Worker would ask again.
+    let (all, _) = t.run(&d, &entries, &[Q2.into()], |_| Ok(())).await.unwrap();
+    let r = &all[0];
+    assert_eq!((r.record.state, r.record.attempts), (State::Pending, 1));
+    assert!(r.is_asked_again);
+    assert_eq!(r.messages.last().unwrap(), ASKED_AGAIN);
+    assert_eq!(at.sent.borrow().len(), 0);
+    assert!(!d.join("spend.jsonl").exists());
+    let md = report(&all, &[], 0.0, 1.0);
+    assert!(md.contains(ASKED_AGAIN), "{md}");
+    fs::remove_dir_all(d).unwrap();
+}
+
 #[tokio::test]
 async fn a_key_the_provider_does_not_take_ends_the_run_before_any_call() {
     for (status, says) in [

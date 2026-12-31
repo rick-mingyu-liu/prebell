@@ -121,6 +121,15 @@ message, the tool goes on at once with a clock an hour later.
   "the key was refused: http 401" (or "the key could not be checked: ..."
   for other failures), with nothing written to the ledger.
 
+**`--writer-from DIR`** probes the judge alone: each comparison's writer reply
+is the text of `DIR/<ACCESSION>.json`, exactly what the model would have
+returned, and no writer call is sent or priced. The brief, the code checks,
+the judge's calls and the ledger work as above. A comparison without a file
+stops the command before any request. Where the Worker would ask the writer
+again (a reply it cannot read, a judge that failed twice), the comparison ends
+there as `pending` and says so. `report.md` says at its top that the writer
+was canned and from where.
+
 `OUT` gets:
 
 - `report.md`, of this run (a later run with the same `OUT` replaces it):

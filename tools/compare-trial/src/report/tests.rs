@@ -93,6 +93,8 @@ fn ran() -> Ran {
         writer_calls: vec![call(0.10)],
         judge_calls: vec![call(0.02), call(0.01)],
         messages: vec![],
+        writer_from: None,
+        is_asked_again: false,
     }
 }
 

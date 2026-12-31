@@ -2,6 +2,7 @@
 //! what it cost.
 
 use std::fmt::Write as _;
+use std::path::PathBuf;
 
 use prebell_core::track::compare::brief::{Brief, Kind, Section};
 use prebell_core::track::compare::step::{PointRecord, Record};
@@ -19,7 +20,14 @@ pub struct Ran {
     pub judge_calls: Vec<Call>,
     /// Each message's log line.
     pub messages: Vec<String>,
+    /// The folder the writer's reply was read from, when no model wrote it.
+    pub writer_from: Option<PathBuf>,
+    /// It ended at `ASKED_AGAIN`.
+    pub is_asked_again: bool,
 }
+
+/// Why a comparison with a canned writer ends unfinished.
+pub const ASKED_AGAIN: &str = "ended here: the Worker would ask the writer again, and the writer is canned, so no writer call was made";
 
 impl Ran {
     pub fn usd(&self) -> f64 {
@@ -233,6 +241,7 @@ fn comparison(out: &mut String, r: &Ran) {
         );
     }
     let mut notes = String::new();
+    field(&mut notes, "run", r.is_asked_again.then_some(ASKED_AGAIN));
     field(&mut notes, "nothing worth a point", rec.nothing.as_deref());
     field(&mut notes, "note", rec.note.as_deref());
     field(&mut notes, "brief", rec.brief_error.as_deref());
@@ -258,13 +267,20 @@ fn comparison(out: &mut String, r: &Ran) {
 pub fn report(all: &[Ran], not_begun: &[Entry], spent: f64, budget: f64) -> String {
     let mut out = String::from("# Watchlist report comparison trial\n");
     if let Some(r) = all.first() {
+        let writer = match &r.writer_from {
+            Some(dir) => format!(
+                "**The writer was canned**: its replies were read from `{}`, and no writer call was made. Only the judge is a model",
+                dir.display()
+            ),
+            None => format!(
+                "Writer `{}` with `{}`",
+                r.record.writer_model, r.record.writer_version
+            ),
+        };
         let _ = writeln!(
             out,
-            "\nWriter `{}` with `{}`, judge `{}` with `{}`.",
-            r.record.writer_model,
-            r.record.writer_version,
-            r.record.judge_model,
-            r.record.judge_version
+            "\n{writer}, judge `{}` with `{}`.",
+            r.record.judge_model, r.record.judge_version
         );
     }
     let mut outcomes: Vec<(&str, usize)> = Vec::new();
