@@ -850,3 +850,22 @@ planted faults, the 52 attorneys general among them, and refused none of the 5 c
 - *Not fixed.* The judge was strict on 4 points a reader would have kept. The label misleads on
   4 passed points: an earlier report has the same statement with another figure. One passed
   point says "this case" and does not name it, so a reader takes it for another.
+
+**The final code, run once more (2027-01-01).** The judge probe: all 11 spoiled points
+refused, each for the right words, and none of the 5 clean ones; the judge left ids out again
+in 2 of 6 replies and every such verdict was placed correctly. The four holdout reports: 28
+points written, none refused by code, 2 by the judge (both right), 26 passed; read against the
+reports, 21 true, 5 misleading, none false. Over all runs with the real writer no passed point
+was false (161 read); about one in five of the final code's is misleading.
+
+**Before a comparison is shown to a reader** (the reviewer's standing answer is yes to shadow,
+not yet to readers), none of which the judge stops today:
+- every point names its case, deal or agreement (a point that says "the case" after another
+  case's point reads as that one);
+- the label of a new passage checks the earlier reports for the same statement with another
+  figure or date, and shows the old one, instead of reading as a new matter;
+- a limit stated in the next sentence (a condition, a cap, people already cut but still
+  counted) is treated the same way every time;
+- the judge flags that were not counted are read.
+The readings of every run, point by point, were kept outside the repository, in
+`~/.cache/prebell-figures/compare-trial/readings/` on the machine that ran them.
