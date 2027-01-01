@@ -162,6 +162,28 @@ TRACK_FIGURES_ENABLED = "true"
 # ("claude", the default, or "deepseek").
 TRACK_SUMMARY_MODE = "shadow"
 TRACK_SUMMARY_MONTHLY_CALLS = "60"
+# Watchlist report comparison (its design: docs/superpowers/specs/
+# 2026-12-29-watchlist-comparison-design.md): off; TRACK_COMPARE_MODE is not set
+# here. Unset or "off", or TRACK_ENABLED not on, means nothing of it runs: no track:text or track:compare message, no D1 or kv
+# read, no EDGAR request, no model call. "shadow" compares each tracked
+# company's 10-Q and 10-K of the last 45 days with its previous report: a
+# track:check that stored a new report (or any check when none was queued in the
+# last hour) queues track:text on prebell-earnings, which reads one report's
+# document from EDGAR per message (at most 6 MB, each report read once and
+# kept); then track:compare on prebell-insight finds the changed passages by
+# code, has the writer say what they state, checks every quote and number by
+# code and has the judge remove points, one stage per message and at most one
+# model call each. Every row and record goes to tracked_comparisons; readers see
+# nothing. It needs migration 0013 (before it both jobs log "tables missing" and
+# do nothing) and the ANTHROPIC_API_KEY secret (without it track:compare logs
+# that it is not set and stops). Anything else is a config error, alerted once a
+# day (config:track-compare). There is no "on" yet.
+# TRACK_COMPARE_MONTHLY_CALLS caps the model calls per ET month (default 20: at
+# most 4 reports a month, 2 calls each in the usual case and 6 at most; $5.80 at
+# the very worst); at the cap the step waits until next month with one warn alert
+# (track-compare-cap:<YYYY-MM>).
+# Optional: TRACK_COMPARE_WRITER_PROVIDER and TRACK_COMPARE_JUDGE_PROVIDER
+# ("claude", the default, or "deepseek").
 # Mover insights (docs/runbook.md "Mover insights"): shadow since 2026-11-17, on
 # Rick's go. The first run was capped at 10 model calls to measure CPU time on
 # Workers; on 2026-11-18, with that measurement read, Rick raised the cap to

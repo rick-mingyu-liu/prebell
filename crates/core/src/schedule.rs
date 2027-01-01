@@ -130,6 +130,15 @@ pub enum JobKind {
     /// another model call. Queued by `track:check` and by itself while
     /// `TRACK_SUMMARY_MODE` is shadow; never by a cron.
     TrackSummary,
+    /// `track:text`: one 10-Q's or 10-K's document read for the report
+    /// comparison (`track::compare::read`), on the polls' queue so EDGAR is
+    /// never read by it and a poll at once. Queued by `track:check` and by
+    /// itself while `TRACK_COMPARE_MODE` is shadow; never by a cron.
+    TrackText,
+    /// `track:compare`: one stage of one report comparison
+    /// (`track::compare::step`), on the insight queue like `track:summary`.
+    /// Queued by `track:text` and by itself; never by a cron.
+    TrackCompare,
 }
 
 impl JobKind {
@@ -153,6 +162,8 @@ impl JobKind {
             "cards" => Some(JobKind::Cards),
             "insight" => Some(JobKind::Insight),
             "track:summary" => Some(JobKind::TrackSummary),
+            "track:text" => Some(JobKind::TrackText),
+            "track:compare" => Some(JobKind::TrackCompare),
             _ => None,
         }
     }
@@ -165,8 +176,8 @@ pub fn queue_for(job: &str) -> &'static str {
             EarningsStep::Build | EarningsStep::IpoArticle | EarningsStep::Week,
         )) => EARNINGS_BUILD_QUEUE,
         Some(JobKind::Earnings(EarningsStep::IpoSweep)) => JOBS_QUEUE,
-        Some(JobKind::Earnings(_)) => EARNINGS_QUEUE,
-        Some(JobKind::Insight | JobKind::TrackSummary) => INSIGHT_QUEUE,
+        Some(JobKind::Earnings(_) | JobKind::TrackText) => EARNINGS_QUEUE,
+        Some(JobKind::Insight | JobKind::TrackSummary | JobKind::TrackCompare) => INSIGHT_QUEUE,
         _ => JOBS_QUEUE,
     }
 }
@@ -447,6 +458,16 @@ mod tests {
         assert!(CRONS
             .iter()
             .all(|(_, jobs)| !jobs.contains(&"track:summary")));
+        // The report comparison's two, on the queues of what they use.
+        for (job, kind, queue) in [
+            ("track:text", JobKind::TrackText, EARNINGS_QUEUE),
+            ("track:compare", JobKind::TrackCompare, INSIGHT_QUEUE),
+        ] {
+            assert_eq!(JobKind::parse(job), Some(kind));
+            assert_eq!(queue_for(job), queue);
+            assert!(!JOBS.contains(&job));
+            assert!(CRONS.iter().all(|(_, jobs)| !jobs.contains(&job)));
+        }
         // Queued by a check, never by a cron.
         assert_eq!(EarningsStep::TrackFigures.job(), "track:figures");
         assert_eq!(queue_for("track:figures"), queue_for("track:check"));

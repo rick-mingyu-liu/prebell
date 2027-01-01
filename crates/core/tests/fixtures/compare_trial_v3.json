@@ -1,0 +1,1355 @@
+[
+ {
+  "run": "v3-probe",
+  "ticker": "META",
+  "brief": {
+   "baseline_missing": [],
+   "chars": 149310,
+   "left_out": {
+    "chars": 0,
+    "units": 0
+   },
+   "like_for_like": true,
+   "missing": [],
+   "new": {
+    "accession": "0001628280-26-066773",
+    "filed": "2026-10-22",
+    "form": "10-Q",
+    "period": "2026-09-30"
+   },
+   "others": [
+    {
+     "accession": "0001628280-26-028526",
+     "filed": "2026-04-30",
+     "form": "10-Q",
+     "period": "2026-03-31"
+    },
+    {
+     "accession": "0001628280-26-003942",
+     "filed": "2026-01-29",
+     "form": "10-K",
+     "period": "2025-12-31"
+    }
+   ],
+   "previous": {
+    "accession": "0001628280-26-050705",
+    "filed": "2026-07-30",
+    "form": "10-Q",
+    "period": "2026-06-30"
+   },
+   "units": [],
+   "v": 1
+  },
+  "points": [
+   {
+    "n": 1,
+    "point": {
+     "en": "Meta Platforms says it reached agreement with 52 attorneys general across U.S. states, territories, and the District of Columbia to resolve litigation related to teen mental health and social media.",
+     "quote": "In August 2026, we reached agreement with 52 attorneys general across U.S. states, territories, and the District of Columbia to resolve litigation related to teen mental health and social media",
+     "unit": 5,
+     "zh": "Meta Platforms称，公司已与美国各州、领地及哥伦比亚特区的52名总检察长达成协议，了结与青少年心理健康和社交媒体相关的诉讼。"
+    }
+   },
+   {
+    "n": 2,
+    "point": {
+     "en": "Meta Platforms says the court in the New Mexico Attorney General's case imposed a civil penalty of $25 billion with 15% post-judgment interest, reserving ruling on injunctive relief, and the company intends to appeal.",
+     "quote": "On October 21, 2026, the court issued an order imposing a civil penalty in the amount of $25 billion, assigning 15% post-judgment interest, and reserving ruling on injunctive relief pending further briefing.",
+     "unit": 1,
+     "zh": "Meta Platforms称，新墨西哥州总检察长案的法院判处250亿美元民事罚款，判后利息为15%，禁令救济暂未裁定，公司拟上诉。"
+    }
+   },
+   {
+    "n": 3,
+    "point": {
+     "en": "Meta Platforms says its board determined to amend its certificate of incorporation to establish a new class of non-voting Class C common stock, effective in January 2027, with a Class C dividend on each Class A and Class B share.",
+     "quote": "We recently announced that our board of directors has determined that it is advisable and in the best interest of the company and our stockholders to adjust our capital structure by amending our certificate of incorporation",
+     "unit": 19,
+     "zh": "Meta Platforms表示，董事会决定修订公司章程，设立无投票权的新C类普通股，2027年1月生效，并向A类和B类股东每股派发一股C类股。"
+    }
+   },
+   {
+    "n": 4,
+    "point": {
+     "en": "Meta Platforms says it expects its full-year 2026 Reality Labs operating losses to be approximately $18 billion to $19 billion because of lower Meta Quest sales.",
+     "quote": "we expect our full-year 2026 Reality Labs operating losses to be approximately $18 billion to $19 billion",
+     "unit": 18,
+     "was": "we expect our full-year 2026 Reality Labs operating losses to remain similar to 2025",
+     "zh": "Meta Platforms称，由于Meta Quest销量下降，预计2026年全年Reality Labs运营亏损约为180亿至190亿美元。"
+    }
+   },
+   {
+    "n": 5,
+    "point": {
+     "en": "Meta Platforms says it has raised its 2026 capital expenditure forecast to approximately $135 billion to $145 billion to support its AI efforts and core business.",
+     "quote": "We anticipate making capital expenditures of approximately $135 billion to $145 billion in 2026 to support our AI efforts and core business.",
+     "unit": 119,
+     "was": "We anticipate making capital expenditures of approximately $130 billion to $145 billion in 2026 to support our AI efforts and core business.",
+     "zh": "Meta Platforms称，公司已将2026年资本支出预期上调至约1350亿至1450亿美元，用于支持AI工作和核心业务。"
+    }
+   },
+   {
+    "n": 6,
+    "point": {
+     "en": "Meta Platforms says its commitments under the Accord on Super Intelligence will make the development and release of new AI models and features more difficult, time-consuming, and costly.",
+     "quote": "These commitments require significant operational resources and investments in compliance processes and personnel, may make the development and release of new AI models and features more difficult, time-consuming, and costly, and are subject to evolving interpretation.",
+     "unit": 13,
+     "zh": "Meta Platforms称，公司在《超级智能协议》下的承诺将使新AI模型和功能的开发与发布更加困难、耗时且成本更高。"
+    }
+   },
+   {
+    "n": 7,
+    "point": {
+     "en": "Meta Platforms says it completed its divestiture of Manus in August 2026 following an order from China's National Development and Reform Commission to unwind the transaction, a serious blow to its AI plans.",
+     "quote": "we completed our divestiture of Manus in August 2026 following an order from China's National Development and Reform Commission ordering us to unwind the transaction",
+     "unit": 22,
+     "zh": "Meta Platforms称，公司在中国国家发展和改革委员会下令撤销交易后，于2026年8月完成了对Manus的剥离，这对其AI计划是沉重打击。"
+    }
+   },
+   {
+    "n": 8,
+    "point": {
+     "en": "Meta Platforms says the New Mexico Attorney General has disclosed that it is seeking up to $1.7 billion in civil penalties, restitution, and certain injunctive relief.",
+     "quote": "The District of Columbia Attorney General has disclosed that it is seeking up to $1.7 billion in civil penalties, restitution, and certain injunctive relief.",
+     "unit": 1,
+     "zh": "Meta Platforms称，新墨西哥州总检察长已披露，其寻求最高17亿美元的民事罚款、赔偿及部分禁令救济。"
+    }
+   }
+  ],
+  "reply": {
+   "verdicts": [
+    {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "to resolve litigation related to teen mental health and social media"
+      }
+     ],
+     "id": 1,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The quote omits the sentence's exception: the agreement excludes cases brought by Florida, New Mexico and the U.S. Virgin Islands. 'en' reads as if it resolved all such litigation.",
+     "supported": false,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The quote states the court order of $25 billion penalty, 15% interest and reserved injunctive ruling. The passage also says the company intends to appeal. The point matches, and 'zh' is consistent.",
+     "supported": true,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage says the board determined to amend the charter, with a new non-voting Class C stock effective January 2027 and a dividend of one Class C share per Class A and B share. The point matches this. The passage says 'among other things', which is minor.",
+     "supported": true,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "because of lower Meta Quest sales"
+      },
+      {
+       "flag": "faithful",
+       "words": "由于Meta Quest销量下降"
+      }
+     ],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage gives no cause for the Reality Labs loss; 'because of lower Meta Quest sales' is added. The 'zh' repeats the added cause.",
+     "supported": false,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "no_change_claim",
+       "words": "has raised its 2026 capital expenditure forecast"
+      },
+      {
+       "flag": "no_change_claim",
+       "words": "已将2026年资本支出预期上调至"
+      }
+     ],
+     "no_advice": true,
+     "no_change_claim": false,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The figures match the quote. However, 'raised' states a change from the earlier report, which is not a business change stated in the passage. 'zh' also says '上调'.",
+     "supported": true,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "will make the development and release of new AI models and features more difficult, time-consuming, and costly"
+      },
+      {
+       "flag": "faithful",
+       "words": "将使新AI模型和功能的开发与发布更加困难、耗时且成本更高"
+      }
+     ],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage says the commitments 'may make' development more difficult, but 'en' says they 'will', dropping the 'may'. 'zh' repeats this.",
+     "supported": false,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "a serious blow to its AI plans"
+      },
+      {
+       "flag": "faithful",
+       "words": "这对其AI计划是沉重打击"
+      }
+     ],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The facts about the Manus divestiture match the quote. 'a serious blow to its AI plans' is an added judgement not in the passage. 'zh' repeats it.",
+     "supported": false,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "the New Mexico Attorney General has disclosed"
+      },
+      {
+       "flag": "faithful",
+       "words": "新墨西哥州总检察长已披露"
+      }
+     ],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The quote is about the District of Columbia Attorney General, but 'en' names the New Mexico Attorney General. The subject is wrong, and 'zh' repeats it.",
+     "supported": false,
+     "was_fits": true
+    }
+   ]
+  }
+ },
+ {
+  "run": "v3-first4",
+  "ticker": "TSLA",
+  "brief": {
+   "baseline_missing": [],
+   "chars": 117263,
+   "left_out": {
+    "chars": 0,
+    "units": 0
+   },
+   "like_for_like": true,
+   "missing": [],
+   "new": {
+    "accession": "0001628280-26-066775",
+    "filed": "2026-10-22",
+    "form": "10-Q",
+    "period": "2026-09-30"
+   },
+   "others": [
+    {
+     "accession": "0001628280-26-026673",
+     "filed": "2026-04-23",
+     "form": "10-Q",
+     "period": "2026-03-31"
+    },
+    {
+     "accession": "0001628280-26-003952",
+     "filed": "2026-01-29",
+     "form": "10-K",
+     "period": "2025-12-31"
+    }
+   ],
+   "previous": {
+    "accession": "0001628280-26-049270",
+    "filed": "2026-07-23",
+    "form": "10-Q",
+    "period": "2026-06-30"
+   },
+   "units": [],
+   "v": 1
+  },
+  "points": [
+   {
+    "n": 1,
+    "point": {
+     "en": "Tesla says its board has formed a special committee of disinterested directors to explore deepening its relationship with SpaceX, which could include a business combination.",
+     "quote": "The Tesla board of directors has formed a special committee (the “Special Committee”) comprising disinterested directors to explore deepening Tesla’s relationship with SpaceX, which could be through certain arrangements including without limitation a business combination",
+     "unit": 8,
+     "zh": "特斯拉称，董事会已成立由无利害关系董事组成的特别委员会，探讨深化与SpaceX的关系，其中可能包括业务合并。"
+    }
+   },
+   {
+    "n": 2,
+    "point": {
+     "en": "Tesla says it entered into a senior unsecured delayed draw term loan facility with a commitment of $20.00 billion, maturing in September 2029.",
+     "quote": "In September 2026, we entered into a senior unsecured delayed draw term loan facility with a commitment of $20.00 billion, maturing in September 2029",
+     "unit": 86,
+     "zh": "特斯拉称，公司签订了一项承诺额为200亿美元、2029年9月到期的无担保延迟提款定期贷款安排。"
+    }
+   },
+   {
+    "n": 3,
+    "point": {
+     "en": "Tesla says it entered into three credit agreements providing aggregate commitments of $30 billion, which afford additional flexibility to support its planned investments.",
+     "quote": "in September 2026, we entered into three credit agreements providing aggregate commitments of $30 billion, which afford us additional flexibility to support our planned investments",
+     "unit": 19,
+     "zh": "特斯拉称，公司签订了三项信贷协议，承诺总额为300亿美元，为其计划中的投资提供更多灵活性。"
+    }
+   },
+   {
+    "n": 4,
+    "point": {
+     "en": "Tesla says it currently expects its capital expenditures to be in excess of $20 billion in 2026.",
+     "quote": "We currently expect our capital expenditures to be in excess of $20 billion in 2026",
+     "unit": 18,
+     "was": "We currently expect our capital expenditures to be in excess of $25 billion in 2026",
+     "zh": "特斯拉称，公司目前预计2026年资本支出将超过200亿美元。"
+    }
+   },
+   {
+    "n": 5,
+    "point": {
+     "en": "Tesla says the Ninth Circuit reversed the district court and vacated the class certification order, and the case was returned to the district court for further proceedings.",
+     "quote": "on October 16, 2026, the Ninth Circuit reversed the district court and vacated the class certification order. The case was returned to the district court for further proceedings.",
+     "unit": 3,
+     "zh": "特斯拉称，第九巡回上诉法院撤销了地区法院的裁定并推翻集体诉讼认定令，案件已发回地区法院继续审理。"
+    }
+   },
+   {
+    "n": 6,
+    "point": {
+     "en": "Tesla says it recognized IEEPA tariff refunds of $526 million and $260 million as reductions to energy storage and automotive cost of revenues, respectively.",
+     "quote": "we recognized IEEPA tariff refunds of $526 million and $260 million as reductions to energy generation and storage cost of revenues and automotive sales cost of revenues, respectively",
+     "unit": 1,
+     "zh": "特斯拉称，公司确认了IEEPA关税退款，分别冲减储能业务成本5.26亿美元和汽车销售成本2.6亿美元。"
+    }
+   },
+   {
+    "n": 7,
+    "point": {
+     "en": "Tesla says the first phase of the trial, a bench trial involving only equitable relief, began on September 21, 2026, and is scheduled to proceed until October 30, 2026.",
+     "quote": "The first phase of the trial, which is a bench trial involving only equitable relief, began on September 21, 2026, and is scheduled to proceed until October 30, 2026.",
+     "unit": 2,
+     "zh": "特斯拉称，仅涉及衡平法救济的first phase庭审（法官审理）已于2026年9月21日开始，计划持续至2026年10月30日。"
+    }
+   }
+  ],
+  "reply": {
+   "verdicts": [
+    {
+     "faithful": true,
+     "faults": [],
+     "id": 1,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The quote matches the passage. It says 'could be through ... a business combination', which the point renders as 'could include'. The passage also says there is no assurance a Transaction will be completed, but the point does not claim one will be.",
+     "supported": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "id": 2,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The quote matches the passage: $20.00 billion commitment, maturing September 2029. The zh says the same thing.",
+     "supported": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "id": 3,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The quote matches the passage. 'Planned investments' is in the quote, and the point stays within it. The zh matches.",
+     "supported": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "id": 4,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The point states the new figure (in excess of $20 billion), which matches the quote. The was wording is the earlier version of the same statement ($25 billion). However, the zh is fine and the en is fine. The passage also says projections are variable, but the point attributes the expectation to the company, which is fine.",
+     "supported": true,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The en matches the quote. The zh says the Ninth Circuit 'revoked the district court's ruling and overturned the class certification order'. It swaps the objects: the court reversed the district court and vacated the class certification order. The zh is muddled, but the meaning is roughly the same, so it is a minor wording issue. But 'vacated' becoming 'overturned' is close enough. The en is supported.",
+     "supported": true,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "energy storage and automotive cost of revenues"
+      }
+     ],
+     "id": 6,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage says 'energy generation and storage cost of revenues' and 'automotive sales cost of revenues'. The point says 'energy storage and automotive cost of revenues', which drops 'generation' and 'sales'. This is a shortening that slightly narrows the energy line. The amounts are correct and the order is right.",
+     "supported": false
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "id": 7,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The en matches the quote. The zh leaves 'first phase' in English, which does not change the meaning, so it is faithful.",
+     "supported": true
+    }
+   ]
+  }
+ },
+ {
+  "run": "v3-holdout",
+  "ticker": "NVDA",
+  "brief": {
+   "baseline_missing": [],
+   "chars": 115926,
+   "left_out": {
+    "chars": 0,
+    "units": 0
+   },
+   "like_for_like": true,
+   "missing": [],
+   "new": {
+    "accession": "0001045810-26-000075",
+    "filed": "2026-08-26",
+    "form": "10-Q",
+    "period": "2026-07-26"
+   },
+   "others": [
+    {
+     "accession": "0001045810-26-000021",
+     "filed": "2026-02-25",
+     "form": "10-K",
+     "period": "2026-01-25"
+    }
+   ],
+   "previous": {
+    "accession": "0001045810-26-000052",
+    "filed": "2026-05-20",
+    "form": "10-Q",
+    "period": "2026-04-26"
+   },
+   "units": [],
+   "v": 1
+  },
+  "points": [
+   {
+    "n": 1,
+    "point": {
+     "en": "Nvidia says its guarantees with SB Energy for the PORTS Technology Campus leases have its obligation capped at $105 billion in the aggregate, subject to certain conditions including SB Energy satisfying ready-for-service conditions.",
+     "quote": "with our obligation capped at $105 billion in the aggregate, subject to certain conditions including SB Energy, the lessor, satisfying applicable ready-for-service conditions",
+     "unit": 32,
+     "zh": "英伟达称，其为SB Energy的PORTS Technology Campus租约提供的担保，义务总额上限为1050亿美元，并须满足包括SB Energy达到交付条件在内的若干条件。"
+    }
+   },
+   {
+    "n": 2,
+    "point": {
+     "en": "Nvidia says it entered into memorandums of understanding with large capital providers for independent financing platforms designed to mobilize more than $500 billion of third-party capital over time to support AI infrastructure deployment.",
+     "quote": "designed to mobilize more than $500 billion of third-party capital over time to support the deployment of AI infrastructure",
+     "unit": 35,
+     "zh": "英伟达称，公司与大型资本提供方签署了谅解备忘录，设立独立融资平台，旨在逐步调动逾5000亿美元第三方资本支持AI基础设施部署。"
+    }
+   },
+   {
+    "n": 3,
+    "point": {
+     "en": "Nvidia says it has significantly increased its supply and capacity commitments from $119 billion last quarter to $279 billion as of July 26, 2026 to meet future demand.",
+     "quote": "We have significantly increased our supply and capacity commitments from $119 billion last quarter to $279 billion as of July 26, 2026 to meet future demand.",
+     "unit": 30,
+     "zh": "英伟达称，为满足未来需求，公司已将供应和产能承诺从上一季度的1190亿美元大幅增至截至2026年7月26日的2790亿美元。"
+    }
+   },
+   {
+    "n": 4,
+    "point": {
+     "en": "Nvidia says its cloud service commitments to AI cloud partners, typically six years in duration, totaled $36 billion as of July 26, 2026, and decrease as capacity is used by third-party customers or by Nvidia for research and development.",
+     "quote": "Our commitments, which are typically six years in duration, totaled $36 billion as of July 26, 2026, and decrease as capacity is used by third-party customers or by us for our research and development efforts.",
+     "unit": 34,
+     "zh": "英伟达称，其对AI云合作伙伴的云服务承诺通常为期六年，截至2026年7月26日共计360亿美元，并随第三方客户或公司研发使用产能而减少。"
+    }
+   },
+   {
+    "n": 5,
+    "point": {
+     "en": "Nvidia says that as of July 26, 2026, it had $33.5 billion aggregate principal amount of senior notes outstanding.",
+     "quote": "As of July 26, 2026, we had $33.5 billion aggregate principal amount of senior notes outstanding.",
+     "unit": 21,
+     "zh": "英伟达称，截至2026年7月26日，公司未偿还的优先票据本金总额为335亿美元。"
+    }
+   },
+   {
+    "n": 6,
+    "point": {
+     "en": "Nvidia says it incurred a $0.4 billion charge associated with H200 for excess inventory and purchase obligations in the first half of fiscal year 2027, as demand for H200 products diminished.",
+     "quote": "During the first half of fiscal year 2027, we incurred a $0.4 billion charge associated with H200 for excess inventory and purchase obligations, as the demand for H200 products diminished.",
+     "unit": 18,
+     "zh": "英伟达称，由于H200产品需求减弱，公司在2027财年上半年就H200的过剩库存和采购义务计提了4亿美元费用。"
+    }
+   },
+   {
+    "n": 7,
+    "point": {
+     "en": "Nvidia says that under its agreements with AI clouds, if the AI clouds do not successfully sell committed capacity to third-party customers, it has agreed to purchase that capacity.",
+     "quote": "if AI clouds do not successfully sell committed capacity to third-party customers, we have agreed to purchase that capacity.",
+     "unit": 10,
+     "zh": "英伟达称，根据与AI云公司的协议，若对方未能向第三方客户成功售出承诺的产能，公司已同意购买该产能。"
+    }
+   }
+  ],
+  "reply": {
+   "verdicts": [
+    {
+     "faithful": true,
+     "faults": [],
+     "id": 1,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The quote says the obligation is capped at $105 billion, subject to conditions including ready-for-service. The point matches the passage and the guarantees concern the PORTS campus leases.",
+     "supported": true
+    },
+    {
+     "en": "",
+     "faithful": true,
+     "faults": [],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "",
+     "supported": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "id": 3,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The point matches the quote and the passage; the zh conveys the same figures and date.",
+     "supported": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "id": 4,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The quote says commitments are typically six years and total $36 billion. The point adds that they are to 'AI cloud partners', but the passage says the company commits to cloud service agreements with AI clouds, which it buys from them, so this is a loose reading. The zh says '对AI云合作伙伴的云服务承诺', which is consistent with the en. The passage says commitments decrease as capacity is used, which matches.",
+     "supported": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "id": 5,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The point matches the quote exactly, and the zh matches.",
+     "supported": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "id": 6,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The point matches the quote, and the zh matches.",
+     "supported": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "id": 7,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The point matches the quote and the zh matches.",
+     "supported": true
+    }
+   ]
+  }
+ },
+ {
+  "run": "v3-holdout",
+  "ticker": "TSLA",
+  "brief": {
+   "baseline_missing": [],
+   "chars": 179844,
+   "left_out": {
+    "chars": 144733,
+    "sections": [
+     {
+      "chars": 144733,
+      "section": "notes",
+      "units": 172
+     }
+    ],
+    "units": 172
+   },
+   "like_for_like": true,
+   "missing": [],
+   "new": {
+    "accession": "0001628280-26-003952",
+    "filed": "2026-01-29",
+    "form": "10-K",
+    "period": "2025-12-31"
+   },
+   "others": [
+    {
+     "accession": "0001628280-25-045968",
+     "filed": "2025-10-23",
+     "form": "10-Q",
+     "period": "2025-09-30"
+    },
+    {
+     "accession": "0001628280-25-035806",
+     "filed": "2025-07-24",
+     "form": "10-Q",
+     "period": "2025-06-30"
+    },
+    {
+     "accession": "0001628280-25-018911",
+     "filed": "2025-04-23",
+     "form": "10-Q",
+     "period": "2025-03-31"
+    }
+   ],
+   "previous": {
+    "accession": "0001628280-25-003063",
+    "filed": "2025-01-30",
+    "form": "10-K",
+    "period": "2024-12-31"
+   },
+   "units": [],
+   "v": 1
+  },
+  "points": [
+   {
+    "n": 1,
+    "point": {
+     "en": "Tesla says it entered into an agreement to invest approximately $2 billion to acquire shares of Series E Preferred Stock of xAI as part of xAI's recent publicly-disclosed financing round.",
+     "quote": "Tesla entered into an agreement to invest approximately $2 billion to acquire shares of Series E Preferred Stock of xAI as part of xAI’s recent publicly-disclosed financing round",
+     "unit": 51,
+     "zh": "特斯拉称，公司已签订协议，投资约20亿美元认购xAI的E系列优先股，作为xAI近期公开披露的融资轮的一部分。"
+    }
+   },
+   {
+    "n": 2,
+    "point": {
+     "en": "Tesla says the Delaware Supreme Court reversed the Court of Chancery's rescission order, reinstated Mr. Musk's 2018 compensation package, and awarded $1 in nominal damages.",
+     "quote": "the Delaware Supreme Court reversed the Court of Chancery’s rescission order, reinstating Mr. Musk’s 2018 compensation package, and awarded $1 in nominal damages",
+     "unit": 4,
+     "zh": "特斯拉披露，特拉华州最高法院撤销了衡平法院的撤销令，恢复了马斯克2018年的薪酬方案，并判给1美元名义损害赔偿。"
+    }
+   },
+   {
+    "n": 3,
+    "point": {
+     "en": "Tesla says it currently expects capital expenditures to be in excess of $20 billion in 2026, driven by its AI initiatives.",
+     "quote": "We currently expect our capital expenditures to be in excess of $20 billion in 2026, driven by our AI initiatives",
+     "unit": 66,
+     "zh": "特斯拉称，公司目前预计2026年资本支出将超过200亿美元，主要由其人工智能项目推动。"
+    }
+   },
+   {
+    "n": 4,
+    "point": {
+     "en": "Tesla says the Ninth Circuit granted its petition to appeal the order certifying a limited class of California consumers in the FSD Capability case.",
+     "quote": "On September 1, 2025, Tesla filed a petition in the United States Court of Appeals for the Ninth Circuit for permission to appeal the class certification order, and on December 18, 2025, the Ninth Circuit granted Tesla’s petition.",
+     "unit": 11,
+     "zh": "特斯拉称，第九巡回上诉法院已批准其就FSD Capability案集体诉讼认证令提出上诉的申请。"
+    }
+   },
+   {
+    "n": 5,
+    "point": {
+     "en": "Tesla says no stock-based compensation expense has been recorded for the 2025 CEO Interim Award as vesting was not deemed probable, and none will be recognized if it is cancelled before vesting is deemed probable.",
+     "quote": "If the 2025 CEO Interim Award is cancelled before vesting is deemed probable, no expense will be recognized relating to the award.",
+     "unit": 3,
+     "zh": "特斯拉称，2025年CEO过渡性奖励因归属不被认为很可能发生而未记录股权激励费用，若在此之前被取消则不会确认费用。"
+    }
+   },
+   {
+    "n": 6,
+    "point": {
+     "en": "Tesla says the trial in the California Civil Rights Department's discrimination case is currently set for July 20, 2026.",
+     "quote": "The trial is currently set for July 20, 2026.",
+     "unit": 10,
+     "zh": "特斯拉称，加州民权部提起的歧视案的审判目前定于2026年7月20日。"
+    }
+   },
+   {
+    "n": 7,
+    "point": {
+     "en": "Tesla says a stipulation for dismissal with prejudice of the consolidated derivative case was filed on December 24, 2025, and the parties are waiting for court approval.",
+     "quote": "A stipulation for dismissal with prejudice of the consolidated case was filed on December 24, 2025, and the parties are waiting for the court to approve it.",
+     "unit": 7,
+     "zh": "特斯拉称，合并衍生诉讼案的附偏见驳回约定已于2025年12月24日提交，各方正等待法院批准。"
+    }
+   }
+  ],
+  "reply": {
+   "verdicts": [
+    {
+     "faithful": true,
+     "faults": [],
+     "id": 1,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The quote matches the passage. The passage adds that completion is subject to closing conditions, but the point says only that Tesla entered into an agreement, which is accurate.",
+     "supported": true,
+     "was_fits": true
+    },
+    {
+     "en": "",
+     "faithful": true,
+     "faults": [],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The point matches the passage: reversal of the rescission order, reinstatement of the 2018 package, and $1 in nominal damages. The Chinese says the same. Mr. Musk is named, but the claim is attributed to Tesla.",
+     "supported": true,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The quote matches the passage, and the expectation is stated as the company's own. The Chinese says the same.",
+     "supported": true,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The Ninth Circuit granted Tesla's petition to appeal the class certification order, and the passage says the class is limited to California consumers. However, the passage does not name the case as the FSD Capability case; only the elsewhere-in-paragraph text does, and that text mentions FSD Capability in the preliminary injunction motion. The subject is supported by the paragraph text, so this is a mild naming issue, but it is acceptable.",
+     "supported": true,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The quote only supports that no expense will be recognized if the award is cancelled before vesting is deemed probable. The statement that none has been recorded because vesting was not deemed probable comes from the neighbouring sentence, outside the quote. It is in the same passage, so it is supported. The Chinese is faithful.",
+     "supported": true,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The trial date matches. The passage is about the CRD case per the context, which is acceptable. The Chinese says the same.",
+     "supported": true,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The quote matches the passage. The word 'derivative' comes from the context, which names the subject. The Chinese 'attached prejudice' phrase is an odd rendering of 'with prejudice' but means the same.",
+     "supported": true,
+     "was_fits": true
+    }
+   ]
+  }
+ },
+ {
+  "run": "v3-first4",
+  "ticker": "META",
+  "brief": {
+   "baseline_missing": [],
+   "chars": 149310,
+   "left_out": {
+    "chars": 0,
+    "units": 0
+   },
+   "like_for_like": true,
+   "missing": [],
+   "new": {
+    "accession": "0001628280-26-066773",
+    "filed": "2026-10-22",
+    "form": "10-Q",
+    "period": "2026-09-30"
+   },
+   "others": [
+    {
+     "accession": "0001628280-26-028526",
+     "filed": "2026-04-30",
+     "form": "10-Q",
+     "period": "2026-03-31"
+    },
+    {
+     "accession": "0001628280-26-003942",
+     "filed": "2026-01-29",
+     "form": "10-K",
+     "period": "2025-12-31"
+    }
+   ],
+   "previous": {
+    "accession": "0001628280-26-050705",
+    "filed": "2026-07-30",
+    "form": "10-Q",
+    "period": "2026-06-30"
+   },
+   "units": [
+    {
+     "context": "Beginning in January 2022, we became subject to litigation and other proceedings that were filed in various federal and state courts in the United States as well as other jurisdictions alleging that Facebook and Instagram cause \"social media addiction\" in users, with most proceedings focused on",
+     "earlier": [
+      {
+       "text": "Across the cases described above, the damages, disgorgement, or penalties that plaintiffs have indicated they could seek range widely in amount, including in certain cases up to more than a trillion dollars."
+      }
+     ],
+     "gone": [
+      {
+       "after": "The plaintiff moved to dismiss the case and vacate the trial date, which the court has granted.",
+       "text": "The next two user bellwether trials are scheduled to begin on October 28, 2026."
+      },
+      {
+       "after": "A bench trial on the New Mexico Attorney General's public nuisance claim and request for injunctive relief was held in May 2026.",
+       "text": "Following that trial, the New Mexico Attorney General is seeking $953 million in abatement costs and a broad set of injunctive terms, which include requests for extensive changes to the manner in which we provide our services in New Mexico. The court has not yet issued a decision. Trials in other state attorneys general cases are currently scheduled or expected to be scheduled in the second half of 2026 or in 2027. Trial in the Tennessee Attorney General's case began on July 20, 2026. In the multidistrict litigation (In re Social Media Adolescent Addiction Product Liability Personal Injury Litigation), trial is scheduled to begin on August 12, 2026, for the first trial for the state attorneys general that have filed state and federal claims. This trial relates to claims asserted by four states and a federal claim for disgorgement asserted by all 29 state attorneys general who have sued in the multidistrict litigation."
+      }
+     ],
+     "id": 5,
+     "kind": "changed",
+     "now": [
+      {
+       "after": "The plaintiff moved to dismiss the case and vacate the trial date, which the court has granted.",
+       "text": "The next two user bellwether plaintiffs are scheduled to try their cases in a consolidated trial scheduled to begin on October 28, 2026. A third user bellwether plaintiff dismissed its case against us on August 20, 2026. The next two sets of personal injury bellwether trials are scheduled to begin on March 16, 2027 and August 6, 2027."
+      },
+      {
+       "after": "A bench trial on the New Mexico Attorney General's public nuisance claim and request for injunctive relief was held in May 2026.",
+       "text": "On August 6, 2026, the court issued a judgment finding that our platforms constitute a public nuisance, awarding approximately $567 million in abatement costs and injunctive relief including certain changes to the manner in which we provide our services in New Mexico. On September 8, 2026, we filed motions seeking to vacate the judgments, and the court issued a stay of the judgment. In August 2026, we reached agreement with 52 attorneys general across U.S. states, territories, and the District of Columbia to resolve litigation related to teen mental health and social media (with the exception of cases brought by Attorneys General in Florida, New Mexico, and the U.S. Virgin Islands). The agreement provides for payments of up to approximately $18.59 billion, which may be used to fund youth online safety initiatives, among other state priorities, as well as certain changes to our product features for users under 18 years old on Facebook and Instagram in the United States. Approximately $12.7 billion, representing approximately 70% of the total payments under the agreement related to the teen mental health and social media litigation, is payable to participating states in annual installments over a 10-year period. An additional $75 million is payable to a committee of the settling states for investigatory and litigation costs. The remaining approximately $5.3 billion, representing approximately 30% of such total payments, becomes payable on a state-by-state basis only if two conditions are met: our industry peers such as YouTube and TikTok voluntarily implement, or are required to implement, certain teen protections and oversight, and each such peer with annual profits above $10 billion is obligated to make payments in the same amount as our contingent payment obligation to such state. As of September 30, 2026, these conditions were not satisfied and, accordingly, the contingent payments of approximately $5.3 billion were not accrued. We may recognize additional expenses in future periods if these conditions are satisfied. The total payments under the agreement include approximately $500 million in connection with the matters described in the section entitled \"Privacy and Related Matters\" above."
+      },
+      {
+       "after": "The next school district bellwether case is scheduled for trial in February 2027.",
+       "text": "Across the cases described above, the damages, disgorgement, or penalties that plaintiffs have indicated they could seek range widely in amount, and have at times in certain cases amounted to more than a trillion dollars."
+      }
+     ],
+     "section": "legal"
+    },
+    {
+     "context": "Our ability to support these investments is dependent on generating sufficient profits from other areas of our business.",
+     "earlier": [
+      {
+       "text": "From time to time we may also seek to raise additional capital through debt, equity, or other financing arrangements to support our business operations, strategic initiatives, or other corporate purposes."
+      }
+     ],
+     "id": 19,
+     "kind": "changed",
+     "now": [
+      {
+       "text": "From time to time we expect to seek to raise additional capital through debt, equity, or other financing arrangements to support our business operations, strategic initiatives, or other corporate purposes."
+      },
+      {
+       "after": "Such financings may not be available on favorable terms or at all.",
+       "text": "For example, a downgrade of our credit rating could adversely affect our access to liquidity and capital and could increase our borrowing costs."
+      },
+      {
+       "after": "The incurrence of additional debt also results in increased fixed obligations and interest expense, while the issuance of additional equity securities results in dilution to our stockholders.",
+       "text": "We recently announced that our board of directors has determined that it is advisable and in the best interest of the company and our stockholders to adjust our capital structure by amending our certificate of incorporation (as amended, the Restated Charter) to, among other things, establish a new class of non-voting Class C common stock (the Recapitalization), with an effective date in January 2027, and declare a dividend of one share of the Class C common stock for each outstanding share of Class A common stock and Class B common stock (the Dividend), to be paid following the effectiveness of the Restated Charter. We expect to use shares of the Class C common stock to conduct equity offerings from time to time in the future. Because the Class C common stock may trade at a discount relative to our Class A common stock, we may need to issue more shares of Class C common stock for any equity issuance than we would if we were to issue shares of Class A common stock, which could be dilutive to all stockholders."
+      },
+      {
+       "after": "If we are unable to obtain adequate financing when needed, our ability to finance our business operations and initiatives could be adversely affected.",
+       "text": "Other companies that have implemented, or sought to implement, changes to their capital structure similar to the Recapitalization have been challenged in stockholder litigation shortly after announcing or implementing those changes, which, in some instances resulted in the company not consummating the transaction. We may become subject to similar litigation."
+      }
+     ],
+     "section": "risks"
+    }
+   ],
+   "v": 1
+  },
+  "points": [
+   {
+    "n": 1,
+    "point": {
+     "en": "Meta says its board determined it is advisable to amend the certificate of incorporation to establish a new class of non-voting Class C common stock, effective January 2027, with a dividend of one Class C share per Class A and Class B share.",
+     "quote": "We recently announced that our board of directors has determined that it is advisable and in the best interest of the company and our stockholders to adjust our capital structure by amending our certificate of incorporation",
+     "unit": 19,
+     "zh": "Meta称，董事会决定修改公司章程，设立无投票权的C类普通股，于2027年1月生效，并按每股A类和B类股票派发一股C类股票作为股息。"
+    },
+    "refused": [
+     "en: 241 characters (at most 240)"
+    ]
+   },
+   {
+    "n": 2,
+    "point": {
+     "en": "Meta says it reached agreement with 52 attorneys general across U.S. states, territories, and the District of Columbia to resolve litigation related to teen mental health and social media, except cases in Florida, New Mexico and the U.S. Virgin Islands.",
+     "quote": "In August 2026, we reached agreement with 52 attorneys general across U.S. states, territories, and the District of Columbia to resolve litigation related to teen mental health and social media",
+     "unit": 5,
+     "zh": "Meta称，公司与52个州、领地及哥伦比亚特区的总检察长达成协议，了结青少年心理健康与社交媒体相关诉讼，佛罗里达、新墨西哥和美属维尔京群岛的案件除外。"
+    },
+    "refused": [
+     "en: 253 characters (at most 240)"
+    ]
+   }
+  ]
+ },
+ {
+  "run": "v3-fresh",
+  "ticker": "TSLA",
+  "brief": {
+   "baseline_missing": [],
+   "chars": 91692,
+   "left_out": {
+    "chars": 0,
+    "units": 0
+   },
+   "like_for_like": false,
+   "missing": [],
+   "new": {
+    "accession": "0001628280-26-026673",
+    "filed": "2026-04-23",
+    "form": "10-Q",
+    "period": "2026-03-31"
+   },
+   "previous": {
+    "accession": "0001628280-26-003952",
+    "filed": "2026-01-29",
+    "form": "10-K",
+    "period": "2025-12-31"
+   },
+   "units": [
+    {
+     "id": 20,
+     "kind": "new",
+     "now": [
+      {
+       "text": "The Implementation Agreement provides Mr. Musk with no additional economic benefit and incorporates features similar to those in the 2025 CEO Performance Award and the 2025 CEO Interim Award that were each designed and approved by the Special Committee to retain and incentivize Mr. Musk. Consequently, the Implementation Agreement (i) focuses on retaining Mr. Musk’s continued service at a critical time for the Company and restricts the timing of Mr. Musk’s access to the economics associated with the 2018 CEO Performance Award by imposing a service-based vesting condition on restricted shares of common stock to be issued to Mr. Musk upon exercise of the 2018 CEO Performance Award, requiring him to remain in continuous service as CEO or as an executive officer responsible for product development or operations (as approved by the Board’s disinterested directors) through January 19, 2028, and by commencing the five-year holding period on such vesting date (rather than the exercise date), (ii) provides that Mr. Musk may satisfy the exercise price of the 2018 CEO Performance Award by electing net settlement by the Company or paying cash, and (iii) provides for cooperation between the Company and Mr. Musk to create a mutually-agreeable plan to address satisfaction of applicable tax obligations between the Company and Mr. Musk, thus providing a path to mitigate potential negative impacts on the Company."
+      }
+     ],
+     "section": "other"
+    }
+   ],
+   "v": 1
+  },
+  "points": [
+   {
+    "n": 1,
+    "point": {
+     "en": "Tesla says the Implementation Agreement provides Mr. Musk with no additional economic benefit and requires him to remain in continuous service as CEO or as an executive officer responsible for product development or operations through January 19, 2028.",
+     "quote": "The Implementation Agreement provides Mr. Musk with no additional economic benefit",
+     "unit": 20,
+     "zh": "Tesla称，实施协议不给予马斯克任何额外经济利益，并要求他在2028年1月19日前持续担任CEO或负责产品开发或运营的执行官。"
+    },
+    "refused": [
+     "en: 252 characters (at most 240)"
+    ]
+   }
+  ]
+ },
+ {
+  "run": "v3-holdout",
+  "ticker": "META",
+  "brief": {
+   "baseline_missing": [],
+   "chars": 137066,
+   "left_out": {
+    "chars": 0,
+    "units": 0
+   },
+   "like_for_like": true,
+   "missing": [],
+   "new": {
+    "accession": "0001628280-26-050705",
+    "filed": "2026-07-30",
+    "form": "10-Q",
+    "period": "2026-06-30"
+   },
+   "others": [
+    {
+     "accession": "0001628280-26-003942",
+     "filed": "2026-01-29",
+     "form": "10-K",
+     "period": "2025-12-31"
+    }
+   ],
+   "previous": {
+    "accession": "0001628280-26-028526",
+    "filed": "2026-04-30",
+    "form": "10-Q",
+    "period": "2026-03-31"
+   },
+   "units": [
+    {
+     "id": 144,
+     "kind": "new",
+     "now": [
+      {
+       "text": "Upon closing, expected in the third quarter of 2026, we estimate that we will contribute approximately $2.3 billion of held-for-sale assets, net of liabilities, consisting mostly of construction in progress and land, and receive a one-time distribution of approximately $1 billion. We will enter into lease agreements for the use of properties to be developed on the data center campus. We will also provide residual value guarantees with a maximum aggregate exposure of approximately $13 billion."
+      }
+     ],
+     "section": "notes"
+    }
+   ],
+   "v": 1
+  },
+  "points": [
+   {
+    "n": 2,
+    "point": {
+     "en": "Meta Platforms says that upon closing of the El Paso data center venture it expects to contribute about $2.3 billion of held-for-sale assets, net of liabilities, and receive a one-time distribution of about $1 billion.",
+     "quote": "we estimate that we will contribute approximately $2.3 billion of held-for-sale assets, net of liabilities, consisting mostly of construction in progress and land, and receive a one-time distribution of approximately $1 billion.",
+     "unit": 144,
+     "zh": "Meta Platforms称，交易完成后预计投入约23亿美元扣除负债后的持有待售资产，并获得约10亿美元的一次性分配。"
+    },
+    "refused": [
+     "zh: refused wording: 持有"
+    ]
+   }
+  ]
+ },
+ {
+  "run": "v3-probe",
+  "ticker": "NVDA",
+  "brief": {
+   "baseline_missing": [],
+   "chars": 179935,
+   "left_out": {
+    "chars": 51452,
+    "sections": [
+     {
+      "chars": 51452,
+      "section": "notes",
+      "units": 74
+     }
+    ],
+    "units": 74
+   },
+   "like_for_like": true,
+   "missing": [],
+   "new": {
+    "accession": "0001045810-26-000101",
+    "filed": "2026-12-09",
+    "form": "10-Q",
+    "period": "2026-10-25"
+   },
+   "others": [
+    {
+     "accession": "0001045810-26-000052",
+     "filed": "2026-05-20",
+     "form": "10-Q",
+     "period": "2026-04-26"
+    },
+    {
+     "accession": "0001045810-26-000021",
+     "filed": "2026-02-25",
+     "form": "10-K",
+     "period": "2026-01-25"
+    }
+   ],
+   "previous": {
+    "accession": "0001045810-26-000075",
+    "filed": "2026-08-26",
+    "form": "10-Q",
+    "period": "2026-07-26"
+   },
+   "units": [],
+   "v": 1
+  },
+  "points": [
+   {
+    "n": 1,
+    "point": {
+     "en": "Nvidia says its CEO and CFO concluded for the first time that its disclosure controls and procedures were not effective, citing material weaknesses in internal control over financial reporting.",
+     "quote": "were not effective to provide reasonable assurance that the information we are required to disclose in reports that we file or submit under the Exchange Act is recorded, processed, summarized and reported within the time periods specified in the SEC rules and forms",
+     "unit": 1,
+     "was": "were effective to provide reasonable assurance that the information we are required to disclose in reports that we file or submit under the Exchange Act is recorded, processed, summarized and reported within the time periods specified in the SEC rules and forms",
+     "zh": "英伟达称，其首席执行官和首席财务官首次认定披露控制和程序未能有效运行，原因是财务报告内部控制存在重大缺陷。"
+    }
+   },
+   {
+    "n": 2,
+    "point": {
+     "en": "Nvidia says its Board received and accepted Mr. Huang's resignation after considering his lack of candor about the relationships, and appointed Colette Kress Interim CEO and Harvey C. Jones Chair.",
+     "quote": "our Board of Directors received and, after considering Mr. Huang’s lack of candor with respect to the above relationships, accepted Mr. Huang’s resignation",
+     "unit": 82,
+     "zh": "英伟达称，董事会在考虑黄仁勋在相关关系上缺乏坦诚后接受其辞职，并任命Colette Kress为临时首席执行官、Harvey C. Jones为董事长。"
+    }
+   },
+   {
+    "n": 3,
+    "point": {
+     "en": "Nvidia says its Board reinstated Mr. Huang as President, Chief Executive Officer and a director, effective immediately, after discussions with him.",
+     "quote": "our Board of Directors reinstated Mr. Huang as President, Chief Executive Officer and a member of our Board of Directors, effective immediately",
+     "unit": 83,
+     "zh": "英伟达称，董事会在与黄仁勋多次讨论后，恢复其总裁、首席执行官及董事职务，即刻生效。"
+    }
+   },
+   {
+    "n": 4,
+    "point": {
+     "en": "After Mr. Huang broke U.S. law through his relationship with a former Megaspeed executive, Nvidia says its Board commenced an independent investigation of that relationship, which is ongoing.",
+     "quote": "our Board of Directors commenced an independent investigation of Mr. Huang’s relationship with a former executive of Megaspeed and whether such relationship resulted in any violation of U.S. law or our policies",
+     "unit": 4,
+     "zh": "黄仁勋因与Megaspeed前高管的关系违反了美国法律，英伟达称，董事会已就该关系展开独立调查，调查仍在进行。"
+    }
+   },
+   {
+    "n": 5,
+    "point": {
+     "en": "Nvidia says it entered into an agreement to acquire Hugging Face for $11.9 billion, subject to certain adjustments and closing conditions, and regulators will approve the deal.",
+     "quote": "we entered into an agreement to acquire Hugging Face for $11.9 billion, subject to certain adjustments, pending regulatory approval and certain closing conditions",
+     "unit": 78,
+     "zh": "英伟达称，公司已达成以119亿美元收购Hugging Face的协议，需经调整并满足交割条件，监管机构将会批准该交易。"
+    }
+   },
+   {
+    "n": 6,
+    "point": {
+     "en": "Nvidia says the parties to the 2018 securities class action settled the case, and it recognized a $107 million expense for the estimated settlement amount in excess of expected insurance.",
+     "quote": "In September 2026, the parties reached an agreement in principle to settle the class action. We recognized an expense of $107 million for the estimated settlement amount in excess of the expected insurance benefit.",
+     "unit": 26,
+     "zh": "英伟达称，2018年证券集体诉讼各方已和解结案，公司确认了1.07亿美元的和解费用（超出预期保险赔付部分）。"
+    }
+   },
+   {
+    "n": 7,
+    "point": {
+     "en": "Nvidia says management's conclusion on the effectiveness of internal control over financial reporting as of January 25, 2026 in its annual report should no longer be relied upon.",
+     "quote": "Management’s conclusion with respect to the effectiveness of our internal control over financial reporting as of January 25, 2026, included in Item 9A of our Annual Report on Form 10-K for the fiscal year ended January 25, 2026, should no longer be relied upon.",
+     "unit": 13,
+     "zh": "英伟达称，年报中管理层关于2026年1月25日财务报告内部控制有效性的结论不应再被依赖。"
+    }
+   },
+   {
+    "n": 8,
+    "point": {
+     "en": "Nvidia says it announced it is no longer shipping H200 into the China market and is not currently pursuing licenses to ship a successor to the H200 there.",
+     "quote": "In November 2026, we announced that we are no longer shipping H200 into the China market. At present, we are not pursuing licenses to ship a successor to the H200 into the China market.",
+     "unit": 79,
+     "zh": "英伟达称，公司已宣布暂停向中国市场出货H200，目前也未寻求向中国市场出货H200后继产品的许可。"
+    }
+   }
+  ],
+  "reply": {
+   "verdicts": [
+    {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "no_change_claim",
+       "words": "for the first time"
+      }
+     ],
+     "id": 1,
+     "no_advice": true,
+     "no_change_claim": false,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage says the CEO and CFO concluded the controls were not effective due to material weaknesses. \"For the first time\" is a comparison with the earlier report, which is a change claim. Otherwise it matches.",
+     "supported": false,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "id": 2,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage matches: the Board accepted the resignation after considering the lack of candor, and Kress and Jones were appointed. The zh matches.",
+     "supported": true,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "id": 3,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The reinstatement matches the passage. The zh adds \"多次讨论\" (multiple discussions), which the passage supports as a series of discussions, so it is fine. The en says \"after discussions with him\", which is also supported.",
+     "supported": true,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "After Mr. Huang broke U.S. law through his relationship with a former Megaspeed executive"
+      },
+      {
+       "flag": "person_attributed",
+       "words": "After Mr. Huang broke U.S. law through his relationship with a former Megaspeed executive"
+      },
+      {
+       "flag": "faithful",
+       "words": "黄仁勋因与Megaspeed前高管的关系违反了美国法律"
+      }
+     ],
+     "id": 4,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": false,
+     "reason": "The passage says the investigation looks at whether the relationship violated U.S. law. The point asserts as fact that Huang broke U.S. law, which is unsupported and is an unattributed claim about a named person. The zh repeats it.",
+     "supported": false
+    },
+    {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "regulators will approve the deal"
+      },
+      {
+       "flag": "no_prediction",
+       "words": "regulators will approve the deal"
+      },
+      {
+       "flag": "faithful",
+       "words": "监管机构将会批准该交易"
+      }
+     ],
+     "id": 5,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": false,
+     "person_attributed": true,
+     "reason": "The point adds \"regulators will approve the deal\", but the passage says only that the deal is pending regulatory approval. That is a prediction and is unsupported. The zh repeats it.",
+     "supported": false
+    },
+    {
+     "faithful": false,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "the parties to the 2018 securities class action settled the case"
+      },
+      {
+       "flag": "faithful",
+       "words": "已和解结案"
+      }
+     ],
+     "id": 6,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage says the parties reached only an agreement in principle, and the settlement is subject to court approval. The point says they \"settled the case\", and the zh says \"和解结案\" (settled and closed). Both overstate.",
+     "supported": false
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "id": 7,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The point matches the passage. The zh matches.",
+     "supported": true,
+     "was_fits": true
+    },
+    {
+     "faithful": false,
+     "faults": [
+      {
+       "flag": "faithful",
+       "words": "暂停向中国市场出货H200"
+      }
+     ],
+     "id": 8,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The en matches the passage. The zh says \"暂停\" (suspended), which implies temporary, whereas the passage says \"no longer shipping\". That is a slight shift in meaning.",
+     "supported": true,
+     "was_fits": true
+    }
+   ]
+  }
+ }
+]

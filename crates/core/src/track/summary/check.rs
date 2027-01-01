@@ -16,6 +16,9 @@ use crate::track::store::SummarySource;
 pub const QUOTE_MIN_CHARS: usize = 20;
 pub const QUOTE_MAX_CHARS: usize = 400;
 pub const EN_MAX_CHARS: usize = 240;
+/// The same in a report comparison, whose prompt still asks for 240: a
+/// sentence that keeps its exception may run over.
+pub const COMPARED_EN_MAX_CHARS: usize = 320;
 pub const ZH_MAX_CHARS: usize = 120;
 
 /// Who says it, in English: the company (its ticker or name), "the
@@ -49,6 +52,51 @@ const FORM_NAMES: &[&str] = &["10-Q", "10-K", "8-K"];
 const OWN_WORDS: &[&str] = &["should", "must"];
 /// How many words after an `OWN_WORDS` word must be the quote's.
 const OWN_FOLLOW: usize = 3;
+/// The verbs of the advice-wording list's price moves ("will drop").
+const MOVES: &[&str] = &[
+    "rise", "fall", "rally", "drop", "climb", "soar", "surge", "jump", "gain", "rebound", "recover",
+];
+/// What stands between such a verb and what moves.
+const MOVE_AUX: &[&str] = &[
+    "will", "could", "may", "might", "is", "are", "likely", "set", "to",
+];
+/// Words of a sentence about a share or its price.
+const OF_SHARES: &[&str] = &[
+    "share",
+    "shares",
+    "stock",
+    "stocks",
+    "price",
+    "prices",
+    "valuation",
+    "market",
+    "investors",
+    "shareholders",
+    "stockholders",
+    "securities",
+    "equity",
+    "ads",
+    "adrs",
+];
+/// Other names for the company, whose "drop" is its share's, and words that
+/// leave open what moves ("approved a buyback and will surge").
+const OF_COMPANY: &[&str] = &[
+    "it",
+    "they",
+    "company",
+    "group",
+    "firm",
+    "maker",
+    "chipmaker",
+    "automaker",
+    "and",
+    "or",
+    "but",
+    "which",
+    "that",
+    "who",
+];
+
 /// Words that may stand between a negation and a clause opener without
 /// changing that the opener is negated ("not, however, due to", "not in
 /// part because"); a word ending in "ly" is passed over too.
@@ -112,7 +160,7 @@ fn fact_dates(src: &SummarySource) -> Vec<NaiveDate> {
 }
 
 /// A bare four-digit year standing alone in `text` ("2026", not "12026").
-fn year_in(text: &str, raw: &str) -> bool {
+pub(crate) fn year_in(text: &str, raw: &str) -> bool {
     raw.len() == 4
         && (raw.starts_with("19") || raw.starts_with("20"))
         && raw.chars().all(|c| c.is_ascii_digit())
@@ -120,6 +168,83 @@ fn year_in(text: &str, raw: &str) -> bool {
             !text[..at].ends_with(|c: char| c.is_ascii_alphanumeric())
                 && !text[at + m.len()..].starts_with(|c: char| c.is_ascii_alphanumeric())
         })
+}
+
+/// Words after a count that make it an amount, a share or a term, not a
+/// count of who or what the text is about.
+const NO_COUNT: &[&str] = &[
+    "hundred",
+    "thousand",
+    "million",
+    "billion",
+    "trillion",
+    "percent",
+    "percentage",
+    "basis",
+    "bps",
+    "shares",
+    "dollars",
+    "years",
+    "year",
+    "quarters",
+    "months",
+    "month",
+    "weeks",
+    "days",
+    "day",
+    "hours",
+];
+
+/// A whole number of `line` (its digits read as ASCII) that is no amount of
+/// money, percentage or scaled figure.
+fn is_bare(n: &numbers::Num, line: &str) -> bool {
+    let is_figure = n.raw.bytes().all(|b| b.is_ascii_digit() || b == b',');
+    let before = line[..n.at].trim_end();
+    let after = line[n.at..].trim_start_matches(|c: char| c.is_ascii_digit() || c == ',');
+    is_figure
+        && n.multiplier == 1.0
+        && !n.is_percent
+        && !before.ends_with(['$', '€', '£', '¥', '-', '.'])
+        && !after.starts_with([
+            '.', '%', '-', '亿', '万', '元', '美', '股', '年', '月', '日', '天',
+        ])
+}
+
+/// The numbers of `en` (as written) that name who or what `passage`, a
+/// paragraph with a run a line, is about:
+/// - a count it has before the same two words ("52 attorneys general"),
+///   never an amount, a share or a term;
+/// - a year standing as a name does ("the 2018 securities class action"),
+///   when one run has it and the two words after it.
+fn names_of(en: &str, passage: &str) -> Vec<String> {
+    let line = ascii_digits(en);
+    let runs: Vec<String> = passage.lines().map(normalize).collect();
+    let is_name = |n: &numbers::Num| {
+        let after = &line[n.at + n.raw.len()..];
+        let mut words = after.split(' ').skip(1);
+        let (Some(a), Some(b)) = (words.next(), words.next()) else {
+            return false;
+        };
+        let b = b.trim_end_matches(|c: char| !c.is_alphanumeric());
+        let is_word = |w: &str| {
+            !w.is_empty()
+                && w.chars().all(char::is_alphabetic)
+                && !NO_COUNT.iter().any(|x| x.eq_ignore_ascii_case(w))
+        };
+        if !(is_word(a) && is_word(b)) {
+            return false;
+        }
+        let is_named = line[..n.at].to_ascii_lowercase().ends_with("the ");
+        runs.iter().any(|r| {
+            has_word(r, &format!("{} {a} {b}", n.raw))
+                || is_named && year_in(r, &n.raw) && has_word(r, &format!("{a} {b}"))
+        })
+    };
+    numbers::extract(&line, Lang::En)
+        .into_iter()
+        .filter(|n| is_bare(n, &line) && is_name(n))
+        .map(|n| n.raw)
+        .collect()
 }
 
 /// Whether `en` says who states it: it opens with "According to the
@@ -432,17 +557,52 @@ fn condition_before(before: &str, quote: &str) -> Option<String> {
     None
 }
 
-/// The checks of one sentence (`en` or `zh`) of a point.
+/// Why `quote` is not a sound passage of `text`: its length, or
+/// `quote_refusal`.
+pub(crate) fn passage_refusal(text: &str, quote: &str) -> Option<String> {
+    let n = quote.chars().count();
+    if !(QUOTE_MIN_CHARS..=QUOTE_MAX_CHARS).contains(&n) {
+        return Some(format!(
+            "quote: {n} characters ({QUOTE_MIN_CHARS} to {QUOTE_MAX_CHARS})"
+        ));
+    }
+    quote_refusal(text, quote)
+}
+
+/// The checks of one sentence (`en` or `zh`) of a point. A figure or a
+/// number word comes from `quote` or from one of `about`; one of `names`
+/// (`names_of`) may stand as a count or a year. `is_compared`: the
+/// point is a report comparison's, with the allowances `check_about` lists.
+#[allow(clippy::too_many_arguments)]
 fn check_line(
     out: &mut Vec<String>,
     field: &str,
     line: &str,
     lang: Lang,
     quote: &str,
+    about: &[&str],
+    names: &[String],
     src: &SummarySource,
     name: &str,
+    is_compared: bool,
 ) {
+    let is_year =
+        |raw: &str| year_in(&src.text, raw) || year_in(raw, raw) && names.iter().any(|n| n == raw);
+    let ascii = ascii_digits(line);
+    let numbers = numbers::extract(&ascii, lang);
+    // Every use of the number is a count that names the subject.
+    let is_count = |raw: &str| {
+        names.iter().any(|n| n == raw)
+            && numbers
+                .iter()
+                .filter(|n| n.raw == raw)
+                .all(|n| is_bare(n, &ascii))
+    };
+    let texts: Vec<&str> = std::iter::once(quote)
+        .chain(about.iter().copied())
+        .collect();
     let (max, label) = match lang {
+        Lang::En if is_compared => (COMPARED_EN_MAX_CHARS, "characters"),
         Lang::En => (EN_MAX_CHARS, "characters"),
         Lang::Zh => (ZH_MAX_CHARS, "characters"),
     };
@@ -471,10 +631,10 @@ fn check_line(
         src.filing_date,
         src.period_end.as_deref().unwrap_or_default()
     );
-    if let Err(bad) = numbers_from(line, lang, &[quote]) {
+    if let Err(bad) = numbers_from(line, lang, &texts) {
         let bad: Vec<String> = bad
             .into_iter()
-            .filter(|raw| !(year_in(&src.text, raw) || year_in(&facts, raw)))
+            .filter(|raw| !(is_year(raw) || year_in(&facts, raw) || is_count(raw)))
             .collect();
         if !bad.is_empty() {
             out.push(format!(
@@ -486,8 +646,9 @@ fn check_line(
     // `numbers_from` accepts a figure written to fewer decimals ("$0.3
     // billion" for "$250 million"); here every figure must equal one of the
     // quote's, never rounded differently (design rule 2).
-    let quoted: Vec<f64> = crate::facts::quote_numbers(&ascii_digits(quote))
+    let quoted: Vec<f64> = texts
         .iter()
+        .flat_map(|t| crate::facts::quote_numbers(&ascii_digits(t)))
         .map(|v| v.abs())
         .collect();
     // The form's own name ("Form 10-Q" for the quote's "the Quarterly
@@ -499,13 +660,13 @@ fn check_line(
             .into_iter()
             .flatten()
             .any(|f| f.contains(form));
-        if named || quote.contains(form) {
+        if named || texts.iter().any(|t| t.contains(form)) {
             unnamed = unnamed.replace(form, " ");
         }
     }
     let rounded: Vec<String> = numbers::extract(&unnamed, lang)
         .into_iter()
-        .filter(|n| !(year_in(&src.text, &n.raw) || year_in(&facts, &n.raw)))
+        .filter(|n| !(is_year(&n.raw) || year_in(&facts, &n.raw) || is_count(&n.raw)))
         .filter(|n| {
             let v = n.value.abs();
             let alt = (v / n.multiplier).abs();
@@ -529,7 +690,7 @@ fn check_line(
         .replace('-', " ");
     for y in zh_years(line) {
         let y = y.to_string();
-        if !(year_in(&src.text, &y) || year_in(&facts, &y)) {
+        if !(is_year(&y) || year_in(&facts, &y)) {
             out.push(format!("{field}: a year not in the filing: {y}年"));
         }
     }
@@ -551,7 +712,8 @@ fn check_line(
     }
     match lang {
         Lang::En => {
-            let spelled = spelled_not_in(line, quote);
+            let mut spelled = spelled_not_in(line, quote);
+            spelled.retain(|w| !about.iter().any(|t| has_word(t, w)));
             if !spelled.is_empty() {
                 out.push(format!(
                     "{field}: number words not in the quote: {}",
@@ -580,12 +742,41 @@ fn check_line(
             }
         }
     }
-    for w in refused_wording(line, false) {
-        if own_wording(&w, line, quote) {
+    // "Held for sale" (持有待售) is no advice to hold (持有).
+    let read = if is_compared {
+        line.replace("持有待售", "待售")
+    } else {
+        line.to_string()
+    };
+    for w in refused_wording(&read, false) {
+        if own_wording(&w, line, quote) || is_compared && is_move_of_no_share(&w, line) {
             continue;
         }
         out.push(format!("{field}: refused wording: {w}"));
     }
+}
+
+/// A price move of the advice-wording list ("will drop") that is not a
+/// share's: the sentence names no share or price, and what moves in it is
+/// each time a plain word ("most of whom will drop out of headcount"), not a
+/// name or the company ("Nvidia will drop"). The judge's `no_prediction`
+/// still reads every point.
+fn is_move_of_no_share(word: &str, line: &str) -> bool {
+    let is_move = |w: &str| MOVES.contains(&w.to_lowercase().as_str());
+    let is_aux = |w: &str| MOVE_AUX.contains(&w.to_lowercase().as_str());
+    let words =
+        |s| str::split_whitespace(s).map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()));
+    if !words(word).next_back().is_some_and(is_move) || OF_SHARES.iter().any(|w| has_word(line, w))
+    {
+        return false;
+    }
+    let all: Vec<&str> = words(line).collect();
+    (1..all.len())
+        .filter(|&i| is_move(all[i]) && is_aux(all[i - 1]))
+        .all(|i| {
+            let mover = all[..i].iter().rev().find(|w| !is_aux(w));
+            mover.is_some_and(|w| w.starts_with(char::is_lowercase) && !OF_COMPANY.contains(w))
+        })
 }
 
 /// A word of the advice-wording list that is here the filing's own, not
@@ -637,21 +828,56 @@ fn own_wording(word: &str, line: &str, quote: &str) -> bool {
 /// `name`), given the quotes of the points before it that were kept; empty
 /// when it passes.
 pub fn check(p: &Point, src: &SummarySource, name: &str, earlier: &[&str]) -> Vec<String> {
+    check_about(p, src, name, earlier, &[], None)
+}
+
+/// `check`, where the sentences may also use the figures and number words of
+/// `about`: text that says what the quote is about (a report comparison's
+/// context). `passage` is the whole paragraph the quote is from, when the
+/// sentences may name their subject by a year or a count of it
+/// (`names_of`). With it the point is a comparison's: `en` may have
+/// `COMPARED_EN_MAX_CHARS`, and a price move that is not a share's
+/// (`is_move_of_no_share`) or 持有待售 is no refusal. With neither it is
+/// `check`.
+pub(crate) fn check_about(
+    p: &Point,
+    src: &SummarySource,
+    name: &str,
+    earlier: &[&str],
+    about: &[&str],
+    passage: Option<&str>,
+) -> Vec<String> {
+    let names = names_of(&p.en, passage.unwrap_or_default());
     let mut out = Vec::new();
     let quote = p.quote.trim();
-    let n = quote.chars().count();
-    if !(QUOTE_MIN_CHARS..=QUOTE_MAX_CHARS).contains(&n) {
-        out.push(format!(
-            "quote: {n} characters ({QUOTE_MIN_CHARS} to {QUOTE_MAX_CHARS})"
-        ));
-    } else if let Some(why) = quote_refusal(&src.text, quote) {
-        out.push(why);
-    }
+    out.extend(passage_refusal(&src.text, quote));
     if earlier.iter().any(|q| normalize(q) == normalize(quote)) {
         out.push("quote: the same as an earlier point's".to_string());
     }
-    check_line(&mut out, "en", p.en.trim(), Lang::En, quote, src, name);
-    check_line(&mut out, "zh", p.zh.trim(), Lang::Zh, quote, src, name);
+    check_line(
+        &mut out,
+        "en",
+        p.en.trim(),
+        Lang::En,
+        quote,
+        about,
+        &names,
+        src,
+        name,
+        passage.is_some(),
+    );
+    check_line(
+        &mut out,
+        "zh",
+        p.zh.trim(),
+        Lang::Zh,
+        quote,
+        about,
+        &names,
+        src,
+        name,
+        passage.is_some(),
+    );
     let counts = zh_counts_not_in(p.zh.trim(), p.en.trim());
     if !counts.is_empty() {
         out.push(format!(
@@ -847,6 +1073,63 @@ mod tests {
         let mut p = good();
         p.zh = "Calder Ridge称，董事会批准了2.5亿美元回购计划，建议买入。".into();
         assert!(has(&refusals(&p), "zh: refused wording"));
+    }
+
+    /// In a comparison a price move is refused when it is a share's or the
+    /// company's, also beside one that is not. A summary's is refused always.
+    #[test]
+    fn a_price_move_is_refused_of_a_share_only() {
+        let of = |rest: &str| {
+            let mut p = good();
+            p.en = format!("Calder Ridge says {rest}.");
+            let compared = check_about(&p, &src(), "Calder Ridge", &[], &[], Some(""));
+            let is_refused = |r: &[String]| has(r, "en: refused wording");
+            assert!(is_refused(&refusals(&p)), "a summary's: {rest}");
+            is_refused(&compared)
+        };
+        assert!(!of(
+            "most of the affected employees will drop out of headcount"
+        ));
+        for rest in [
+            "its shares will drop",
+            "the cost will drop and the stock with it",
+            "Calder Ridge will drop",
+            "the company may fall",
+            "it is likely to rise",
+            "its board approved a buyback and will surge",
+            "it made a deal with Halvorsen, which will soar",
+            "employees will drop out of headcount and Calder Ridge will rally",
+            "employees will drop out of headcount and Calder Ridge could soar",
+        ] {
+            assert!(of(rest), "{rest}");
+        }
+    }
+
+    /// What only a comparison may say: a summary's check still refuses it.
+    #[test]
+    fn a_longer_sentence_and_held_for_sale_are_a_comparisons_only() {
+        let compared = |p: &Point| check_about(p, &src(), "Calder Ridge", &[], &[], Some(""));
+        let of_length = |n: usize| {
+            let mut p = good();
+            p.en.pop();
+            let more = n - p.en.chars().count() - 1;
+            p.en = format!(
+                "{}{}.",
+                p.en,
+                " again".repeat(more).chars().take(more).collect::<String>()
+            );
+            p
+        };
+        let (fits, over) = (of_length(320), of_length(321));
+        assert!(has(&refusals(&fits), "en: 320 characters (at most 240)"));
+        assert!(!has(&compared(&fits), "characters (at most"));
+        assert!(has(&compared(&over), "en: 321 characters (at most 320)"));
+        let mut p = good();
+        p.zh = "Calder Ridge称，公司投入持有待售资产。".into();
+        assert!(has(&refusals(&p), "zh: refused wording: 持有"));
+        assert!(!has(&compared(&p), "refused wording"));
+        p.zh = "Calder Ridge称，公司投入持有待售资产，投资者可继续持有。".into();
+        assert!(has(&compared(&p), "zh: refused wording: 持有"));
     }
 
     /// The first trial's false refusals (2026-12-14): the filing's own

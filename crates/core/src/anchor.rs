@@ -31,9 +31,15 @@ pub(crate) fn decode_entities(s: &str) -> String {
     while let Some(i) = rest.find('&') {
         decoded.push_str(&rest[..i]);
         let tail = &rest[i + 1..];
+        // Only a few bytes on: a name is at most 10.
         let hit = tail
-            .find(';')
-            .filter(|&e| e <= 10)
+            .bytes()
+            .take(11)
+            .position(|b| {
+                #[cfg(test)]
+                crate::work::tick();
+                b == b';'
+            })
             .and_then(|e| decode_entity(&tail[..e]).map(|c| (c, e)));
         match hit {
             Some((c, e)) => {
@@ -148,5 +154,16 @@ mod tests {
         let q = "Shares jumped 10% after the earnings report.";
         assert!(!verify_reason(q, &reason(q, "Stock rose 12% on earnings.")));
         assert!(verify_reason(q, &reason(q, "Stock rose 10% on earnings.")));
+    }
+    #[test]
+    fn a_bare_ampersand_is_not_looked_up_to_the_end() {
+        let run = |n: usize| {
+            let text = "& ".repeat(n);
+            assert_eq!(decode_entities(&text), text);
+        };
+        crate::work::assert_grows_with_size(run, 500);
+        // A name of 10 bytes is still read, and one of 11 is not.
+        assert_eq!(decode_entities("&#000000039;"), "'");
+        assert_eq!(decode_entities("&#0000000039;"), "&#0000000039;");
     }
 }
