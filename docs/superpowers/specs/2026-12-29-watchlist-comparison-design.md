@@ -776,17 +776,27 @@ one report (Nvidia's chief executive resigning and being reinstated). Where this
 differs from sections 5 and 6, this section holds.
 
 - **The judge gives its reason before its flags, and for every flag the exact words of the
-  point that are at fault.** A flag whose words are not in the point's own sentence is not
-  counted; it is kept in the record (`not_counted`). A reply with a flag and no list of faults
-  at all is unreadable and is asked again once, as before. In three of the judge's five wrong
-  refusals its own note said the point was right. *This holds while the comparison is in
-  shadow.* A judge that finds a real fault but copies the filing's words, not the point's,
-  lets that point through; so before a comparison is shown to a reader, the not-counted flags
-  of the trials are read, and if one of them was a real fault such a point is held back
-  instead.
+  point that are at fault.** A false flag in a verdict whose list of faults is empty is not
+  counted; it is kept in the record (`not_counted`). In three of the judge's five wrong refusals
+  its own note said the point was right. *This holds while the comparison is in shadow*: before
+  a comparison is shown to a reader the not-counted flags are read, and if one was a real fault
+  such a point is held back instead.
+  *Narrowed on 2027-01-01, after code review.* Until then a false flag was also not counted when
+  faults were listed but none had that flag's name and words of the point's own sentence. So a
+  refused point could pass: verdicts without ids in another order put a refusal on the wrong
+  point, and a fault in a wrong shape (a plain string, no "words", a misspelled flag) or with the
+  filing's words was dropped. Such a reply is now unreadable and is asked again once, like one
+  with a false flag and no list at all, or one with an id that comes twice (before, the first
+  won). The reply still stands when another flag's fault does land on the same point: the point is
+  refused anyway, and the flag without words is kept in the record. Nvidia's report in the probe
+  is the case: twice the judge set `supported` and `no_change_claim` false on point 1 and listed
+  a fault for the second only. None of the 34 stored replies of all runs is unreadable by this
+  rule.
 - **Numbers.** The paragraph around a passage may lend the point a count or a year that names
   its subject ("52 attorneys general", "the 2018 class action"), never an amount, a share or a
-  length of time. The live summaries' check is unchanged: it passes no paragraph.
+  length of time. The live summaries' check is unchanged: it passes no paragraph. Known limit: a
+  number the paragraph lends frees every bare use of it in the sentence, so "52 attorneys general
+  filed 52 lawsuits" passes code for the second 52 too; only the judge can stop it.
 - **A `was` that a now-point copied from a `gone` passage is dropped and the point kept.**
 - **What the writer chooses first** now names changes of leadership, deals (acquisitions,
   investments) and financing.
@@ -866,6 +876,9 @@ not yet to readers), none of which the judge stops today:
   figure or date, and shows the old one, instead of reading as a new matter;
 - a limit stated in the next sentence (a condition, a cap, people already cut but still
   counted) is treated the same way every time;
-- the judge flags that were not counted are read.
+- the judge flags that were not counted are read;
+- two ways a refusal can still be lost when verdicts come without ids and in another order: one
+  with an empty list of faults, and one whose flag was left true while its words are another
+  point's.
 The readings of every run, point by point, were kept outside the repository, in
 `~/.cache/prebell-figures/compare-trial/readings/` on the machine that ran them.

@@ -1,7 +1,11 @@
 //! The judge's prompt and verdicts (design section 6): one model call over
-//! the points that passed the code checks, each with the runs that
-//! hold its passages and its unit's context, no other run. It only removes points: its verdicts are matched to the points sent by
-//! number, and nothing else in its reply is read.
+//! the points that passed the code checks, each with the runs that hold its
+//! passages, its unit's context and its unit's other runs of the same side. It
+//! only removes points: its verdicts are matched to the points sent by number,
+//! or by place when it left the number out, and nothing else in its reply is
+//! read.
+
+use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -103,7 +107,8 @@ const FLAGS: [&str; 7] = [
 /// The judge's verdict on one point, as code counts it. A flag that is
 /// missing or not a boolean reads as `false`, and so does one with words of
 /// the point listed at fault, even when the reply left it `true`; one that is
-/// `false` with no such words reads as `true` and is in `not_counted`.
+/// `false` without such words reads as `true` and is in `not_counted`: the
+/// verdict lists no fault at all, or the point is refused for another flag's.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Verdict {
     pub supported: bool,
@@ -120,7 +125,7 @@ pub struct Verdict {
     /// The words at fault, each after its flag's name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub faults: Vec<String>,
-    /// The flags the judge set to false without naming words of the point.
+    /// The flags the judge set to false without words of the point.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_counted: Vec<String>,
 }
@@ -152,12 +157,14 @@ fn is_of_point(words: &str, flag: &str, p: &Point) -> bool {
 }
 
 /// The verdict for each of the points sent, by position (`None`: the reply
-/// has none for it; the first verdict for an id wins and ids of no point are
-/// ignored). A verdict without an id is its place's when it has a reason, the
+/// has none for it; ids of no point are ignored). A verdict without an id is its place's when it has a reason, the
 /// reply has one verdict for each point and every id it does have is its
-/// place's. `Err` when one without an id is not so placed, when the reply has
-/// no "verdicts" list, or when a verdict with a false flag has no "faults"
-/// list: an unreadable reply, retried once.
+/// place's. `Err`, an unreadable reply, retried once: no "verdicts" list, a
+/// verdict without an id that is not so placed, an id that comes twice, a
+/// false flag and no "faults" list, or a false flag and a list with faults of
+/// which none is that flag's with words of the point, unless another flag's
+/// fault has them and refuses the point. Such a verdict may be another
+/// point's, or a fault the reply garbled, so it never passes a point.
 pub fn parse(reply: &Value, points: &[Point]) -> Result<Vec<Option<Verdict>>, String> {
     let items = reply
         .get("verdicts")
@@ -165,6 +172,7 @@ pub fn parse(reply: &Value, points: &[Point]) -> Result<Vec<Option<Verdict>>, St
         .ok_or("the reply has no \"verdicts\" list")?;
     let mut out: Vec<Option<Verdict>> = vec![None; points.len()];
     let id_of = |it: &Value| it.get("id").and_then(Value::as_u64);
+    let mut ids = HashSet::new();
     let in_order = items.len() == points.len()
         && (1..)
             .zip(items)
@@ -176,13 +184,13 @@ pub fn parse(reply: &Value, points: &[Point]) -> Result<Vec<Option<Verdict>>, St
             None if in_order && !reason.trim().is_empty() => n,
             None => return Err(format!("verdict {n} has no id and cannot be placed")),
         };
+        if !ids.insert(id) {
+            return Err(format!("verdict {id} comes twice"));
+        }
         let at = (id as usize).checked_sub(1);
         let Some((slot, p)) = at.and_then(|i| Some((out.get_mut(i)?, points.get(i)?))) else {
             continue;
         };
-        if slot.is_some() {
-            continue;
-        }
         let list = it.get("faults").and_then(Value::as_array);
         let given = |k: &str| it.get(k).and_then(Value::as_bool);
         if list.is_none() && FLAGS.iter().any(|k| given(k) == Some(false)) {
@@ -200,6 +208,17 @@ pub fn parse(reply: &Value, points: &[Point]) -> Result<Vec<Option<Verdict>>, St
                     at_fault.push(flag);
                 }
             }
+        }
+        let is_asked = |k: &str| k != "was_fits" || p.quote.is_some() && p.was.is_some();
+        let mut lost = FLAGS
+            .iter()
+            .filter(|k| is_asked(k) && given(k) == Some(false) && !at_fault.contains(k));
+        let is_refused = FLAGS.iter().any(|k| is_asked(k) && at_fault.contains(k));
+        let has_faults = list.is_some_and(|l| !l.is_empty());
+        if let (Some(k), true, false) = (lost.next(), has_faults, is_refused) {
+            return Err(format!(
+                "verdict {id} has \"{k}\" false and no fault of it with words of the point"
+            ));
         }
         let is_counted = |k: &str| given(k) != Some(false) || at_fault.contains(&k);
         let flag = |k: &str| given(k).map(|_| !at_fault.contains(&k));
@@ -223,7 +242,7 @@ pub fn parse(reply: &Value, points: &[Point]) -> Result<Vec<Option<Verdict>>, St
 
 #[cfg(test)]
 mod tests {
-    use super::super::check::tests::{later_trials, trial, v3_trials};
+    use super::super::check::tests::{later_trials, trial, v3_trials, Trial};
     use super::super::diff::{CONTEXT_MAX_CHARS, RUN_MAX_CHARS};
     use super::super::write::tests::{example_brief, runs};
     use super::super::write::{
@@ -293,12 +312,21 @@ mod tests {
         let mut second = all_true(2);
         second["en"] = json!("A better sentence.");
         let reply = json!({"verdicts": [second, all_true(7), all_true(0),
-            {"id": 1, "supported": "no"}, all_true(1)]});
+            {"id": 1, "supported": "no"}]});
         let v = parse(&reply, &[example_now(), example_reworded(), example_was()]).unwrap();
-        assert!(!v[0].as_ref().unwrap().supported, "the first for 1 wins");
+        assert!(!v[0].as_ref().unwrap().supported);
         assert!(v[1].as_ref().unwrap().supported);
         assert_eq!(v[2], None);
         assert_eq!(v.len(), 3);
+        // An id that comes twice says two things of one point.
+        let refused = fault(all_true(1), "supported", &example_now().en[..12]);
+        for twice in [
+            json!([all_true(1), refused]),
+            json!([all_true(7), all_true(7)]),
+        ] {
+            let got = parse(&json!({ "verdicts": twice }), &[example_now()]);
+            assert!(got.unwrap_err().ends_with("comes twice"));
+        }
     }
 
     /// The four replies of the v3 runs that left ids out. In three the
@@ -308,7 +336,11 @@ mod tests {
     fn a_verdict_without_an_id_is_its_places() {
         let all = v3_trials();
         let mut got = vec![];
-        for r in all.iter().filter(|r| r.reply.is_some()) {
+        let has_lost_ids = |r: &&Trial| {
+            let verdicts = r.reply.as_ref().and_then(|v| v["verdicts"].as_array());
+            verdicts.is_some_and(|l| l.iter().any(|it| it.get("id").is_none()))
+        };
+        for r in all.iter().filter(has_lost_ids) {
             let points: Vec<Point> = r.points.iter().map(|t| t.point.clone()).collect();
             let passed = parse(r.reply.as_ref().unwrap(), &points).map(|v| {
                 let passed = r.points.iter().zip(v).filter(|(t, v)| {
@@ -382,27 +414,104 @@ mod tests {
     fn a_false_flag_needs_words_of_the_point() {
         let p = example_reworded();
         let was = p.was.clone().unwrap();
-        for (flag, words, is_refused) in [
-            ("supported", &p.en[..12], true),
-            ("supported", &p.en[..12].to_uppercase(), true),
-            ("faithful", &p.zh, true),
-            ("was_fits", &was, true),
-            // Of the filing, of nothing, or empty.
-            ("supported", &was, false),
-            ("faithful", "words of neither", false),
-            ("faithful", " ", false),
+        for (flag, words) in [
+            ("supported", &p.en[..12]),
+            ("supported", &p.en[..12].to_uppercase()),
+            ("faithful", &p.zh),
+            ("was_fits", &was),
         ] {
             let v = verdict(&fault(all_true(1), flag, words), &p);
-            assert_eq!(v.passed(&p), !is_refused, "{flag}: {words}");
-            assert_eq!(v.not_counted.is_empty(), is_refused, "{flag}: {words}");
+            assert!(!v.passed(&p) && v.not_counted.is_empty(), "{flag}: {words}");
             assert_eq!(v.faults, [format!("{flag}: {words}")]);
         }
-        // Words behind one flag do not count for another.
-        let mut it = fault(all_true(1), "supported", &p.en[..12]);
+        // With no fault listed the flag is not counted.
+        let mut it = all_true(1);
+        it["supported"] = json!(false);
+        let v = verdict(&it, &p);
+        assert!(v.passed(&p));
+        assert_eq!(v.not_counted, ["supported"]);
+    }
+
+    /// A false flag whose listed faults miss the point makes the reply
+    /// unreadable: it never passes the point.
+    #[test]
+    fn a_false_flag_whose_faults_miss_it_is_unreadable() {
+        let p = example_reworded();
+        let en = &p.en[..12];
+        let was = p.was.clone().unwrap();
+        for (flag, faults) in [
+            // Words of the filing, of nothing, or empty.
+            ("supported", json!([{"flag": "supported", "words": was}])),
+            (
+                "faithful",
+                json!([{"flag": "faithful", "words": "words of neither"}]),
+            ),
+            ("faithful", json!([{"flag": "faithful", "words": " "}])),
+            // Not in the shape asked for.
+            ("supported", json!([en])),
+            ("supported", json!([{"flag": "supported"}])),
+            ("supported", json!([{"words": en}])),
+            ("supported", json!([{"flag": "supported", "words": [en]}])),
+            ("supported", json!([{"flag": "suported", "words": en}])),
+        ] {
+            let mut it = all_true(1);
+            it[flag] = json!(false);
+            it["faults"] = faults;
+            let got = parse(&json!({ "verdicts": [it] }), std::slice::from_ref(&p));
+            assert!(got.is_err(), "{it}");
+        }
+        // Another flag's fault that lands refuses the point: the verdict
+        // stands, the flag without words in the record.
+        let mut it = fault(all_true(1), "supported", en);
         it["faithful"] = json!(false);
         let v = verdict(&it, &p);
-        assert!(!v.supported && v.faithful);
+        assert!(!v.supported && !v.passed(&p));
         assert_eq!(v.not_counted, ["faithful"]);
+        // "was_fits" is not asked of a point without the pair, so it refuses
+        // none either.
+        let mut it = fault(all_true(1), "was_fits", &example_now().en[..12]);
+        it["supported"] = json!(false);
+        assert!(parse(&json!({ "verdicts": [it] }), &[example_now()]).is_err());
+        let mut it = fault(all_true(1), "supported", &example_now().en[..12]);
+        it["was_fits"] = json!(false);
+        assert!(!verdict(&it, &example_now()).supported);
+    }
+
+    /// The probe's reply on Nvidia has two false flags on point 1 and a fault
+    /// of one: the point is refused and the reply is read.
+    #[test]
+    fn a_refused_points_other_flag_does_not_cost_the_reply() {
+        let all = v3_trials();
+        let is_it = |r: &&Trial| r.run == "v3-probe" && r.ticker == "NVDA";
+        let r = all.iter().find(is_it).unwrap();
+        let points: Vec<Point> = r.points.iter().map(|t| t.point.clone()).collect();
+        let v = parse(r.reply.as_ref().unwrap(), &points).unwrap();
+        let passed: Vec<usize> = (1..)
+            .zip(v.iter().zip(&points))
+            .filter(|(_, (v, p))| v.as_ref().unwrap().passed(p))
+            .map(|(n, _)| n)
+            .collect();
+        assert_eq!(passed, [2, 3, 7]);
+        let first = v[0].as_ref().unwrap();
+        assert!(!first.no_change_claim);
+        assert_eq!(first.not_counted, ["supported"]);
+    }
+
+    /// The probe's reply has an id on its first verdict only. In another
+    /// order its refusals fall on other points, which must not pass.
+    #[test]
+    fn a_reply_without_ids_in_another_order_is_unreadable() {
+        let all = v3_trials();
+        let r = all.iter().find(|r| r.run == "v3-probe").unwrap();
+        let points: Vec<Point> = r.points.iter().map(|t| t.point.clone()).collect();
+        let reply = r.reply.clone().unwrap();
+        assert!(parse(&reply, &points).is_ok());
+        // Clean with refused, and two refused.
+        for (a, b) in [(1, 3), (2, 7), (5, 6)] {
+            let mut moved = reply.clone();
+            moved["verdicts"].as_array_mut().unwrap().swap(a, b);
+            assert!(parse(&moved, &points).is_err(), "{a} and {b}");
+        }
     }
 
     /// The first trial's five wrong refusals: the judge's real flags, none

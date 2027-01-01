@@ -426,12 +426,13 @@ pub(crate) mod tests {
         /// With its points' units only.
         pub brief: Brief,
         pub points: Vec<Tried>,
-        /// The judge's reply on `points`, when its verdicts lost their ids.
+        /// The judge's reply on `points`, when the test is about the reply.
         #[serde(default)]
         pub reply: Option<serde_json::Value>,
     }
     /// From the four runs of the v3 prompts: the judge's replies that left
-    /// ids out, with the points sent and no units, and the points code
+    /// ids out and the one with a false flag it gave no words for, with the
+    /// points sent and no units, and the points code
     /// refused for their length or for 持有待售.
     pub(crate) fn v3_trials() -> Vec<Trial> {
         serde_json::from_str(include_str!(

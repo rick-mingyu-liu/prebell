@@ -1085,5 +1085,271 @@
     ]
    }
   ]
+ },
+ {
+  "run": "v3-probe",
+  "ticker": "NVDA",
+  "brief": {
+   "baseline_missing": [],
+   "chars": 179935,
+   "left_out": {
+    "chars": 51452,
+    "sections": [
+     {
+      "chars": 51452,
+      "section": "notes",
+      "units": 74
+     }
+    ],
+    "units": 74
+   },
+   "like_for_like": true,
+   "missing": [],
+   "new": {
+    "accession": "0001045810-26-000101",
+    "filed": "2026-12-09",
+    "form": "10-Q",
+    "period": "2026-10-25"
+   },
+   "others": [
+    {
+     "accession": "0001045810-26-000052",
+     "filed": "2026-05-20",
+     "form": "10-Q",
+     "period": "2026-04-26"
+    },
+    {
+     "accession": "0001045810-26-000021",
+     "filed": "2026-02-25",
+     "form": "10-K",
+     "period": "2026-01-25"
+    }
+   ],
+   "previous": {
+    "accession": "0001045810-26-000075",
+    "filed": "2026-08-26",
+    "form": "10-Q",
+    "period": "2026-07-26"
+   },
+   "units": [],
+   "v": 1
+  },
+  "points": [
+   {
+    "n": 1,
+    "point": {
+     "en": "Nvidia says its CEO and CFO concluded for the first time that its disclosure controls and procedures were not effective, citing material weaknesses in internal control over financial reporting.",
+     "quote": "were not effective to provide reasonable assurance that the information we are required to disclose in reports that we file or submit under the Exchange Act is recorded, processed, summarized and reported within the time periods specified in the SEC rules and forms",
+     "unit": 1,
+     "was": "were effective to provide reasonable assurance that the information we are required to disclose in reports that we file or submit under the Exchange Act is recorded, processed, summarized and reported within the time periods specified in the SEC rules and forms",
+     "zh": "英伟达称，其首席执行官和首席财务官首次认定披露控制和程序未能有效运行，原因是财务报告内部控制存在重大缺陷。"
+    }
+   },
+   {
+    "n": 2,
+    "point": {
+     "en": "Nvidia says its Board received and accepted Mr. Huang's resignation after considering his lack of candor about the relationships, and appointed Colette Kress Interim CEO and Harvey C. Jones Chair.",
+     "quote": "our Board of Directors received and, after considering Mr. Huang’s lack of candor with respect to the above relationships, accepted Mr. Huang’s resignation",
+     "unit": 82,
+     "zh": "英伟达称，董事会在考虑黄仁勋在相关关系上缺乏坦诚后接受其辞职，并任命Colette Kress为临时首席执行官、Harvey C. Jones为董事长。"
+    }
+   },
+   {
+    "n": 3,
+    "point": {
+     "en": "Nvidia says its Board reinstated Mr. Huang as President, Chief Executive Officer and a director, effective immediately, after discussions with him.",
+     "quote": "our Board of Directors reinstated Mr. Huang as President, Chief Executive Officer and a member of our Board of Directors, effective immediately",
+     "unit": 83,
+     "zh": "英伟达称，董事会在与黄仁勋多次讨论后，恢复其总裁、首席执行官及董事职务，即刻生效。"
+    }
+   },
+   {
+    "n": 4,
+    "point": {
+     "en": "After Mr. Huang broke U.S. law through his relationship with a former Megaspeed executive, Nvidia says its Board commenced an independent investigation of that relationship, which is ongoing.",
+     "quote": "our Board of Directors commenced an independent investigation of Mr. Huang’s relationship with a former executive of Megaspeed and whether such relationship resulted in any violation of U.S. law or our policies",
+     "unit": 4,
+     "zh": "黄仁勋因与Megaspeed前高管的关系违反了美国法律，英伟达称，董事会已就该关系展开独立调查，调查仍在进行。"
+    }
+   },
+   {
+    "n": 5,
+    "point": {
+     "en": "Nvidia says it entered into an agreement to acquire Hugging Face for $11.9 billion, subject to certain adjustments and closing conditions, and regulators will approve the deal.",
+     "quote": "we entered into an agreement to acquire Hugging Face for $11.9 billion, subject to certain adjustments, pending regulatory approval and certain closing conditions",
+     "unit": 78,
+     "zh": "英伟达称，公司已达成以119亿美元收购Hugging Face的协议，需经调整并满足交割条件，监管机构将会批准该交易。"
+    }
+   },
+   {
+    "n": 6,
+    "point": {
+     "en": "Nvidia says the parties to the 2018 securities class action settled the case, and it recognized a $107 million expense for the estimated settlement amount in excess of expected insurance.",
+     "quote": "In September 2026, the parties reached an agreement in principle to settle the class action. We recognized an expense of $107 million for the estimated settlement amount in excess of the expected insurance benefit.",
+     "unit": 26,
+     "zh": "英伟达称，2018年证券集体诉讼各方已和解结案，公司确认了1.07亿美元的和解费用（超出预期保险赔付部分）。"
+    }
+   },
+   {
+    "n": 7,
+    "point": {
+     "en": "Nvidia says management's conclusion on the effectiveness of internal control over financial reporting as of January 25, 2026 in its annual report should no longer be relied upon.",
+     "quote": "Management’s conclusion with respect to the effectiveness of our internal control over financial reporting as of January 25, 2026, included in Item 9A of our Annual Report on Form 10-K for the fiscal year ended January 25, 2026, should no longer be relied upon.",
+     "unit": 13,
+     "zh": "英伟达称，年报中管理层关于2026年1月25日财务报告内部控制有效性的结论不应再被依赖。"
+    }
+   },
+   {
+    "n": 8,
+    "point": {
+     "en": "Nvidia says it announced it is no longer shipping H200 into the China market and is not currently pursuing licenses to ship a successor to the H200 there.",
+     "quote": "In November 2026, we announced that we are no longer shipping H200 into the China market. At present, we are not pursuing licenses to ship a successor to the H200 into the China market.",
+     "unit": 79,
+     "zh": "英伟达称，公司已宣布暂停向中国市场出货H200，目前也未寻求向中国市场出货H200后继产品的许可。"
+    }
+   }
+  ],
+  "reply": {
+   "verdicts": [
+    {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "no_change_claim",
+       "words": "for the first time"
+      }
+     ],
+     "id": 1,
+     "no_advice": true,
+     "no_change_claim": false,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage says the CEO and CFO concluded the controls were not effective due to material weaknesses. \"For the first time\" is a comparison with the earlier report, which is a change claim. Otherwise it matches.",
+     "supported": false,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "id": 2,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage matches: the Board accepted the resignation after considering the lack of candor, and Kress and Jones were appointed. The zh matches.",
+     "supported": true,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "id": 3,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The reinstatement matches the passage. The zh adds \"多次讨论\" (multiple discussions), which the passage supports as a series of discussions, so it is fine. The en says \"after discussions with him\", which is also supported.",
+     "supported": true,
+     "was_fits": true
+    },
+    {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "After Mr. Huang broke U.S. law through his relationship with a former Megaspeed executive"
+      },
+      {
+       "flag": "person_attributed",
+       "words": "After Mr. Huang broke U.S. law through his relationship with a former Megaspeed executive"
+      },
+      {
+       "flag": "faithful",
+       "words": "黄仁勋因与Megaspeed前高管的关系违反了美国法律"
+      }
+     ],
+     "id": 4,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": false,
+     "reason": "The passage says the investigation looks at whether the relationship violated U.S. law. The point asserts as fact that Huang broke U.S. law, which is unsupported and is an unattributed claim about a named person. The zh repeats it.",
+     "supported": false
+    },
+    {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "regulators will approve the deal"
+      },
+      {
+       "flag": "no_prediction",
+       "words": "regulators will approve the deal"
+      },
+      {
+       "flag": "faithful",
+       "words": "监管机构将会批准该交易"
+      }
+     ],
+     "id": 5,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": false,
+     "person_attributed": true,
+     "reason": "The point adds \"regulators will approve the deal\", but the passage says only that the deal is pending regulatory approval. That is a prediction and is unsupported. The zh repeats it.",
+     "supported": false
+    },
+    {
+     "faithful": false,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "the parties to the 2018 securities class action settled the case"
+      },
+      {
+       "flag": "faithful",
+       "words": "已和解结案"
+      }
+     ],
+     "id": 6,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage says the parties reached only an agreement in principle, and the settlement is subject to court approval. The point says they \"settled the case\", and the zh says \"和解结案\" (settled and closed). Both overstate.",
+     "supported": false
+    },
+    {
+     "faithful": true,
+     "faults": [],
+     "id": 7,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The point matches the passage. The zh matches.",
+     "supported": true,
+     "was_fits": true
+    },
+    {
+     "faithful": false,
+     "faults": [
+      {
+       "flag": "faithful",
+       "words": "暂停向中国市场出货H200"
+      }
+     ],
+     "id": 8,
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The en matches the passage. The zh says \"暂停\" (suspended), which implies temporary, whereas the passage says \"no longer shipping\". That is a slight shift in meaning.",
+     "supported": true,
+     "was_fits": true
+    }
+   ]
+  }
  }
 ]
