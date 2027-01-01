@@ -426,6 +426,18 @@ pub(crate) mod tests {
         /// With its points' units only.
         pub brief: Brief,
         pub points: Vec<Tried>,
+        /// The judge's reply on `points`, when its verdicts lost their ids.
+        #[serde(default)]
+        pub reply: Option<serde_json::Value>,
+    }
+    /// From the four runs of the v3 prompts: the judge's replies that left
+    /// ids out, with the points sent and no units, and the points code
+    /// refused for their length or for 持有待售.
+    pub(crate) fn v3_trials() -> Vec<Trial> {
+        serde_json::from_str(include_str!(
+            "../../../tests/fixtures/compare_trial_v3.json"
+        ))
+        .unwrap()
     }
     /// Points of the holdout and of the judge's probe (2026-12-31), with the
     /// verdict each got or code's refusals. The holdout's are its refused
@@ -486,6 +498,28 @@ pub(crate) mod tests {
             }
         }
         assert_eq!(by_code, [["en: refused wording: will drop"]]);
+    }
+
+    /// Three good points were over the prompt's 240 characters and one said
+    /// 持有待售 ("held for sale"): code keeps them.
+    #[test]
+    fn the_v3_runs_good_points_pass() {
+        let mut by_code = vec![];
+        for r in v3_trials() {
+            let name = summary::company_name(&r.ticker);
+            for t in r.points.iter().filter(|t| t.refused.is_some()) {
+                let got = check(&t.point, &r.brief, &r.ticker, &name, &[]);
+                assert_eq!(got, Vec::<String>::new(), "{} {} {}", r.run, r.ticker, t.n);
+                by_code.extend(t.refused.clone().unwrap());
+            }
+        }
+        let want = [
+            "en: 241 characters (at most 240)",
+            "en: 253 characters (at most 240)",
+            "en: 252 characters (at most 240)",
+            "zh: refused wording: 持有",
+        ];
+        assert_eq!(by_code, want);
     }
 
     /// The rest of the sentence is given only when the passage stops inside

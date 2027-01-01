@@ -530,7 +530,7 @@ report no longer has.
 | `unit` | the number of the unit the point is about |
 | `quote` | a now-point's passage: word for word from the text of one `now` run of that unit, 20 to 400 characters. Absent in a was-point |
 | `was` | 20 to 400 characters, word for word from one run. In a was-point, required, from a `gone` run of the unit. In a now-point, optional, from an `earlier` run of the unit: the wording the quote replaced |
-| `en` | one sentence, at most 240 characters, that says what its passage says: a now-point its `quote`, as the company's statement, as in the summaries; a was-point its `was`, in the fixed form "In the previous report, <company> said ..." |
+| `en` | one sentence, at most 240 characters in the prompt (code accepts 320), that says what its passage says: a now-point its `quote`, as the company's statement, as in the summaries; a was-point its `was`, in the fixed form "In the previous report, <company> said ..." |
 | `zh` | the same statement in Chinese, at most 120 characters (a was-point: "<公司>在上一份报告中称……") |
 
 - **Only `gone` text makes a was-point.** A unit has `gone` runs only in a like-for-like
@@ -830,5 +830,23 @@ miss was the 52 attorneys general again.
   and refused Nvidia's financing memorandums for a caveat in the next sentence. The causes
   differ, so no one rule covers both.
 
-The judge's input bound is now 155,000 characters (section 7). v3 has not been run on a real
-model: old replies run through its code show no point lost and one more passing code.
+The judge's input bound is now 155,000 characters (section 7).
+
+**The v3 runs (2026-12-31).** v3 ran on the first four reports, the holdout's four and four fresh
+ones, and on the probe. 87 points written, 66 passed: 61 true, 5 misleading, none false. Code
+refused 7 and 14 were counted as refused by the judge. In the probe the judge caught 11 of 11
+planted faults, the 52 attorneys general among them, and refused none of the 5 clean points.
+
+- *The missing ids.* In 4 of its 14 replies the judge left "id" out of some verdicts. Code
+  skipped those and counted 15 points (8 in the three report runs, 7 in the probe) as refused,
+  most of which the judge had passed. Now a verdict without an id is taken by its place, only
+  when it has a reason, the reply has one verdict for each point and every id it has matches its
+  place; otherwise the reply is unreadable and is asked again once. Of the four replies three are
+  now read; the fourth, with one empty reason, is asked again.
+- *Length.* Three good points ran to 241, 252 and 253 characters, one of them the 52 attorneys
+  general with its exception. The prompt still asks for 240; code accepts up to 320.
+- *持有待售* ("held for sale") is no longer read as 持有, advice to hold. This and the length
+  apply to a comparison only; the live summaries' check is unchanged.
+- *Not fixed.* The judge was strict on 4 points a reader would have kept. The label misleads on
+  4 passed points: an earlier report has the same statement with another figure. One passed
+  point says "this case" and does not name it, so a reader takes it for another.

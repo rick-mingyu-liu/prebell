@@ -16,6 +16,9 @@ use crate::track::store::SummarySource;
 pub const QUOTE_MIN_CHARS: usize = 20;
 pub const QUOTE_MAX_CHARS: usize = 400;
 pub const EN_MAX_CHARS: usize = 240;
+/// The same in a report comparison, whose prompt still asks for 240: a
+/// sentence that keeps its exception may run over.
+pub const COMPARED_EN_MAX_CHARS: usize = 320;
 pub const ZH_MAX_CHARS: usize = 120;
 
 /// Who says it, in English: the company (its ticker or name), "the
@@ -568,8 +571,8 @@ pub(crate) fn passage_refusal(text: &str, quote: &str) -> Option<String> {
 
 /// The checks of one sentence (`en` or `zh`) of a point. A figure or a
 /// number word comes from `quote` or from one of `about`; one of `names`
-/// (`names_of`) may stand as a count or a year. With `moves_of_shares_only`
-/// a price move that is not a share's is no refusal.
+/// (`names_of`) may stand as a count or a year. `is_compared`: the
+/// point is a report comparison's, with the allowances `check_about` lists.
 #[allow(clippy::too_many_arguments)]
 fn check_line(
     out: &mut Vec<String>,
@@ -581,7 +584,7 @@ fn check_line(
     names: &[String],
     src: &SummarySource,
     name: &str,
-    moves_of_shares_only: bool,
+    is_compared: bool,
 ) {
     let is_year =
         |raw: &str| year_in(&src.text, raw) || year_in(raw, raw) && names.iter().any(|n| n == raw);
@@ -599,6 +602,7 @@ fn check_line(
         .chain(about.iter().copied())
         .collect();
     let (max, label) = match lang {
+        Lang::En if is_compared => (COMPARED_EN_MAX_CHARS, "characters"),
         Lang::En => (EN_MAX_CHARS, "characters"),
         Lang::Zh => (ZH_MAX_CHARS, "characters"),
     };
@@ -738,8 +742,14 @@ fn check_line(
             }
         }
     }
-    for w in refused_wording(line, false) {
-        if own_wording(&w, line, quote) || moves_of_shares_only && is_move_of_no_share(&w, line) {
+    // "Held for sale" (持有待售) is no advice to hold (持有).
+    let read = if is_compared {
+        line.replace("持有待售", "待售")
+    } else {
+        line.to_string()
+    };
+    for w in refused_wording(&read, false) {
+        if own_wording(&w, line, quote) || is_compared && is_move_of_no_share(&w, line) {
             continue;
         }
         out.push(format!("{field}: refused wording: {w}"));
@@ -825,8 +835,10 @@ pub fn check(p: &Point, src: &SummarySource, name: &str, earlier: &[&str]) -> Ve
 /// `about`: text that says what the quote is about (a report comparison's
 /// context). `passage` is the whole paragraph the quote is from, when the
 /// sentences may name their subject by a year or a count of it
-/// (`names_of`); with it, too, a price move that is not a share's
-/// (`is_move_of_no_share`) is no refusal. With neither it is `check`.
+/// (`names_of`). With it the point is a comparison's: `en` may have
+/// `COMPARED_EN_MAX_CHARS`, and a price move that is not a share's
+/// (`is_move_of_no_share`) or 持有待售 is no refusal. With neither it is
+/// `check`.
 pub(crate) fn check_about(
     p: &Point,
     src: &SummarySource,
@@ -1091,6 +1103,33 @@ mod tests {
         ] {
             assert!(of(rest), "{rest}");
         }
+    }
+
+    /// What only a comparison may say: a summary's check still refuses it.
+    #[test]
+    fn a_longer_sentence_and_held_for_sale_are_a_comparisons_only() {
+        let compared = |p: &Point| check_about(p, &src(), "Calder Ridge", &[], &[], Some(""));
+        let of_length = |n: usize| {
+            let mut p = good();
+            p.en.pop();
+            let more = n - p.en.chars().count() - 1;
+            p.en = format!(
+                "{}{}.",
+                p.en,
+                " again".repeat(more).chars().take(more).collect::<String>()
+            );
+            p
+        };
+        let (fits, over) = (of_length(320), of_length(321));
+        assert!(has(&refusals(&fits), "en: 320 characters (at most 240)"));
+        assert!(!has(&compared(&fits), "characters (at most"));
+        assert!(has(&compared(&over), "en: 321 characters (at most 320)"));
+        let mut p = good();
+        p.zh = "Calder Ridge称，公司投入持有待售资产。".into();
+        assert!(has(&refusals(&p), "zh: refused wording: 持有"));
+        assert!(!has(&compared(&p), "refused wording"));
+        p.zh = "Calder Ridge称，公司投入持有待售资产，投资者可继续持有。".into();
+        assert!(has(&compared(&p), "zh: refused wording: 持有"));
     }
 
     /// The first trial's false refusals (2026-12-14): the filing's own

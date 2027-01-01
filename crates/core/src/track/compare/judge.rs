@@ -153,17 +153,28 @@ fn is_of_point(words: &str, flag: &str, p: &Point) -> bool {
 
 /// The verdict for each of the points sent, by position (`None`: the reply
 /// has none for it; the first verdict for an id wins and ids of no point are
-/// ignored). `Err` when the reply has no "verdicts" list, or a verdict with a
-/// false flag has no "faults" list: an unreadable reply, retried once.
+/// ignored). A verdict without an id is its place's when it has a reason, the
+/// reply has one verdict for each point and every id it does have is its
+/// place's. `Err` when one without an id is not so placed, when the reply has
+/// no "verdicts" list, or when a verdict with a false flag has no "faults"
+/// list: an unreadable reply, retried once.
 pub fn parse(reply: &Value, points: &[Point]) -> Result<Vec<Option<Verdict>>, String> {
     let items = reply
         .get("verdicts")
         .and_then(Value::as_array)
         .ok_or("the reply has no \"verdicts\" list")?;
     let mut out: Vec<Option<Verdict>> = vec![None; points.len()];
-    for it in items {
-        let Some(id) = it.get("id").and_then(Value::as_u64) else {
-            continue;
+    let id_of = |it: &Value| it.get("id").and_then(Value::as_u64);
+    let in_order = items.len() == points.len()
+        && (1..)
+            .zip(items)
+            .all(|(n, it)| it.get("id").is_none() || id_of(it) == Some(n));
+    for (n, it) in (1..).zip(items) {
+        let reason = it.get("reason").and_then(Value::as_str).unwrap_or("");
+        let id = match id_of(it) {
+            Some(id) => id,
+            None if in_order && !reason.trim().is_empty() => n,
+            None => return Err(format!("verdict {n} has no id and cannot be placed")),
         };
         let at = (id as usize).checked_sub(1);
         let Some((slot, p)) = at.and_then(|i| Some((out.get_mut(i)?, points.get(i)?))) else {
@@ -202,11 +213,7 @@ pub fn parse(reply: &Value, points: &[Point]) -> Result<Vec<Option<Verdict>>, St
             no_advice: is("no_advice"),
             no_prediction: is("no_prediction"),
             person_attributed: is("person_attributed"),
-            note: it
-                .get("reason")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
+            note: reason.to_string(),
             not_counted: not_counted.map(|k| k.to_string()).collect(),
             faults,
         });
@@ -216,7 +223,7 @@ pub fn parse(reply: &Value, points: &[Point]) -> Result<Vec<Option<Verdict>>, St
 
 #[cfg(test)]
 mod tests {
-    use super::super::check::tests::{later_trials, trial};
+    use super::super::check::tests::{later_trials, trial, v3_trials};
     use super::super::diff::{CONTEXT_MAX_CHARS, RUN_MAX_CHARS};
     use super::super::write::tests::{example_brief, runs};
     use super::super::write::{
@@ -224,7 +231,7 @@ mod tests {
         REWORDED_TEXT, WAS_TEXT,
     };
     use super::*;
-    use crate::track::summary::check::{EN_MAX_CHARS, QUOTE_MAX_CHARS, ZH_MAX_CHARS};
+    use crate::track::summary::check::{COMPARED_EN_MAX_CHARS, QUOTE_MAX_CHARS, ZH_MAX_CHARS};
 
     fn all_true(id: u64) -> Value {
         json!({"id": id, "reason": "ok", "faults": [], "supported": true, "faithful": true, "was_fits": true,
@@ -286,12 +293,68 @@ mod tests {
         let mut second = all_true(2);
         second["en"] = json!("A better sentence.");
         let reply = json!({"verdicts": [second, all_true(7), all_true(0),
-            {"id": 1, "supported": "no"}, all_true(1), {"reason": "no id"}]});
+            {"id": 1, "supported": "no"}, all_true(1)]});
         let v = parse(&reply, &[example_now(), example_reworded(), example_was()]).unwrap();
         assert!(!v[0].as_ref().unwrap().supported, "the first for 1 wins");
         assert!(v[1].as_ref().unwrap().supported);
         assert_eq!(v[2], None);
         assert_eq!(v.len(), 3);
+    }
+
+    /// The four replies of the v3 runs that left ids out. In three the
+    /// verdicts are their places'; the one with an empty reason is asked
+    /// again.
+    #[test]
+    fn a_verdict_without_an_id_is_its_places() {
+        let all = v3_trials();
+        let mut got = vec![];
+        for r in all.iter().filter(|r| r.reply.is_some()) {
+            let points: Vec<Point> = r.points.iter().map(|t| t.point.clone()).collect();
+            let passed = parse(r.reply.as_ref().unwrap(), &points).map(|v| {
+                let passed = r.points.iter().zip(v).filter(|(t, v)| {
+                    let v = v.as_ref().expect("a verdict for each point");
+                    v.passed(&t.point)
+                });
+                passed.map(|(t, _)| t.n).collect::<Vec<_>>()
+            });
+            got.push((r.run.as_str(), r.ticker.as_str(), passed));
+        }
+        let want = [
+            ("v3-probe", "META", Ok(vec![2, 3])),
+            ("v3-first4", "TSLA", Ok(vec![1, 2, 3, 4, 5, 7])),
+            (
+                "v3-holdout",
+                "NVDA",
+                Err("verdict 2 has no id and cannot be placed".to_string()),
+            ),
+            ("v3-holdout", "TSLA", Ok(vec![1, 2, 3, 4, 5, 6, 7])),
+        ];
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_verdict_without_an_id_is_placed_only_in_a_whole_reply_in_order() {
+        let points = [example_now(), example_reworded()];
+        let without = |k: &str, v: Value| {
+            let mut it = all_true(2);
+            it.as_object_mut().unwrap().remove("id");
+            it[k] = v;
+            it
+        };
+        let plain = || without("reason", json!("ok"));
+        let is_read = |items: Value| parse(&json!({ "verdicts": items }), &points).is_ok();
+        assert!(is_read(json!([all_true(1), plain()])));
+        assert!(is_read(json!([plain(), plain()])));
+        for bad in [
+            json!([plain()]),
+            json!([all_true(1), plain(), all_true(3)]),
+            json!([all_true(2), plain()]),
+            json!([plain(), all_true(1)]),
+            json!([all_true(1), without("reason", json!(" "))]),
+            json!([all_true(1), without("id", json!("two"))]),
+        ] {
+            assert!(!is_read(bad.clone()), "{bad}");
+        }
     }
 
     #[test]
@@ -541,7 +604,7 @@ mod tests {
         let mut p = example_reworded();
         p.quote = Some(quote.into());
         p.was = p.quote.clone();
-        p.en = words(EN_MAX_CHARS);
+        p.en = words(COMPARED_EN_MAX_CHARS);
         p.zh = "字".repeat(ZH_MAX_CHARS);
         let (system, user) = prompt("ABCDEF", &"N".repeat(60), &brief, &vec![p; MAX_POINTS]);
         for shown in [
