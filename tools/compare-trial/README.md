@@ -11,9 +11,12 @@ The offline trial for watchlist report comparisons (design:
 too large for fixtures). Nothing here touches the Worker, D1 or the site.
 
 A native crate outside the workspace: its own `Cargo.lock` (started from
-`tools/summary-trial`'s, same dependencies) and its own `target/` (pinned by
-`.cargo/config.toml`; `CARGO_TARGET_DIR` would still win, so every command
-below starts with `env -u CARGO_TARGET_DIR`).
+`tools/summary-trial`'s, same dependencies). Every command below starts with
+`env -u CARGO_TARGET_DIR`, so it builds where cargo's config says: with no
+config, into `tools/compare-trial/target/` (about 1.3 GB; delete it after a
+run); on a machine whose checkout has a `.cargo/config.toml` above this
+folder, into the build folder that file names. A `.cargo/config.toml` here
+is not in the repository.
 
 ## Tests
 
