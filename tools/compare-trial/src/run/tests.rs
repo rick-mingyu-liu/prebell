@@ -158,7 +158,7 @@ async fn a_comparison_goes_through_the_worker_s_stages_and_its_cost_is_measured(
     let md = report(&all, &not_begun, t.budget.spent.get(), t.budget.cap);
     for line in [
         "### Point 1: passed",
-        "- label: not in the earlier reports PreBell read",
+        "- label: a paragraph not in the earlier reports PreBell read",
         "| risks | 1 | 0 |",
         "| ledger, all runs | $0.0600 of $1.00 |",
         "1 writer and 1 judge calls, $0.0600 measured.",

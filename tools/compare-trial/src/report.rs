@@ -40,7 +40,7 @@ impl Ran {
 fn label(kind: Kind, shape: Shape, has_was: bool) -> &'static str {
     match (kind, shape, has_was) {
         (_, Shape::Was, _) => "this passage is not in the new report",
-        (Kind::New, ..) => "not in the earlier reports PreBell read",
+        (Kind::New, ..) => "a paragraph not in the earlier reports PreBell read",
         (Kind::Figures, ..) => "the same sentence with another figure, term or date",
         (_, _, true) => "reworded, earlier wording below",
         (_, _, false) => "in a changed paragraph",

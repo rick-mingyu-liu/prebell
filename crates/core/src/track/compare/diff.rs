@@ -79,7 +79,7 @@ fn is_abbreviation(before: &str) -> bool {
 }
 
 /// A paragraph's sentences, in order: slices of it, one space apart.
-fn sentences(paragraph: &str) -> Vec<&str> {
+pub(super) fn sentences(paragraph: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut from = 0;
     for (i, mark) in paragraph.match_indices(['.', '?', '!']) {

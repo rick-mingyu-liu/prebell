@@ -3,7 +3,7 @@
 //! about ("unit", "quote", "was", "en", "zh").
 
 use super::brief::{Brief, ReportFacts, Run, Section, Unit};
-use super::diff::{is_redated, keyed, Calendar, Item, Keyed};
+use super::diff::{is_redated, keyed, sentences, Calendar, Item, Keyed};
 use super::read::SectionText;
 use super::write::{Point, MAX_UNIT_POINTS};
 use crate::anchor::{has_word, normalize, verify_quote};
@@ -249,41 +249,62 @@ pub(crate) fn is_was_from_gone(p: &Point, brief: &Brief) -> bool {
         && place(&unit.gone, w, "was", "gone", unit.id).is_ok()
 }
 
-/// Where the paragraph names a year of `p`'s sentences that the judge would
-/// not see in the run that holds the point's words, `run`, or around it: for
-/// each such year at most 300 characters of the paragraph's other runs.
-pub(crate) fn year_sources(p: &Point, unit: &Unit, run: &Run) -> Vec<String> {
-    let seen: Vec<&str> = [Some(&run.text), run.after.as_ref(), unit.context.as_ref()]
-        .into_iter()
-        .flatten()
-        .map(String::as_str)
-        .collect();
-    let mut out: Vec<String> = Vec::new();
-    let mut years: Vec<&str> = [&p.en, &p.zh]
-        .into_iter()
-        .flat_map(|s| s.split(|c: char| !c.is_ascii_digit()))
-        .filter(|y| {
-            summary_check::year_in(y, y) && !seen.iter().any(|t| summary_check::year_in(t, y))
-        })
-        .collect();
-    years.sort_unstable();
-    years.dedup();
-    for y in years {
-        let runs = stated_runs(p, unit).iter().map(|r| r.text.as_str());
-        let found = runs.flat_map(|t| t.match_indices(y).map(move |(at, _)| (t, at)));
-        let mut found = found.filter(|(t, _)| summary_check::year_in(t, y));
-        if let Some((t, at)) = found.next() {
-            let from = t[..at].char_indices().rev().nth(199).map_or(0, |(i, _)| i);
-            let to = t[at..]
-                .char_indices()
-                .nth(100)
-                .map_or(t.len(), |(i, _)| at + i);
-            out.push(t[from..to].to_string());
-        }
-    }
-    out.dedup();
-    out
+/// The passages of `p`'s paragraph besides `run`, the one that holds its
+/// words, for the judge: the writer saw them, and a sentence may name its
+/// subject from them (which lawsuit). At most `AROUND_MAX_CHARS`.
+pub(crate) fn around(p: &Point, unit: &Unit, run: &Run) -> Option<String> {
+    let others = stated_runs(p, unit).iter().filter(|r| r.text != run.text);
+    let others: Vec<&str> = others.map(|r| r.text.as_str()).collect();
+    let text: String = others.join("\n").chars().take(AROUND_MAX_CHARS).collect();
+    Some(text).filter(|t| !t.is_empty())
 }
+const AROUND_MAX_CHARS: usize = 3_000;
+
+/// Words that limit what stands before them in a sentence.
+const LIMITS: &[&str] = &[
+    "except",
+    "with the exception of",
+    "excluding",
+    "other than",
+    "unless",
+    "subject to",
+    "provided that",
+    "provided, however",
+    "so long as",
+    "as long as",
+    "only if",
+    "contingent on",
+    "contingent upon",
+    "conditioned on",
+    "conditioned upon",
+    "conditional on",
+    "capped at",
+    "not to exceed",
+    "limited to",
+];
+
+/// The rest of the sentence of `text` that `passage` stops inside, when it
+/// has one of `LIMITS`. At most `REST_MAX_CHARS`.
+pub(crate) fn limit_after(text: &str, passage: &str) -> Option<String> {
+    let (text, passage) = (normalize(text), normalize(passage));
+    let end = text.find(&passage)? + passage.len();
+    let is_limit = |rest: &str| {
+        let rest = rest.replace("not limited to", "");
+        LIMITS.iter().any(|w| has_word(&rest, w))
+    };
+    let mut from = 0;
+    for s in sentences(&text) {
+        // Slices of `text`, one space apart.
+        let to = from + s.len();
+        if end <= to {
+            let rest = text.get(end..to)?.trim();
+            return is_limit(rest).then(|| rest.chars().take(REST_MAX_CHARS).collect());
+        }
+        from = to + 1;
+    }
+    None
+}
+const REST_MAX_CHARS: usize = 1_000;
 
 /// The refusals of point `p` over `brief`, whose company is called `name`,
 /// given the points before it that were kept; empty when it passes.
@@ -385,23 +406,35 @@ pub(crate) mod tests {
     const FIG_BEFORE: &str = "We plan capital expenditures of about $30 million for the next year.";
     const GONE: &str = "A former supplier filed a complaint against us seeking $12 million.";
 
-    /// A point of the first paid trial (2026-12-30) that was refused.
+    /// A point of a paid trial: in the first (2026-12-30), a refused one.
     #[derive(serde::Deserialize)]
     pub(crate) struct Tried {
         /// Its number in the trial's report.
         pub n: u32,
         pub point: Point,
-        /// The judge's, when the judge refused it.
+        /// The judge's; in the first trial, only when it refused the point.
         pub verdict: Option<serde_json::Value>,
         /// By code.
         pub refused: Option<Vec<String>>,
     }
     #[derive(serde::Deserialize)]
     pub(crate) struct Trial {
+        /// "holdout" or "probe1"; none in the first trial.
+        #[serde(default)]
+        pub run: String,
         pub ticker: String,
-        /// With the refused points' units only.
+        /// With its points' units only.
         pub brief: Brief,
         pub points: Vec<Tried>,
+    }
+    /// Points of the holdout and of the judge's probe (2026-12-31), with the
+    /// verdict each got or code's refusals. The holdout's are its refused
+    /// ones; in the probe, `n` numbers the canned points of each report.
+    pub(crate) fn later_trials() -> Vec<Trial> {
+        serde_json::from_str(include_str!(
+            "../../../tests/fixtures/compare_trial_20261231.json"
+        ))
+        .unwrap()
     }
     pub(crate) fn trial() -> Vec<Trial> {
         serde_json::from_str(include_str!(
@@ -437,6 +470,44 @@ pub(crate) mod tests {
         }
         let want = [("META", 1), ("NVDA", 4), ("TSLA", 5)];
         assert_eq!(by_code, want.map(|(t, n)| (t.to_string(), n)));
+    }
+
+    /// Every point of the holdout and the probe passes the code checks, the
+    /// one on headcount that "will drop" included.
+    #[test]
+    fn the_later_trials_points_pass() {
+        let mut by_code = vec![];
+        for r in later_trials() {
+            let name = summary::company_name(&r.ticker);
+            for t in r.points {
+                let got = check(&t.point, &r.brief, &r.ticker, &name, &[]);
+                assert_eq!(got, Vec::<String>::new(), "{} {} {}", r.run, r.ticker, t.n);
+                by_code.extend(t.refused);
+            }
+        }
+        assert_eq!(by_code, [["en: refused wording: will drop"]]);
+    }
+
+    /// The rest of the sentence is given only when the passage stops inside
+    /// it and the rest limits something.
+    #[test]
+    fn the_rest_of_a_sentence_is_given_when_it_limits() {
+        let text =
+            "We sold it. We will pay $5 million, subject to court approval. We own it unless sold.";
+        let rest = |p: &str| limit_after(text, p);
+        assert_eq!(
+            rest("We will pay $5 million").as_deref(),
+            Some(", subject to court approval.")
+        );
+        for whole in [
+            "We sold it.",
+            "We sold",
+            "We will pay $5 million, subject to court approval.",
+        ] {
+            assert_eq!(rest(whole), None, "{whole}");
+        }
+        let list = "We face risks, including but not limited to fires.";
+        assert_eq!(limit_after(list, "We face risks"), None);
     }
 
     /// What the paragraph lends a sentence is its subject's name: a year, or

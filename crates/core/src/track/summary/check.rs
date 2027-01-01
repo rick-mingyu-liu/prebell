@@ -49,6 +49,51 @@ const FORM_NAMES: &[&str] = &["10-Q", "10-K", "8-K"];
 const OWN_WORDS: &[&str] = &["should", "must"];
 /// How many words after an `OWN_WORDS` word must be the quote's.
 const OWN_FOLLOW: usize = 3;
+/// The verbs of the advice-wording list's price moves ("will drop").
+const MOVES: &[&str] = &[
+    "rise", "fall", "rally", "drop", "climb", "soar", "surge", "jump", "gain", "rebound", "recover",
+];
+/// What stands between such a verb and what moves.
+const MOVE_AUX: &[&str] = &[
+    "will", "could", "may", "might", "is", "are", "likely", "set", "to",
+];
+/// Words of a sentence about a share or its price.
+const OF_SHARES: &[&str] = &[
+    "share",
+    "shares",
+    "stock",
+    "stocks",
+    "price",
+    "prices",
+    "valuation",
+    "market",
+    "investors",
+    "shareholders",
+    "stockholders",
+    "securities",
+    "equity",
+    "ads",
+    "adrs",
+];
+/// Other names for the company, whose "drop" is its share's, and words that
+/// leave open what moves ("approved a buyback and will surge").
+const OF_COMPANY: &[&str] = &[
+    "it",
+    "they",
+    "company",
+    "group",
+    "firm",
+    "maker",
+    "chipmaker",
+    "automaker",
+    "and",
+    "or",
+    "but",
+    "which",
+    "that",
+    "who",
+];
+
 /// Words that may stand between a negation and a clause opener without
 /// changing that the opener is negated ("not, however, due to", "not in
 /// part because"); a word ending in "ly" is passed over too.
@@ -523,7 +568,8 @@ pub(crate) fn passage_refusal(text: &str, quote: &str) -> Option<String> {
 
 /// The checks of one sentence (`en` or `zh`) of a point. A figure or a
 /// number word comes from `quote` or from one of `about`; one of `names`
-/// (`names_of`) may stand as a count or a year.
+/// (`names_of`) may stand as a count or a year. With `moves_of_shares_only`
+/// a price move that is not a share's is no refusal.
 #[allow(clippy::too_many_arguments)]
 fn check_line(
     out: &mut Vec<String>,
@@ -535,6 +581,7 @@ fn check_line(
     names: &[String],
     src: &SummarySource,
     name: &str,
+    moves_of_shares_only: bool,
 ) {
     let is_year =
         |raw: &str| year_in(&src.text, raw) || year_in(raw, raw) && names.iter().any(|n| n == raw);
@@ -692,11 +739,34 @@ fn check_line(
         }
     }
     for w in refused_wording(line, false) {
-        if own_wording(&w, line, quote) {
+        if own_wording(&w, line, quote) || moves_of_shares_only && is_move_of_no_share(&w, line) {
             continue;
         }
         out.push(format!("{field}: refused wording: {w}"));
     }
+}
+
+/// A price move of the advice-wording list ("will drop") that is not a
+/// share's: the sentence names no share or price, and what moves in it is
+/// each time a plain word ("most of whom will drop out of headcount"), not a
+/// name or the company ("Nvidia will drop"). The judge's `no_prediction`
+/// still reads every point.
+fn is_move_of_no_share(word: &str, line: &str) -> bool {
+    let is_move = |w: &str| MOVES.contains(&w.to_lowercase().as_str());
+    let is_aux = |w: &str| MOVE_AUX.contains(&w.to_lowercase().as_str());
+    let words =
+        |s| str::split_whitespace(s).map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()));
+    if !words(word).next_back().is_some_and(is_move) || OF_SHARES.iter().any(|w| has_word(line, w))
+    {
+        return false;
+    }
+    let all: Vec<&str> = words(line).collect();
+    (1..all.len())
+        .filter(|&i| is_move(all[i]) && is_aux(all[i - 1]))
+        .all(|i| {
+            let mover = all[..i].iter().rev().find(|w| !is_aux(w));
+            mover.is_some_and(|w| w.starts_with(char::is_lowercase) && !OF_COMPANY.contains(w))
+        })
 }
 
 /// A word of the advice-wording list that is here the filing's own, not
@@ -755,7 +825,8 @@ pub fn check(p: &Point, src: &SummarySource, name: &str, earlier: &[&str]) -> Ve
 /// `about`: text that says what the quote is about (a report comparison's
 /// context). `passage` is the whole paragraph the quote is from, when the
 /// sentences may name their subject by a year or a count of it
-/// (`names_of`). With neither it is `check`.
+/// (`names_of`); with it, too, a price move that is not a share's
+/// (`is_move_of_no_share`) is no refusal. With neither it is `check`.
 pub(crate) fn check_about(
     p: &Point,
     src: &SummarySource,
@@ -781,6 +852,7 @@ pub(crate) fn check_about(
         &names,
         src,
         name,
+        passage.is_some(),
     );
     check_line(
         &mut out,
@@ -792,6 +864,7 @@ pub(crate) fn check_about(
         &names,
         src,
         name,
+        passage.is_some(),
     );
     let counts = zh_counts_not_in(p.zh.trim(), p.en.trim());
     if !counts.is_empty() {
@@ -988,6 +1061,36 @@ mod tests {
         let mut p = good();
         p.zh = "Calder Ridge称，董事会批准了2.5亿美元回购计划，建议买入。".into();
         assert!(has(&refusals(&p), "zh: refused wording"));
+    }
+
+    /// In a comparison a price move is refused when it is a share's or the
+    /// company's, also beside one that is not. A summary's is refused always.
+    #[test]
+    fn a_price_move_is_refused_of_a_share_only() {
+        let of = |rest: &str| {
+            let mut p = good();
+            p.en = format!("Calder Ridge says {rest}.");
+            let compared = check_about(&p, &src(), "Calder Ridge", &[], &[], Some(""));
+            let is_refused = |r: &[String]| has(r, "en: refused wording");
+            assert!(is_refused(&refusals(&p)), "a summary's: {rest}");
+            is_refused(&compared)
+        };
+        assert!(!of(
+            "most of the affected employees will drop out of headcount"
+        ));
+        for rest in [
+            "its shares will drop",
+            "the cost will drop and the stock with it",
+            "Calder Ridge will drop",
+            "the company may fall",
+            "it is likely to rise",
+            "its board approved a buyback and will surge",
+            "it made a deal with Halvorsen, which will soar",
+            "employees will drop out of headcount and Calder Ridge will rally",
+            "employees will drop out of headcount and Calder Ridge could soar",
+        ] {
+            assert!(of(rest), "{rest}");
+        }
     }
 
     /// The first trial's false refusals (2026-12-14): the filing's own

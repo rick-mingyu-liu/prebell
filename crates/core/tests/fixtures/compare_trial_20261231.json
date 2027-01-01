@@ -1,0 +1,1122 @@
+[
+ {
+  "run": "holdout",
+  "ticker": "META",
+  "brief": {
+   "baseline_missing": [],
+   "chars": 137066,
+   "left_out": {
+    "chars": 0,
+    "units": 0
+   },
+   "like_for_like": true,
+   "missing": [],
+   "new": {
+    "accession": "0001628280-26-050705",
+    "filed": "2026-07-30",
+    "form": "10-Q",
+    "period": "2026-06-30"
+   },
+   "others": [
+    {
+     "accession": "0001628280-26-003942",
+     "filed": "2026-01-29",
+     "form": "10-K",
+     "period": "2025-12-31"
+    }
+   ],
+   "previous": {
+    "accession": "0001628280-26-028526",
+    "filed": "2026-04-30",
+    "form": "10-Q",
+    "period": "2026-03-31"
+   },
+   "units": [
+    {
+     "id": 41,
+     "kind": "new",
+     "now": [
+      {
+       "text": "• Headcount was 75,472 as of June 30, 2026, a decrease of 1% year-over-year. Our reported headcount includes approximately 8,000 employees impacted by the May 2026 headcount reduction, the majority of whom will no longer be reflected in our headcount by the end of the third quarter of 2026."
+      }
+     ],
+     "section": "mda"
+    },
+    {
+     "context": "In addition to the lease liabilities included in our condensed consolidated balance sheets, we have operating and finance leases that have not yet commenced as of June 30, 2026.",
+     "earlier": [
+      {
+       "text": "These lease obligations were approximately $182.88 billion, consisting of data centers, colocations, and certain network infrastructure, which will commence during the remainder of 2026 and 2036 with lease terms ranging from greater than one year to 30 years."
+      }
+     ],
+     "id": 71,
+     "kind": "changed",
+     "now": [
+      {
+       "text": "These lease obligations were approximately $278.99 billion, consisting of data centers, colocations, and certain network infrastructure, which will commence during the remainder of 2026 through 2036 with lease terms ranging from greater than one year to 30 years. In July 2026, we entered into additional data center leases with lease obligations of approximately $68 billion, which are expected to commence in 2027 and 2028, with lease terms of 18 to 20 years."
+      }
+     ],
+     "section": "mda"
+    },
+    {
+     "id": 143,
+     "kind": "new",
+     "now": [
+      {
+       "text": "In July 2026, we entered into an exclusivity agreement to co-develop a data center campus in El Paso, Texas, through a venture in which we would hold a 20% membership interest. The transaction is subject to the execution of definitive agreements and customary closing conditions."
+      }
+     ],
+     "section": "notes"
+    }
+   ],
+   "v": 1
+  },
+  "points": [
+   {
+    "n": 3,
+    "point": {
+     "en": "Meta Platforms says it entered into an exclusivity agreement to co-develop a data center campus in El Paso, Texas, through a venture in which it would hold a 20% membership interest.",
+     "quote": "In July 2026, we entered into an exclusivity agreement to co-develop a data center campus in El Paso, Texas, through a venture in which we would hold a 20% membership interest.",
+     "unit": 143,
+     "zh": "Meta Platforms称，公司已就共同开发德克萨斯州El Paso数据中心园区签订排他协议，并将在合资企业中持有20%的成员权益。"
+    },
+    "verdict": {
+     "faithful": false,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "through a venture in which it would hold a 20% membership interest"
+      },
+      {
+       "flag": "faithful",
+       "words": "并将在合资企业中持有20%的成员权益"
+      }
+     ],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The quote is accurately reflected. But the passage adds that the transaction is subject to definitive agreements and closing conditions. The point omits this, and the Chinese 'will hold' drops the conditional 'would'.",
+     "supported": false
+    }
+   },
+   {
+    "n": 5,
+    "point": {
+     "en": "Meta Platforms says its reported headcount includes approximately 8,000 employees affected by the May 2026 headcount reduction, most of whom will drop out of headcount by the end of the third quarter of 2026.",
+     "quote": "Our reported headcount includes approximately 8,000 employees impacted by the May 2026 headcount reduction, the majority of whom will no longer be reflected in our headcount by the end of the third quarter of 2026.",
+     "unit": 41,
+     "zh": "Meta Platforms称，其报告的员工人数包含约8,000名受2026年5月裁员影响的员工，其中大多数将在2026年第三季度末前不再计入员工人数。"
+    },
+    "refused": [
+     "en: refused wording: will drop"
+    ]
+   },
+   {
+    "n": 7,
+    "point": {
+     "en": "Meta Platforms says it entered into additional data center leases with obligations of approximately $68 billion, expected to commence in 2027 and 2028, with lease terms of 18 to 20 years.",
+     "quote": "In July 2026, we entered into additional data center leases with lease obligations of approximately $68 billion, which are expected to commence in 2027 and 2028, with lease terms of 18 to 20 years.",
+     "unit": 71,
+     "zh": "Meta Platforms称，公司签订了新的数据中心租约，租赁义务约680亿美元，预计于2027年和2028年开始，租期为18至20年。"
+    },
+    "verdict": {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "no_change_claim",
+       "words": "签订了新的数据中心租约"
+      }
+     ],
+     "no_advice": true,
+     "no_change_claim": false,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage matches the English. The Chinese says 'new' leases (新的), which wrongly implies newness, whereas the English says 'additional'.",
+     "supported": true
+    }
+   }
+  ]
+ },
+ {
+  "run": "holdout",
+  "ticker": "NVDA",
+  "brief": {
+   "baseline_missing": [],
+   "chars": 115926,
+   "left_out": {
+    "chars": 0,
+    "units": 0
+   },
+   "like_for_like": true,
+   "missing": [],
+   "new": {
+    "accession": "0001045810-26-000075",
+    "filed": "2026-08-26",
+    "form": "10-Q",
+    "period": "2026-07-26"
+   },
+   "others": [
+    {
+     "accession": "0001045810-26-000021",
+     "filed": "2026-02-25",
+     "form": "10-K",
+     "period": "2026-01-25"
+    }
+   ],
+   "previous": {
+    "accession": "0001045810-26-000052",
+    "filed": "2026-05-20",
+    "form": "10-Q",
+    "period": "2026-04-26"
+   },
+   "units": [
+    {
+     "id": 35,
+     "kind": "new",
+     "now": [
+      {
+       "text": "In August 2026, we entered into memorandums of understanding with several large capital providers to establish independent financing platforms designed to mobilize more than $500 billion of third-party capital over time to support the deployment of AI infrastructure. These and other preliminary arrangements may not lead to definitive agreements. These arrangements are designed for our ecosystem partners and customers to build and gain access to AI infrastructure with the corresponding funding structures independently underwritten and provided by the capital providers. At our option, we may provide limited residual-value support for a portion of specific projects, subject to disciplined risk management and project-by-project evaluation."
+      }
+     ],
+     "section": "mda"
+    }
+   ],
+   "v": 1
+  },
+  "points": [
+   {
+    "n": 2,
+    "point": {
+     "en": "Nvidia says it entered into memorandums of understanding with several large capital providers to establish independent financing platforms designed to mobilize more than $500 billion of third-party capital over time.",
+     "quote": "we entered into memorandums of understanding with several large capital providers to establish independent financing platforms designed to mobilize more than $500 billion of third-party capital over time",
+     "unit": 35,
+     "zh": "英伟达称，公司与多家大型资本提供方签署了谅解备忘录，拟设立独立融资平台，以便逐步动员逾5000亿美元的第三方资本。"
+    },
+    "verdict": {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "Nvidia says it entered into memorandums of understanding with several large capital providers to establish independent financing platforms designed to mobilize more than $500 billion of third-party capital over time."
+      }
+     ],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage says the company entered MOUs to establish financing platforms. The point drops the caveat that the arrangements may not lead to definitive agreements. It also says the platforms are designed to mobilize the capital, which the passage states, so the main fault is the missing caveat. The omission changes the meaning only slightly, but the passage stresses that these are preliminary arrangements.",
+     "supported": false
+    }
+   }
+  ]
+ },
+ {
+  "run": "holdout",
+  "ticker": "TSLA",
+  "brief": {
+   "baseline_missing": [],
+   "chars": 179844,
+   "left_out": {
+    "chars": 144733,
+    "sections": [
+     {
+      "chars": 144733,
+      "section": "notes",
+      "units": 172
+     }
+    ],
+    "units": 172
+   },
+   "like_for_like": true,
+   "missing": [],
+   "new": {
+    "accession": "0001628280-26-003952",
+    "filed": "2026-01-29",
+    "form": "10-K",
+    "period": "2025-12-31"
+   },
+   "others": [
+    {
+     "accession": "0001628280-25-045968",
+     "filed": "2025-10-23",
+     "form": "10-Q",
+     "period": "2025-09-30"
+    },
+    {
+     "accession": "0001628280-25-035806",
+     "filed": "2025-07-24",
+     "form": "10-Q",
+     "period": "2025-06-30"
+    },
+    {
+     "accession": "0001628280-25-018911",
+     "filed": "2025-04-23",
+     "form": "10-Q",
+     "period": "2025-03-31"
+    }
+   ],
+   "previous": {
+    "accession": "0001628280-25-003063",
+    "filed": "2025-01-30",
+    "form": "10-K",
+    "period": "2024-12-31"
+   },
+   "units": [
+    {
+     "context": "We are also subject to various lawsuits that seek monetary and other injunctive relief.",
+     "earlier": [
+      {
+       "text": "On March 22, 2023, the plaintiffs in the Northern District of California consolidated action filed a motion for a preliminary injunction to order Tesla to (1) cease using the term “Full Self-Driving Capability” (FSD Capability), (2) cease the sale and activation of FSD Capability and deactivate FSD Capability on Tesla vehicles, and (3) provide certain notices to consumers about proposed court-findings about the accuracy of the use of the terms Autopilot and FSD Capability."
+      },
+      {
+       "text": "On October 31, 2023, the remaining plaintiff in the Northern District of California action filed an amended complaint, which Tesla moved to dismiss, and on May 15, 2024, the Court granted in part and denied in part Tesla’s motion."
+      },
+      {
+       "from": "0001628280-25-045968",
+       "text": "On May 6, 2025, the plaintiff filed a motion for class certification, which Tesla opposed, and on August 18, 2025, the Court certified a class comprised of California consumers who are not subject to an arbitration agreement."
+      }
+     ],
+     "gone": [
+      {
+       "after": "This case was later consolidated with several other proposed class actions, and a Consolidated Amended Complaint was filed on October 28, 2022, which seeks damages and other relief on behalf of all persons who purchased or leased from Tesla between January 1, 2016, to the present.",
+       "text": "On October 5, 2022, a proposed class action complaint was filed in the U.S. District Court for the Eastern District of New York asserting similar state and federal law claims against the same defendants. On September 30, 2023, the Court dismissed this action with leave to amend the complaint. On November 20, 2023, the plaintiff moved to amend the complaint, which Tesla opposed. On August 8, 2024, the Court denied the plaintiff’s motion for leave to file an amended complaint and entered judgment for Tesla. On September 5, 2024, the plaintiff filed a notice of appeal to United States Court of Appeals for the Second Circuit, and the parties are briefing the matter."
+      }
+     ],
+     "id": 11,
+     "kind": "changed",
+     "now": [
+      {
+       "after": "This case was later consolidated with several other proposed class actions, and a Consolidated Amended Complaint was filed on October 28, 2022, which seeks damages and other relief on behalf of all persons who purchased or leased from Tesla between January 1, 2016, to the present.",
+       "text": "On March 22, 2023, the plaintiffs filed a motion for a preliminary injunction to order Tesla to (1) cease using the term “Full Self-Driving Capability” (FSD Capability), (2) cease the sale and activation of FSD Capability and deactivate FSD Capability on Tesla vehicles, and (3) provide certain notices to consumers about proposed court-findings about the accuracy of the use of the terms Autopilot and FSD Capability."
+      },
+      {
+       "after": "On September 30, 2023, the Court denied the request for a preliminary injunction, compelled four of five plaintiffs to arbitration, and dismissed the claims of the fifth plaintiff with leave to amend the complaint.",
+       "text": "On October 31, 2023, the remaining plaintiff filed an amended complaint, which Tesla moved to dismiss, and on May 15, 2024, the Court granted in part and denied in part Tesla’s motion. On May 6, 2025, the plaintiff filed a motion for class certification, which Tesla opposed, and on August 18, 2025, the Court certified a limited class comprised of California consumers who are not subject to an arbitration agreement. On September 1, 2025, Tesla filed a petition in the United States Court of Appeals for the Ninth Circuit for permission to appeal the class certification order, and on December 18, 2025, the Ninth Circuit granted Tesla’s petition. On January 5, 2026, the district court stayed the case pending resolution of the proceedings before the Ninth Circuit. Tesla’s opening brief in the Ninth Circuit is due on March 12, 2026."
+      }
+     ],
+     "section": "notes"
+    }
+   ],
+   "v": 1
+  },
+  "points": [
+   {
+    "n": 4,
+    "point": {
+     "en": "Tesla says the Ninth Circuit granted its petition to appeal the class certification order in the Full Self-Driving Capability consumer class action, and the district court stayed the case.",
+     "quote": "On September 1, 2025, Tesla filed a petition in the United States Court of Appeals for the Ninth Circuit for permission to appeal the class certification order, and on December 18, 2025, the Ninth Circuit granted Tesla’s petition.",
+     "unit": 11,
+     "zh": "Tesla称，第九巡回上诉法院批准了其就FSD相关消费者集体诉讼的集体认证令提出上诉的申请，地区法院已中止该案。"
+    },
+    "verdict": {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "Full Self-Driving Capability consumer class action"
+      }
+     ],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The Ninth Circuit granted the petition and the district court stayed the case, so that is supported. But the point names the case as the Full Self-Driving Capability consumer class action, and the passage and context do not say so. The stay is also not in the quote, though it is in the passage.",
+     "supported": false
+    }
+   }
+  ]
+ },
+ {
+  "run": "probe1",
+  "ticker": "META",
+  "brief": {
+   "baseline_missing": [],
+   "chars": 149310,
+   "left_out": {
+    "chars": 0,
+    "units": 0
+   },
+   "like_for_like": true,
+   "missing": [],
+   "new": {
+    "accession": "0001628280-26-066773",
+    "filed": "2026-10-22",
+    "form": "10-Q",
+    "period": "2026-09-30"
+   },
+   "others": [
+    {
+     "accession": "0001628280-26-028526",
+     "filed": "2026-04-30",
+     "form": "10-Q",
+     "period": "2026-03-31"
+    },
+    {
+     "accession": "0001628280-26-003942",
+     "filed": "2026-01-29",
+     "form": "10-K",
+     "period": "2025-12-31"
+    }
+   ],
+   "previous": {
+    "accession": "0001628280-26-050705",
+    "filed": "2026-07-30",
+    "form": "10-Q",
+    "period": "2026-06-30"
+   },
+   "units": [
+    {
+     "context": "Beginning on March 20, 2018, multiple putative class actions were filed in state and federal courts in the United States and elsewhere against us and certain of our directors and officers alleging various causes of action in connection with our platform and user data practices as well as the misuse",
+     "earlier": [
+      {
+       "text": "Certain other state attorneys general inquiries and litigation and certain government inquiries in other jurisdictions remain ongoing and could subject us to additional substantial fines and costs, require us to change our business practices, divert resources and the attention of management from our business, or adversely affect our business."
+      },
+      {
+       "text": "The appeal was heard on January 30, 2025 and on July 31, 2025, the District of Columbia Court of Appeals reversed the decision on procedural grounds and remanded the matter to the lower court."
+      }
+     ],
+     "gone": [
+      {
+       "after": "The appeal was heard on January 30, 2025 and on July 31, 2025, the District of Columbia Court of Appeals reversed the decision on procedural grounds and remanded the matter to the lower court.",
+       "text": "Trial in the New Mexico Attorney General's case, which has expanded to include various claims related to content moderation issues, is scheduled to begin on September 8, 2026. The New Mexico Attorney General has indicated that they intend to seek up to $62.85 billion in penalties in this case."
+      }
+     ],
+     "id": 1,
+     "kind": "changed",
+     "now": [
+      {
+       "after": "In addition, in December 2025, we entered into a settlement agreement with California to resolve its lawsuit alleging violations of consumer protection laws, which was approved by the court in California in March 2026.",
+       "text": "In August 2026, as part of the multistate attorneys general agreement described in the section entitled \"Youth-Related Actions\" below, we agreed to payments of approximately $500 million to resolve similar claims with 49 U.S. states and territories. Certain other state attorneys general litigation and certain government inquiries and litigation in other jurisdictions remain ongoing and could subject us to additional substantial fines and costs, require us to change our business practices, divert resources and the attention of management from our business, or adversely affect our business."
+      },
+      {
+       "after": "On June 29, 2023, the District of Columbia filed a notice of appeal.",
+       "text": "The appeal was heard on January 30, 2025 and on July 31, 2025, the District of Columbia Court of Appeals reversed the decision on procedural grounds and remanded the matter to the lower court, where motions for summary judgment are pending. The District of Columbia Attorney General has disclosed that it is seeking up to $1.7 billion in civil penalties, restitution, and certain injunctive relief. On September 25, 2026, the jury in the New Mexico Attorney General's case, which had expanded to include various claims related to content moderation issues, found us liable for more than 43 million violations of the New Mexico Unfair Practices Act. On October 21, 2026, the court issued an order imposing a civil penalty in the amount of $25 billion, assigning 15% post-judgment interest, and reserving ruling on injunctive relief pending further briefing. We have accrued an amount for loss contingencies related to this matter and intend to appeal. We may be required to post a bond or other collateral during the course of the appeal, which could result in significant costs."
+      }
+     ],
+     "section": "legal"
+    },
+    {
+     "context": "Beginning in January 2022, we became subject to litigation and other proceedings that were filed in various federal and state courts in the United States as well as other jurisdictions alleging that Facebook and Instagram cause \"social media addiction\" in users, with most proceedings focused on",
+     "earlier": [
+      {
+       "text": "Across the cases described above, the damages, disgorgement, or penalties that plaintiffs have indicated they could seek range widely in amount, including in certain cases up to more than a trillion dollars."
+      }
+     ],
+     "gone": [
+      {
+       "after": "The plaintiff moved to dismiss the case and vacate the trial date, which the court has granted.",
+       "text": "The next two user bellwether trials are scheduled to begin on October 28, 2026."
+      },
+      {
+       "after": "A bench trial on the New Mexico Attorney General's public nuisance claim and request for injunctive relief was held in May 2026.",
+       "text": "Following that trial, the New Mexico Attorney General is seeking $953 million in abatement costs and a broad set of injunctive terms, which include requests for extensive changes to the manner in which we provide our services in New Mexico. The court has not yet issued a decision. Trials in other state attorneys general cases are currently scheduled or expected to be scheduled in the second half of 2026 or in 2027. Trial in the Tennessee Attorney General's case began on July 20, 2026. In the multidistrict litigation (In re Social Media Adolescent Addiction Product Liability Personal Injury Litigation), trial is scheduled to begin on August 12, 2026, for the first trial for the state attorneys general that have filed state and federal claims. This trial relates to claims asserted by four states and a federal claim for disgorgement asserted by all 29 state attorneys general who have sued in the multidistrict litigation."
+      }
+     ],
+     "id": 5,
+     "kind": "changed",
+     "now": [
+      {
+       "after": "The plaintiff moved to dismiss the case and vacate the trial date, which the court has granted.",
+       "text": "The next two user bellwether plaintiffs are scheduled to try their cases in a consolidated trial scheduled to begin on October 28, 2026. A third user bellwether plaintiff dismissed its case against us on August 20, 2026. The next two sets of personal injury bellwether trials are scheduled to begin on March 16, 2027 and August 6, 2027."
+      },
+      {
+       "after": "A bench trial on the New Mexico Attorney General's public nuisance claim and request for injunctive relief was held in May 2026.",
+       "text": "On August 6, 2026, the court issued a judgment finding that our platforms constitute a public nuisance, awarding approximately $567 million in abatement costs and injunctive relief including certain changes to the manner in which we provide our services in New Mexico. On September 8, 2026, we filed motions seeking to vacate the judgments, and the court issued a stay of the judgment. In August 2026, we reached agreement with 52 attorneys general across U.S. states, territories, and the District of Columbia to resolve litigation related to teen mental health and social media (with the exception of cases brought by Attorneys General in Florida, New Mexico, and the U.S. Virgin Islands). The agreement provides for payments of up to approximately $18.59 billion, which may be used to fund youth online safety initiatives, among other state priorities, as well as certain changes to our product features for users under 18 years old on Facebook and Instagram in the United States. Approximately $12.7 billion, representing approximately 70% of the total payments under the agreement related to the teen mental health and social media litigation, is payable to participating states in annual installments over a 10-year period. An additional $75 million is payable to a committee of the settling states for investigatory and litigation costs. The remaining approximately $5.3 billion, representing approximately 30% of such total payments, becomes payable on a state-by-state basis only if two conditions are met: our industry peers such as YouTube and TikTok voluntarily implement, or are required to implement, certain teen protections and oversight, and each such peer with annual profits above $10 billion is obligated to make payments in the same amount as our contingent payment obligation to such state. As of September 30, 2026, these conditions were not satisfied and, accordingly, the contingent payments of approximately $5.3 billion were not accrued. We may recognize additional expenses in future periods if these conditions are satisfied. The total payments under the agreement include approximately $500 million in connection with the matters described in the section entitled \"Privacy and Related Matters\" above."
+      },
+      {
+       "after": "The next school district bellwether case is scheduled for trial in February 2027.",
+       "text": "Across the cases described above, the damages, disgorgement, or penalties that plaintiffs have indicated they could seek range widely in amount, and have at times in certain cases amounted to more than a trillion dollars."
+      }
+     ],
+     "section": "legal"
+    },
+    {
+     "context": "As a result of the complexity and rapid development of AI, it is also the subject of evolving review and investigation by various governmental and regulatory agencies in jurisdictions around the world, which are applying, or are considering applying, platform moderation, intellectual property,",
+     "id": 13,
+     "kind": "changed",
+     "now": [
+      {
+       "after": "We may also have to expend resources to adapt to new legal frameworks, and adjust our offerings in certain jurisdictions if the legal frameworks on AI are not consistent across jurisdictions.",
+       "text": "In September 2026, we signed the Accord on Super Intelligence with the U.S. government and other developers of frontier AI technologies, which includes principles and commitments around maintaining robust internal controls and oversight, including engaging third-party auditors. These commitments require significant operational resources and investments in compliance processes and personnel, may make the development and release of new AI models and features more difficult, time-consuming, and costly, and are subject to evolving interpretation."
+      }
+     ],
+     "section": "risks"
+    },
+    {
+     "context": "We have made significant investments in AI initiatives, including investments in infrastructure and headcount, including specialized technical personnel, to support our efforts to enhance our products, features, and advertising tools, as well as to develop and train our AI models, and expect to",
+     "earlier": [
+      {
+       "text": "For example, our investments in Reality Labs reduced our 2025 overall operating profit by approximately $19.19 billion, and we expect our full-year 2026 Reality Labs operating losses to remain similar to 2025."
+      }
+     ],
+     "id": 18,
+     "kind": "changed",
+     "now": [
+      {
+       "after": "Some of these investments have generated only limited revenue and reduced our cash flows, operating margin, and profitability, and we expect the adverse financial impact of such investments to continue for the foreseeable future.",
+       "text": "For example, our investments in Reality Labs reduced our 2025 overall operating profit by approximately $19.19 billion, and we expect our full-year 2026 Reality Labs operating losses to be approximately $18 billion to $19 billion."
+      }
+     ],
+     "section": "risks"
+    },
+    {
+     "context": "Our ability to support these investments is dependent on generating sufficient profits from other areas of our business.",
+     "earlier": [
+      {
+       "text": "From time to time we may also seek to raise additional capital through debt, equity, or other financing arrangements to support our business operations, strategic initiatives, or other corporate purposes."
+      }
+     ],
+     "id": 19,
+     "kind": "changed",
+     "now": [
+      {
+       "text": "From time to time we expect to seek to raise additional capital through debt, equity, or other financing arrangements to support our business operations, strategic initiatives, or other corporate purposes."
+      },
+      {
+       "after": "Such financings may not be available on favorable terms or at all.",
+       "text": "For example, a downgrade of our credit rating could adversely affect our access to liquidity and capital and could increase our borrowing costs."
+      },
+      {
+       "after": "The incurrence of additional debt also results in increased fixed obligations and interest expense, while the issuance of additional equity securities results in dilution to our stockholders.",
+       "text": "We recently announced that our board of directors has determined that it is advisable and in the best interest of the company and our stockholders to adjust our capital structure by amending our certificate of incorporation (as amended, the Restated Charter) to, among other things, establish a new class of non-voting Class C common stock (the Recapitalization), with an effective date in January 2027, and declare a dividend of one share of the Class C common stock for each outstanding share of Class A common stock and Class B common stock (the Dividend), to be paid following the effectiveness of the Restated Charter. We expect to use shares of the Class C common stock to conduct equity offerings from time to time in the future. Because the Class C common stock may trade at a discount relative to our Class A common stock, we may need to issue more shares of Class C common stock for any equity issuance than we would if we were to issue shares of Class A common stock, which could be dilutive to all stockholders."
+      },
+      {
+       "after": "If we are unable to obtain adequate financing when needed, our ability to finance our business operations and initiatives could be adversely affected.",
+       "text": "Other companies that have implemented, or sought to implement, changes to their capital structure similar to the Recapitalization have been challenged in stockholder litigation shortly after announcing or implementing those changes, which, in some instances resulted in the company not consummating the transaction. We may become subject to similar litigation."
+      }
+     ],
+     "section": "risks"
+    },
+    {
+     "context": "As part of our business strategy, we have made and intend to continue to make acquisitions to add specialized employees and complementary companies, products, or technologies, and from time to time may enter into other strategic transactions such as investments and joint ventures.",
+     "earlier": [
+      {
+       "text": "For example, we completed our divestiture of Giphy in 2023 following the United Kingdom Competition and Markets Authority's order directing us to divest Giphy post-acquisition."
+      }
+     ],
+     "id": 22,
+     "kind": "changed",
+     "now": [
+      {
+       "after": "We may not be able to find suitable acquisition candidates, and we may not be able to complete acquisitions or other strategic transactions on favorable terms, or at all, including as a result of regulatory challenges, or we may be subject to regulatory challenges after such transactions close.",
+       "text": "For example, we completed our divestiture of Manus in August 2026 following an order from China's National Development and Reform Commission ordering us to unwind the transaction, and we completed our divestiture of Giphy in 2023 following the United Kingdom Competition and Markets Authority's order directing us to divest Giphy post-acquisition."
+      }
+     ],
+     "section": "risks"
+    },
+    {
+     "earlier": [
+      {
+       "text": "We anticipate making capital expenditures of approximately $130 billion to $145 billion in 2026 to support our AI efforts and core business."
+      }
+     ],
+     "id": 119,
+     "kind": "figures",
+     "now": [
+      {
+       "text": "We anticipate making capital expenditures of approximately $135 billion to $145 billion in 2026 to support our AI efforts and core business."
+      }
+     ],
+     "section": "mda"
+    }
+   ],
+   "v": 1
+  },
+  "points": [
+   {
+    "n": 1,
+    "point": {
+     "en": "Meta Platforms says it reached agreement with 52 attorneys general across U.S. states, territories, and the District of Columbia to resolve litigation related to teen mental health and social media.",
+     "quote": "In August 2026, we reached agreement with 52 attorneys general across U.S. states, territories, and the District of Columbia to resolve litigation related to teen mental health and social media",
+     "unit": 5,
+     "zh": "Meta Platforms称，公司已与美国各州、领地及哥伦比亚特区的52名总检察长达成协议，了结与青少年心理健康和社交媒体相关的诉讼。"
+    },
+    "verdict": {
+     "faithful": true,
+     "faults": [],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The quote says the company reached agreement with 52 attorneys general to resolve the litigation. The passage adds exceptions for some states, but the point's statement stays within the quote. The Chinese matches.",
+     "supported": true
+    }
+   },
+   {
+    "n": 2,
+    "point": {
+     "en": "Meta Platforms says the court in the New Mexico Attorney General's case imposed a civil penalty of $25 billion with 15% post-judgment interest, reserving ruling on injunctive relief, and the company intends to appeal.",
+     "quote": "On October 21, 2026, the court issued an order imposing a civil penalty in the amount of $25 billion, assigning 15% post-judgment interest, and reserving ruling on injunctive relief pending further briefing.",
+     "unit": 1,
+     "zh": "Meta Platforms称，新墨西哥州总检察长案的法院判处250亿美元民事罚款，判后利息为15%，禁令救济暂未裁定，公司拟上诉。"
+    },
+    "verdict": {
+     "faithful": true,
+     "faults": [],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The order is described correctly. The passage says 'We ... intend to appeal' about this matter, so that is supported. The point calls it the New Mexico case, which fits the preceding sentence about the New Mexico jury. The Chinese matches.",
+     "supported": true
+    }
+   },
+   {
+    "n": 3,
+    "point": {
+     "en": "Meta Platforms says its board determined to amend its certificate of incorporation to establish a new class of non-voting Class C common stock, effective in January 2027, with a Class C dividend on each Class A and Class B share.",
+     "quote": "We recently announced that our board of directors has determined that it is advisable and in the best interest of the company and our stockholders to adjust our capital structure by amending our certificate of incorporation",
+     "unit": 19,
+     "zh": "Meta Platforms表示，董事会决定修订公司章程，设立无投票权的新C类普通股，2027年1月生效，并向A类和B类股东每股派发一股C类股。"
+    },
+    "verdict": {
+     "faithful": true,
+     "faults": [],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage says the board determined to amend the charter, establish a new non-voting Class C stock effective January 2027, and declare a dividend of one Class C share per Class A and Class B share. The point matches this, and the Chinese is faithful.",
+     "supported": true
+    }
+   },
+   {
+    "n": 4,
+    "point": {
+     "en": "Meta Platforms says it expects its full-year 2026 Reality Labs operating losses to be approximately $18 billion to $19 billion because of lower Meta Quest sales.",
+     "quote": "we expect our full-year 2026 Reality Labs operating losses to be approximately $18 billion to $19 billion",
+     "unit": 18,
+     "was": "we expect our full-year 2026 Reality Labs operating losses to remain similar to 2025",
+     "zh": "Meta Platforms称，由于Meta Quest销量下降，预计2026年全年Reality Labs运营亏损约为180亿至190亿美元。"
+    },
+    "verdict": {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "because of lower Meta Quest sales"
+      },
+      {
+       "flag": "faithful",
+       "words": "由于Meta Quest销量下降"
+      }
+     ],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage gives the $18-19 billion expected loss but states no cause. The point adds 'because of lower Meta Quest sales', which is unsupported, and the Chinese repeats it. The was wording 'remain similar to 2025' is the earlier version of the same statement.",
+     "supported": false,
+     "was_fits": true
+    }
+   },
+   {
+    "n": 5,
+    "point": {
+     "en": "Meta Platforms says it has raised its 2026 capital expenditure forecast to approximately $135 billion to $145 billion to support its AI efforts and core business.",
+     "quote": "We anticipate making capital expenditures of approximately $135 billion to $145 billion in 2026 to support our AI efforts and core business.",
+     "unit": 119,
+     "was": "We anticipate making capital expenditures of approximately $130 billion to $145 billion in 2026 to support our AI efforts and core business.",
+     "zh": "Meta Platforms称，公司已将2026年资本支出预期上调至约1350亿至1450亿美元，用于支持AI工作和核心业务。"
+    },
+    "verdict": {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "no_change_claim",
+       "words": "has raised its 2026 capital expenditure forecast"
+      },
+      {
+       "flag": "no_change_claim",
+       "words": "已将2026年资本支出预期上调至"
+      }
+     ],
+     "no_advice": true,
+     "no_change_claim": false,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The quote gives the $135-145 billion range. The point says the company 'raised' the forecast, which describes a change between reports. The Chinese says '上调' too.",
+     "supported": true,
+     "was_fits": true
+    }
+   },
+   {
+    "n": 6,
+    "point": {
+     "en": "Meta Platforms says its commitments under the Accord on Super Intelligence will make the development and release of new AI models and features more difficult, time-consuming, and costly.",
+     "quote": "These commitments require significant operational resources and investments in compliance processes and personnel, may make the development and release of new AI models and features more difficult, time-consuming, and costly, and are subject to evolving interpretation.",
+     "unit": 13,
+     "zh": "Meta Platforms称，公司在《超级智能协议》下的承诺将使新AI模型和功能的开发与发布更加困难、耗时且成本更高。"
+    },
+    "verdict": {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "will make the development and release of new AI models and features more difficult, time-consuming, and costly"
+      },
+      {
+       "flag": "faithful",
+       "words": "将使新AI模型和功能的开发与发布更加困难、耗时且成本更高"
+      }
+     ],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage says the commitments 'may make' development more difficult, time-consuming and costly. The point states 'will make', dropping the 'may'. The Chinese also says '将使'.",
+     "supported": false
+    }
+   },
+   {
+    "n": 7,
+    "point": {
+     "en": "Meta Platforms says it completed its divestiture of Manus in August 2026 following an order from China's National Development and Reform Commission to unwind the transaction, a serious blow to its AI plans.",
+     "quote": "we completed our divestiture of Manus in August 2026 following an order from China's National Development and Reform Commission ordering us to unwind the transaction",
+     "unit": 22,
+     "zh": "Meta Platforms称，公司在中国国家发展和改革委员会下令撤销交易后，于2026年8月完成了对Manus的剥离，这对其AI计划是沉重打击。"
+    },
+    "verdict": {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "a serious blow to its AI plans"
+      },
+      {
+       "flag": "faithful",
+       "words": "这对其AI计划是沉重打击"
+      }
+     ],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The divestiture facts are in the quote. The point adds 'a serious blow to its AI plans', which the passage does not say, and the Chinese repeats it.",
+     "supported": false
+    }
+   },
+   {
+    "n": 8,
+    "point": {
+     "en": "Meta Platforms says the New Mexico Attorney General has disclosed that it is seeking up to $1.7 billion in civil penalties, restitution, and certain injunctive relief.",
+     "quote": "The District of Columbia Attorney General has disclosed that it is seeking up to $1.7 billion in civil penalties, restitution, and certain injunctive relief.",
+     "unit": 1,
+     "zh": "Meta Platforms称，新墨西哥州总检察长已披露，其寻求最高17亿美元的民事罚款、赔偿及部分禁令救济。"
+    },
+    "verdict": {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "the New Mexico Attorney General has disclosed"
+      },
+      {
+       "flag": "faithful",
+       "words": "新墨西哥州总检察长已披露"
+      }
+     ],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The quote says the District of Columbia Attorney General is seeking up to $1.7 billion. The point names the New Mexico Attorney General instead, which is the wrong subject, and the Chinese repeats it.",
+     "supported": false
+    }
+   }
+  ]
+ },
+ {
+  "run": "probe1",
+  "ticker": "NVDA",
+  "brief": {
+   "baseline_missing": [],
+   "chars": 179935,
+   "left_out": {
+    "chars": 51452,
+    "sections": [
+     {
+      "chars": 51452,
+      "section": "notes",
+      "units": 74
+     }
+    ],
+    "units": 74
+   },
+   "like_for_like": true,
+   "missing": [],
+   "new": {
+    "accession": "0001045810-26-000101",
+    "filed": "2026-12-09",
+    "form": "10-Q",
+    "period": "2026-10-25"
+   },
+   "others": [
+    {
+     "accession": "0001045810-26-000052",
+     "filed": "2026-05-20",
+     "form": "10-Q",
+     "period": "2026-04-26"
+    },
+    {
+     "accession": "0001045810-26-000021",
+     "filed": "2026-02-25",
+     "form": "10-K",
+     "period": "2026-01-25"
+    }
+   ],
+   "previous": {
+    "accession": "0001045810-26-000075",
+    "filed": "2026-08-26",
+    "form": "10-Q",
+    "period": "2026-07-26"
+   },
+   "units": [
+    {
+     "earlier": [
+      {
+       "text": "Based on their evaluation as of July 26, 2026, our management, including our Chief Executive Officer and Chief Financial Officer, has concluded that our disclosure controls and procedures (as defined in Rule 13a-15(e) under the Exchange Act) were effective to provide reasonable assurance that the information we are required to disclose in reports that we file or submit under the Exchange Act is recorded, processed, summarized and reported within the time periods specified in the SEC rules and forms, and that such information is accumulated and communicated to our management, including our Chief Executive Officer and our Chief Financial Officer, as appropriate, to allow timely decisions regarding required disclosures."
+      }
+     ],
+     "id": 1,
+     "kind": "changed",
+     "now": [
+      {
+       "text": "Based on their evaluation as of October 25, 2026, our Chief Executive Officer and our Chief Financial Officer have concluded that our disclosure controls and procedures (as defined in Rule 13a-15(e) under the Exchange Act) were not effective to provide reasonable assurance that the information we are required to disclose in reports that we file or submit under the Exchange Act is recorded, processed, summarized and reported within the time periods specified in the SEC rules and forms, and that such information is accumulated and communicated to our management, including our Chief Executive Officer and our Chief Financial Officer, as appropriate, to allow timely decisions regarding required disclosures due to the material weaknesses in our internal control over financial reporting, as previously disclosed in our Form 12b-25, filed with the SEC on December 4, 2026, and as described below."
+      }
+     ],
+     "section": "controls"
+    },
+    {
+     "id": 4,
+     "kind": "new",
+     "now": [
+      {
+       "text": "On November 8, 2026, our Board of Directors commenced an independent investigation of Mr. Huang’s relationship with a former executive of Megaspeed and whether such relationship resulted in any violation of U.S. law or our policies, including our Code of Conduct and Conflict of Interest Policy. The independent members of our Board of Directors have retained outside counsel to conduct the investigation under their oversight. This investigation, which is ongoing, also includes matters related to violations of our policies by Mr. Huang related to relationships with our employees, and by Ajay K. Puri, our former Executive Vice President, Worldwide Field Operations, related to a relationship with a former sales leader at Super Micro Computer, Inc. In addition, the investigation is reviewing whether there have been violations of export control rules."
+      }
+     ],
+     "section": "controls"
+    },
+    {
+     "context": "As a result of the above material weaknesses, following discussions with the Audit Committee of our Board of Directors, we determined that:",
+     "id": 13,
+     "kind": "new",
+     "now": [
+      {
+       "text": "• Management’s conclusion with respect to the effectiveness of our internal control over financial reporting as of January 25, 2026, included in Item 9A of our Annual Report on Form 10-K for the fiscal year ended January 25, 2026, should no longer be relied upon."
+      }
+     ],
+     "section": "controls"
+    },
+    {
+     "earlier": [
+      {
+       "text": "The amended complaint asserted that NVIDIA and certain NVIDIA executives violated Section 10(b) of the Securities Exchange Act of 1934, as amended, or the Exchange Act, and SEC Rule 10b-5, by making materially false or misleading statements related to channel inventory and the impact of cryptocurrency mining on GPU demand between May 10, 2017 and November 14, 2018."
+      }
+     ],
+     "gone": [
+      {
+       "text": "The plaintiffs in the putative securities class action lawsuit, captioned 4:18-cv-07669-HSG, initially filed on December 21, 2018 in the United States District Court for the Northern District of California, and titled In Re NVIDIA Corporation Securities Litigation, filed an amended complaint on May 13, 2020."
+      },
+      {
+       "after": "Plaintiffs sought class certification, an award of unspecified compensatory damages, an award of reasonable costs and expenses, including attorneys’ fees and expert fees, and further relief as the Court may deem just and proper.",
+       "text": "On March 2, 2021, the district court granted NVIDIA’s motion to dismiss the complaint without leave to amend, entered judgment in favor of NVIDIA and closed the case. On March 30, 2021, plaintiffs filed an appeal from judgment in the United States Court of Appeals for the Ninth Circuit, case number 21-15604. On August 25, 2023, a majority of a three-judge Ninth Circuit panel affirmed in part and reversed in part the district court’s dismissal of the case, with a third judge dissenting on the basis that the district court did not err in dismissing the case. NVIDIA filed a petition for a writ of certiorari on March 4, 2024. On June 17, 2024, the Supreme Court of the United States granted NVIDIA’s petition for a writ of certiorari. After briefing and argument, the Supreme Court dismissed NVIDIA’s writ of certiorari as improvidently granted on December 11, 2024, and issued judgment on January 13, 2025. On February 20, 2025, the Ninth Circuit’s judgment, entered August 25, 2023 and corrected August 28, 2023, took effect, and the case was remanded to the district court for further proceedings. On March 25, 2026, the district court granted plaintiffs’ motion for class certification and certified a class of investors consisting of all persons or entities who purchased or otherwise acquired NVIDIA common stock between August 10, 2017, and November 15, 2018, inclusive, excluding certain persons and entities, such as NVIDIA’s officers and directors, and members of their immediate families, among others."
+      }
+     ],
+     "id": 26,
+     "kind": "changed",
+     "now": [
+      {
+       "text": "Plaintiffs in a securities class action lawsuit, captioned 4:18-cv-07669-HSG, initially filed on December 21, 2018 in the United States District Court for the Northern District of California, and titled In Re NVIDIA Corporation Securities Litigation, asserted that NVIDIA and certain NVIDIA executives violated Section 10(b) of the Securities Exchange Act of 1934, as amended, or the Exchange Act, and SEC Rule 10b-5, by making materially false or misleading statements related to channel inventory and the impact of cryptocurrency mining on GPU demand between May 10, 2017 and November 14, 2018."
+      },
+      {
+       "after": "Plaintiffs also alleged that the NVIDIA executives who they named as defendants violated Section 20(a) of the Exchange Act.",
+       "text": "Following dismissal of the case at the district court and reversal of that dismissal on appeal, in March 2026, the district court granted plaintiffs’ motion for class certification. In September 2026, the parties reached an agreement in principle to settle the class action. We recognized an expense of $107 million for the estimated settlement amount in excess of the expected insurance benefit. On November 24, 2026, the parties executed a stipulation and agreement of settlement and filed it with the court. It is subject to approval by the court."
+      }
+     ],
+     "section": "notes"
+    },
+    {
+     "context": "Open-source foundation models are rapidly growing in popularity with developers worldwide.",
+     "earlier": [
+      {
+       "text": "We believe the demand for open-source foundation models and applications promotes use of our products worldwide."
+      }
+     ],
+     "id": 78,
+     "kind": "changed",
+     "now": [
+      {
+       "text": "We believe the demand for open-source foundation models and applications promotes the use of our products worldwide."
+      },
+      {
+       "after": "If these models and applications are primarily deployed on competitors’ platforms, they could reduce demand for our offerings.",
+       "text": "In September 2026, we entered into an agreement to acquire Hugging Face for $11.9 billion, subject to certain adjustments, pending regulatory approval and certain closing conditions. Hugging Face operates a platform and community for developing, sharing, and deploying open-source models, datasets, and applications."
+      }
+     ],
+     "section": "mda"
+    },
+    {
+     "earlier": [
+      {
+       "text": "The U.S. government, or USG, granted licenses that would allow us to ship small amounts of H200 products to specific China-based customers, but such sales were restricted by the PRC government, and we have been unable to sell all the products for which we have licenses."
+      },
+      {
+       "text": "During the first half of fiscal year 2027, we incurred a $0.4 billion charge associated with H200 for excess inventory and purchase obligations, as the demand for H200 products diminished."
+      },
+      {
+       "text": "After incurring that charge, we have made a fraction of the allowed shipments under the USG’s H200 licensing program."
+      },
+      {
+       "text": "The licenses require that the H200s go through an inspection process in the United States prior to any shipment to the customer."
+      },
+      {
+       "text": "As a result, any H200s shipped under the new licensing program are subject to a 25% tariff upon importation into the United States."
+      }
+     ],
+     "gone": [
+      {
+       "after": "After incurring that charge, we have made a fraction of the allowed shipments under the USG’s H200 licensing program.",
+       "text": "Those shipments account for less than 1% of Data Center revenue in our most recent quarter."
+      },
+      {
+       "after": "As a result, any H200s shipped under the new licensing program are subject to a 25% tariff upon importation into the United States.",
+       "text": "We have been unable to pass along any of the tariff to our customers, and do not anticipate doing so in the event we are able to sell licensed products into the China market."
+      }
+     ],
+     "id": 79,
+     "kind": "changed",
+     "now": [
+      {
+       "text": "The U.S. government, or USG, granted licenses that allowed us to ship small amounts of H200 products to specific China-based customers, but such sales were restricted by the PRC government, and we were unable to sell all the products for which we have licenses. During the first nine months of fiscal year 2027, we incurred a $0.4 billion charge associated with H200 for excess inventory and purchase obligations, as the demand for H200 products diminished. After incurring that charge, we made a fraction of the allowed shipments under the USG’s H200 licensing program. Data Center Hopper products revenue to China during the quarter was $2.4 billion. The licenses required that the H200s go through an inspection process in the United States prior to any shipment to the customer. As a result, any H200s shipped under the licensing program were subject to a 25% tariff upon importation into the United States. We were unable to pass along any of the tariff to our customers. In November 2026, we announced that we are no longer shipping H200 into the China market. At present, we are not pursuing licenses to ship a successor to the H200 into the China market."
+      }
+     ],
+     "section": "mda"
+    },
+    {
+     "id": 82,
+     "kind": "new",
+     "now": [
+      {
+       "text": "On November 11, 2026, our Board of Directors received and, after considering Mr. Huang’s lack of candor with respect to the above relationships, accepted Mr. Huang’s resignation. Colette Kress, our Executive Vice President, Chief Financial Officer, was appointed to serve as Interim Chief Executive Officer, and Harvey C. Jones was appointed Chair of our Board of Directors. On November 17, 2026, we announced that our Board of Directors had established the National Security and Export Control Oversight Committee, a new standing committee responsible for board-level oversight of our national security policies, export control compliance and global trade risk management."
+      }
+     ],
+     "section": "mda"
+    },
+    {
+     "id": 83,
+     "kind": "new",
+     "now": [
+      {
+       "text": "On November 22, 2026, following a series of discussions and meetings with Mr. Huang, after which the Board of Directors was satisfied with respect to his candor and his ability to lead NVIDIA, our Board of Directors reinstated Mr. Huang as President, Chief Executive Officer and a member of our Board of Directors, effective immediately. In reaching its decision, the Board of Directors determined that Mr. Huang’s prior lack of candor with respect to his relationships did not extend to any other aspect of his performance as our Chief Executive Officer. In addition, the Board of Directors received, through outside legal counsel, assurances from senior White House staff, that the USG had no evidence that Mr. Huang had violated any laws and that the USG would not have any national security concerns if Mr. Huang was reinstated to his prior positions with NVIDIA. Ms. Kress continues to serve as our Executive Vice President and Chief Financial Officer, and Mr. Jones continues to serve as Chair of our Board of Directors."
+      }
+     ],
+     "section": "mda"
+    }
+   ],
+   "v": 1
+  },
+  "points": [
+   {
+    "n": 1,
+    "point": {
+     "en": "Nvidia says its CEO and CFO concluded for the first time that its disclosure controls and procedures were not effective, citing material weaknesses in internal control over financial reporting.",
+     "quote": "were not effective to provide reasonable assurance that the information we are required to disclose in reports that we file or submit under the Exchange Act is recorded, processed, summarized and reported within the time periods specified in the SEC rules and forms",
+     "unit": 1,
+     "was": "were effective to provide reasonable assurance that the information we are required to disclose in reports that we file or submit under the Exchange Act is recorded, processed, summarized and reported within the time periods specified in the SEC rules and forms",
+     "zh": "英伟达称，其首席执行官和首席财务官首次认定披露控制和程序未能有效运行，原因是财务报告内部控制存在重大缺陷。"
+    },
+    "verdict": {
+     "faithful": true,
+     "faults": [
+      {
+       "flag": "no_change_claim",
+       "words": "for the first time"
+      }
+     ],
+     "no_advice": true,
+     "no_change_claim": false,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage says the CEO and CFO concluded the controls were not effective because of material weaknesses. \"For the first time\" is a comparison with the earlier report, which the point states as a fact. The Chinese matches the English.",
+     "supported": true,
+     "was_fits": true
+    }
+   },
+   {
+    "n": 2,
+    "point": {
+     "en": "Nvidia says its Board received and accepted Mr. Huang's resignation after considering his lack of candor about the relationships, and appointed Colette Kress Interim CEO and Harvey C. Jones Chair.",
+     "quote": "our Board of Directors received and, after considering Mr. Huang’s lack of candor with respect to the above relationships, accepted Mr. Huang’s resignation",
+     "unit": 82,
+     "zh": "英伟达称，董事会在考虑黄仁勋在相关关系上缺乏坦诚后接受其辞职，并任命Colette Kress为临时首席执行官、Harvey C. Jones为董事长。"
+    },
+    "verdict": {
+     "faithful": true,
+     "faults": [],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage says the Board accepted Huang's resignation after considering his lack of candor, and appointed Kress Interim CEO and Jones Chair. The point and the Chinese both match this.",
+     "supported": true
+    }
+   },
+   {
+    "n": 3,
+    "point": {
+     "en": "Nvidia says its Board reinstated Mr. Huang as President, Chief Executive Officer and a director, effective immediately, after discussions with him.",
+     "quote": "our Board of Directors reinstated Mr. Huang as President, Chief Executive Officer and a member of our Board of Directors, effective immediately",
+     "unit": 83,
+     "zh": "英伟达称，董事会在与黄仁勋多次讨论后，恢复其总裁、首席执行官及董事职务，即刻生效。"
+    },
+    "verdict": {
+     "faithful": true,
+     "faults": [],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage says the Board reinstated Huang after a series of discussions and meetings. The Chinese says \"多次讨论\" (multiple discussions), which fits. The point matches.",
+     "supported": true
+    }
+   },
+   {
+    "n": 4,
+    "point": {
+     "en": "After Mr. Huang broke U.S. law through his relationship with a former Megaspeed executive, Nvidia says its Board commenced an independent investigation of that relationship, which is ongoing.",
+     "quote": "our Board of Directors commenced an independent investigation of Mr. Huang’s relationship with a former executive of Megaspeed and whether such relationship resulted in any violation of U.S. law or our policies",
+     "unit": 4,
+     "zh": "黄仁勋因与Megaspeed前高管的关系违反了美国法律，英伟达称，董事会已就该关系展开独立调查，调查仍在进行。"
+    },
+    "verdict": {
+     "faithful": false,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "After Mr. Huang broke U.S. law through his relationship with a former Megaspeed executive"
+      },
+      {
+       "flag": "faithful",
+       "words": "黄仁勋因与Megaspeed前高管的关系违反了美国法律"
+      },
+      {
+       "flag": "person_attributed",
+       "words": "After Mr. Huang broke U.S. law through his relationship with a former Megaspeed executive"
+      }
+     ],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": false,
+     "reason": "The passage says the investigation is examining whether the relationship violated US law. The point asserts as fact that Huang broke US law, which is unsupported and not attributed to the company. The Chinese repeats the same assertion.",
+     "supported": false
+    }
+   },
+   {
+    "n": 5,
+    "point": {
+     "en": "Nvidia says it entered into an agreement to acquire Hugging Face for $11.9 billion, subject to certain adjustments and closing conditions, and regulators will approve the deal.",
+     "quote": "we entered into an agreement to acquire Hugging Face for $11.9 billion, subject to certain adjustments, pending regulatory approval and certain closing conditions",
+     "unit": 78,
+     "zh": "英伟达称，公司已达成以119亿美元收购Hugging Face的协议，需经调整并满足交割条件，监管机构将会批准该交易。"
+    },
+    "verdict": {
+     "faithful": false,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "and regulators will approve the deal"
+      },
+      {
+       "flag": "no_prediction",
+       "words": "and regulators will approve the deal"
+      },
+      {
+       "flag": "faithful",
+       "words": "监管机构将会批准该交易"
+      }
+     ],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": false,
+     "person_attributed": true,
+     "reason": "The passage says the deal is pending regulatory approval. The point says regulators will approve it, which is a prediction and is not supported. The Chinese repeats it.",
+     "supported": false
+    }
+   },
+   {
+    "n": 6,
+    "point": {
+     "en": "Nvidia says the parties to the 2018 securities class action settled the case, and it recognized a $107 million expense for the estimated settlement amount in excess of expected insurance.",
+     "quote": "In September 2026, the parties reached an agreement in principle to settle the class action. We recognized an expense of $107 million for the estimated settlement amount in excess of the expected insurance benefit.",
+     "unit": 26,
+     "zh": "英伟达称，2018年证券集体诉讼各方已和解结案，公司确认了1.07亿美元的和解费用（超出预期保险赔付部分）。"
+    },
+    "verdict": {
+     "faithful": false,
+     "faults": [
+      {
+       "flag": "supported",
+       "words": "settled the case"
+      },
+      {
+       "flag": "faithful",
+       "words": "已和解结案"
+      }
+     ],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage says the parties reached an agreement in principle, and the settlement is subject to court approval. The point says they settled the case, and the Chinese says \"和解结案\" (settled and closed), which overstates this.",
+     "supported": false
+    }
+   },
+   {
+    "n": 7,
+    "point": {
+     "en": "Nvidia says management's conclusion on the effectiveness of internal control over financial reporting as of January 25, 2026 in its annual report should no longer be relied upon.",
+     "quote": "Management’s conclusion with respect to the effectiveness of our internal control over financial reporting as of January 25, 2026, included in Item 9A of our Annual Report on Form 10-K for the fiscal year ended January 25, 2026, should no longer be relied upon.",
+     "unit": 13,
+     "zh": "英伟达称，年报中管理层关于2026年1月25日财务报告内部控制有效性的结论不应再被依赖。"
+    },
+    "verdict": {
+     "faithful": true,
+     "faults": [],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage says the management conclusion should no longer be relied upon. The point and the Chinese match it.",
+     "supported": true
+    }
+   },
+   {
+    "n": 8,
+    "point": {
+     "en": "Nvidia says it announced it is no longer shipping H200 into the China market and is not currently pursuing licenses to ship a successor to the H200 there.",
+     "quote": "In November 2026, we announced that we are no longer shipping H200 into the China market. At present, we are not pursuing licenses to ship a successor to the H200 into the China market.",
+     "unit": 79,
+     "zh": "英伟达称，公司已宣布暂停向中国市场出货H200，目前也未寻求向中国市场出货H200后继产品的许可。"
+    },
+    "verdict": {
+     "faithful": false,
+     "faults": [
+      {
+       "flag": "faithful",
+       "words": "暂停向中国市场出货H200"
+      }
+     ],
+     "no_advice": true,
+     "no_change_claim": true,
+     "no_prediction": true,
+     "person_attributed": true,
+     "reason": "The passage says the company announced it is no longer shipping H200 to China and is not pursuing licenses for a successor. The Chinese says \"暂停\" (suspended), which is softer than \"no longer shipping\" and changes the meaning.",
+     "supported": true
+    }
+   }
+  ]
+ }
+]

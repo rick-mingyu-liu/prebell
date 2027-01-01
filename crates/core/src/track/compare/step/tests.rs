@@ -355,7 +355,7 @@ async fn a_point_of_each_shape_passes() {
     assert_eq!((rec.check_tries, rec.judge_tries), (1, 1));
     assert_eq!(
         (rec.writer_version.as_str(), rec.judge_version.as_str()),
-        ("compare-writer/v2", "compare-judge/v2")
+        ("compare-writer/v3", "compare-judge/v3")
     );
     assert_eq!(rec.brief.units, 3);
     assert_eq!(rec.brief.baseline, [Q2, "fy"]);

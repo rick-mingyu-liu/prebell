@@ -546,8 +546,8 @@ report no longer has.
 - `en` and `zh` never say that something is new, changed or gone, and never compare two
   passages: the label comes from code (the unit's kind and the point's shape), and where a point
   has both passages the page can show the earlier wording beside it. A later page must word the
-  labels as section 1 does: "not in the earlier reports PreBell read" for `new`, never "said for
-  the first time".
+  labels of the passage, not of the matter: "a paragraph not in the earlier reports PreBell read"
+  for `new`, never "said for the first time".
 - What to choose: changes to risks, legal matters, controls, plans, guidance and the company's
   own explanation of its results. A `figures` unit is worth a point when it is forward-looking
   (guidance, a plan, a target) or is a term, date or count that is not a reported result (a
@@ -600,8 +600,11 @@ judge.
 
 One call (retried once), strict JSON, over the checked points only. For each point it gets the
 point, the one run that holds its `quote` and the one that holds its `was` (each with its
-`after`), and the unit's context: never the unit's other runs and never the whole brief. So a
-judge call reads at most 8 points of two runs of 6,000 characters each. It fails a point when
+`after`), and the unit's context; since v3 also the rest of the sentence its words stop inside,
+when that limits them (at most 1,000 characters), and the unit's other runs of the same side (at
+most 3,000 characters), which may only name the subject. Never another unit, never the whole
+brief. So a judge call reads at most 8 points of two runs of 6,000 characters each and what is
+shown beside them: 155,000 characters in all (section 7). It fails a point when
 `en` says more than, less than in a way that changes the meaning, or other than its passage;
 when the subject `en` names is not the one the context and the passage are about, or `en`
 states a fact that is only in the context; when a list's item is stated as fact; when `zh` does
@@ -677,8 +680,8 @@ summary's). One message does one stage of one comparison:
   | | Reads at most | Writes at most | Worst case | Expected |
   |---|---|---|---|---|
   | writer call | 190,000 characters (the brief's 180,000 with its labels; the prompt and the reports' facts, at most 10,000, held by a test): 63,000 tokens, $0.13 | 16,000 tokens, $0.16 | $0.29 | $0.10 to $0.16 (measured sizes of the 21 real comparisons, a 4,000-token reply assumed) |
-  | judge call | 114,000 characters (8 points of two 6,000-character runs, the prompt): 38,000 tokens, $0.08 | 16,000 tokens, $0.16 | $0.24 | $0.02 to $0.03 |
-  | a comparison | | | $1.54 (2 writer tries, 4 judge calls) | $0.12 to $0.19 (one of each) |
+  | judge call | 155,000 characters (8 points of two 6,000-character runs, with up to 4,000 characters of their paragraph, their contexts and fields, and the prompt; held by a test): 52,000 tokens, $0.10 | 16,000 tokens, $0.16 | $0.26 | $0.02 to $0.03 |
+  | a comparison | | | $1.63 (2 writer tries, 4 judge calls) | $0.12 to $0.19 (one of each) |
   | a month | | | $5.80 (the cap's 20 calls, all writer calls at the worst case) | under $1 (at most 4 reports) |
 
   The worst cases are bounds by construction (the ceiling, the run cap, `max_tokens`, the tries,
@@ -762,7 +765,7 @@ a quarter with the same quarter a year earlier; amendments; a rewrite call.
 3. After the shadow stage: whether comparisons are shown, and that they then publish with no
    human reading each one.
 
-## 13. After the first real trial (2026-12-31): `compare-writer/v2`, `compare-judge/v2`
+## 13. After the real trials (2026-12-31): v2, then v3 of `compare-writer` and `compare-judge`
 
 The first paid trial ran on four real reports (Meta, Nvidia and Tesla's 10-Qs for the third
 quarter of 2026 and Nvidia's 10-K), with `compare-writer/v1` and `compare-judge/v1`: 29 points
@@ -790,8 +793,8 @@ differs from sections 5 and 6, this section holds.
 - **The label.** In Nvidia's 10-K three points marked as not in the earlier reports state
   matters the October 2025 10-Q already had with other figures (an OpenAI letter of intent,
   lease guarantees, investment commitments). The sentences are true; the label reads as if the
-  matter were new. This is the known limit where a rewritten passage arrives as new; the page
-  that later shows a comparison must word the label of the passage, not of the matter.
+  matter were new. This is the known limit where a rewritten passage arrives as new. Since v3
+  the label speaks of the passage: "a paragraph not in the earlier reports PreBell read".
 
 **The second trial (2026-12-31), the same four reports with v2:** 28 points written, none
 refused by code or by the judge, 28 passed, $0.57. Read against the reports: 24 true, 4
@@ -807,5 +810,25 @@ run), Tesla's Cybercab.
 
 **What the two trials do and do not show.** No false point in 48 passed. They do not show
 that the judge works: v1 refused points its own note called right, and v2 raised no flag at
-all, on the reports v2 was written against. Before the judge is relied on it is given points
-spoiled on purpose and counted, and v2 is run on reports it was not written against.
+all, on the reports v2 was written against. So v2 was then run on four reports it was not
+written against (the holdout) and the judge was given points spoiled on purpose (the probe).
+
+**v3 (`compare-writer/v3`, `compare-judge/v3`), after the holdout and the probe.** On the holdout
+21 of 26 points passed, none false; 4 of the 5 refusals were wrong, 1 by code and 3 by the
+judge. In the probe the judge caught 10 of 11 planted faults and refused no clean point. The
+miss was the 52 attorneys general again.
+
+- *A limit outside the quote.* The writer keeps an exception, condition or cap the passage puts
+  on what a point says; the judge is told that staying within the quote is not enough, and is
+  shown the rest of the sentence when it has a limiting word.
+- *A listed fault counts* when its words are the point's, even if the reply left the flag true.
+- *Wrong refusals.* A price move ("will drop") is refused in a comparison only when it is about
+  a share, its price or the company; the live summaries' check still refuses it always. The
+  judge sees the paragraph's other passages, which may name the case.
+- *The label* speaks of the passage, as above.
+- *Not fixed.* The judge read 新的, for "additional" data center leases, as a claim of change,
+  and refused Nvidia's financing memorandums for a caveat in the next sentence. The causes
+  differ, so no one rule covers both.
+
+The judge's input bound is now 155,000 characters (section 7). v3 has not been run on a real
+model: old replies run through its code show no point lost and one more passing code.
